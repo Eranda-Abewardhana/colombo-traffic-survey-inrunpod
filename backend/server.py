@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
 from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
-from .survey_presets import get_presets_payload
+from .survey_presets import MOVEMENT_COLORS, PLACE_OD_SPECS, get_presets_payload
 from .vision import fit_inbound, line_geometry, moving_tracks, suggest_line
 
 
@@ -336,6 +336,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "count_mode": snap["count_mode"],
             "counts_in": snap["counts_in"],
             "counts_out": snap["counts_out"],
+            "od_counts": snap["od_counts"],
+            "od_movement_counts": snap["od_movement_counts"],
+            "gates_count": len(snap.get("gates") or []),
             "recent_event": snap["recent_event"],
             "frame_b64": base64.b64encode(jpg).decode("ascii") if jpg else None,
         }
@@ -417,6 +420,81 @@ def create_app(hub: PipelineHub) -> FastAPI:
             st.render_initial_preview()
         else:
             hub.control_q.put({"action": "set_line", "no": no, "auto_start": body.get("auto_start")})
+        return {"ok": True}
+
+    # ==================== Multi-Arm Gate O-D Editor (Inbound / Outbound / Internal / External) ====================
+
+    @app.get("/api/gates/{no}")
+    def api_get_gates(no: int) -> Dict[str, Any]:
+        j = find_job(no)
+        pcode = (j.get("place_code") or "C5").upper()
+        spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
+        return {
+            "place_code": pcode,
+            "place_name": j.get("place_name", ""),
+            "arms": spec["arms"],
+            "arm_labels": spec["arm_labels"],
+            "od_movements": spec["od_movements"],
+            "movement_colors": MOVEMENT_COLORS,
+            "gates": j.get("gates") or [],
+        }
+
+    @app.post("/api/gates/{no}")
+    async def api_set_gates(no: int, req: Request) -> Dict[str, Any]:
+        j = find_job(no)
+        st = find_stream(no)
+        body = await req.json()
+        _verify_mutation_auth(hub, req, body)
+        raw_gates = body.get("gates") or []
+        clean_gates = []
+        for g in raw_gates:
+            arm = str(g.get("arm", "")).upper().strip()
+            line = g.get("line") or []
+            if not arm or len(line) < 2:
+                continue
+            pts = [[round(float(x), 4), round(float(y), 4)] for x, y in line]
+            if not all(0 <= v <= 1 for p in pts for v in p):
+                raise HTTPException(status_code=400, detail=f"Gate {arm} coordinates must be inside the video frame")
+            clean_gates.append(
+                {
+                    "arm": arm,
+                    "line": pts,
+                    "label": str(g.get("label", "")),
+                }
+            )
+        if clean_gates and len(clean_gates) < 2:
+            raise HTTPException(status_code=400, detail="Place at least 2 Arm Gates (e.g. A, B, C, D, E) for O-D tracking, or clear all gates.")
+
+        j["gates"] = clean_gates
+        if body.get("place_code"):
+            j["place_code"] = str(body["place_code"]).upper()
+        gates_file = hub.settings.work_dir / "gates.json"
+        saved = json.loads(gates_file.read_text(encoding="utf-8")) if gates_file.is_file() else {}
+        saved[j["name"]] = clean_gates
+        gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        LOG.ok("GATES", f"Video {no} ({j.get('place_code')}) saved {len(clean_gates)} Arm Gate(s): {[g['arm'] for g in clean_gates]}")
+
+        if st.state == "waiting" and st.cap is None and not body.get("auto_start"):
+            st.render_initial_preview()
+        else:
+            hub.control_q.put({"action": "video_reset", "no": no, "auto_start": body.get("auto_start")})
+        return {"ok": True, "gates": clean_gates}
+
+    @app.delete("/api/gates/{no}")
+    async def api_clear_gates(no: int, req: Request) -> Dict[str, Any]:
+        j = find_job(no)
+        st = find_stream(no)
+        _verify_mutation_auth(hub, req)
+        j["gates"] = []
+        gates_file = hub.settings.work_dir / "gates.json"
+        if gates_file.is_file():
+            saved = json.loads(gates_file.read_text(encoding="utf-8"))
+            saved.pop(j["name"], None)
+            gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        if st.state == "waiting" and st.cap is None:
+            st.render_initial_preview()
+        else:
+            hub.control_q.put({"action": "video_reset", "no": no, "auto_start": False})
         return {"ok": True}
 
     # ==================== Persistent History & Replay APIs ====================

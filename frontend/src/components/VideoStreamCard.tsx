@@ -24,6 +24,7 @@ import {
 import {
   CountMode,
   CrossingFlashEvent,
+  OdCounts,
   PipelineStatus,
   UICustomizationConfig,
   VideoSnapshot,
@@ -50,6 +51,9 @@ interface SyncedFrameMeta {
   count_mode: CountMode;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
+  od_counts?: OdCounts;
+  od_movement_counts?: Record<string, number>;
+  gates_count?: number;
   recent_event?: CrossingFlashEvent | null;
 }
 
@@ -142,6 +146,9 @@ export default function VideoStreamCard({
               count_mode: pkt.count_mode,
               counts_in: pkt.counts_in,
               counts_out: pkt.counts_out,
+              od_counts: pkt.od_counts,
+              od_movement_counts: pkt.od_movement_counts,
+              gates_count: pkt.gates_count,
               recent_event: pkt.recent_event,
             });
           } else {
@@ -155,6 +162,9 @@ export default function VideoStreamCard({
               count_mode: pkt.count_mode,
               counts_in: pkt.counts_in,
               counts_out: pkt.counts_out,
+              od_counts: pkt.od_counts,
+              od_movement_counts: pkt.od_movement_counts,
+              gates_count: pkt.gates_count,
               recent_event: pkt.recent_event,
             });
           }
@@ -198,6 +208,9 @@ export default function VideoStreamCard({
             count_mode: hdr.count_mode || video.count_mode,
             counts_in: hdr.counts_in || {},
             counts_out: hdr.counts_out || {},
+            od_counts: hdr.od_counts,
+            od_movement_counts: hdr.od_movement_counts,
+            gates_count: hdr.gates_count,
             recent_event: hdr.recent_event || null,
           };
 
@@ -518,7 +531,7 @@ export default function VideoStreamCard({
                 color: "var(--ui-accent)",
               }}
             >
-              <Edit3 className="h-3.5 w-3.5" /> Yellow Line
+              <Edit3 className="h-3.5 w-3.5" /> Line / Gates (O–D)
             </button>
 
             {video.last_history_id && (
@@ -646,6 +659,49 @@ export default function VideoStreamCard({
             </div>
           )}
         </div>
+
+        {/* 4-Class O-D Movement Summary (Inbound / Outbound / Internal / External) when Arm Gates are configured */}
+        {((syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0) && (() => {
+          const od = syncMeta?.od_counts || video.od_counts;
+          const mCounts = syncMeta?.od_movement_counts || video.od_movement_counts || {};
+          const sumObj = (obj?: Record<string, number>) =>
+            obj ? Object.values(obj).reduce((a, b) => a + b, 0) : 0;
+          const cards = [
+            { key: "inbound", label: "INBOUND", color: "#22C55E", val: sumObj(od?.inbound) },
+            { key: "outbound", label: "OUTBOUND", color: "#F97316", val: sumObj(od?.outbound) },
+            { key: "internal", label: "INTERNAL", color: "#3B82F6", val: sumObj(od?.internal) },
+            { key: "external", label: "EXTERNAL", color: "#A855F7", val: sumObj(od?.external) },
+          ];
+          const mvEntries = Object.entries(mCounts).sort((a, b) => a[0].localeCompare(b[0]));
+          return (
+            <div className="space-y-1.5 rounded-xl border border-neutral-700 bg-black/50 p-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#FFD600]">
+                  O–D Gates Active:
+                </span>
+                {cards.map((c) => (
+                  <span
+                    key={c.key}
+                    className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-black"
+                    style={{ borderColor: c.color, color: c.color, backgroundColor: "#0A0A0A" }}
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.label}: <b className="text-white">{c.val}</b>
+                  </span>
+                ))}
+              </div>
+              {mvEntries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-neutral-300">
+                  {mvEntries.map(([mid, cnt]) => (
+                    <span key={mid} className="rounded border border-neutral-700 px-1.5 py-0.5">
+                      {mid}: <b className="text-[#FFD600]">{cnt}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* File Downloads & Collapsible 15-Min Interval Matrix */}
         {video.files.length > 0 && (

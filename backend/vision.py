@@ -183,6 +183,81 @@ def draw_line(
             cv2.putText(img, text, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, fs, yellow_bgr, ft, cv2.LINE_AA)
 
 
+_ARM_BGR_COLORS: Dict[str, Tuple[int, int, int]] = {
+    "A": (255, 200, 50),   # Sky Cyan
+    "B": (94, 197, 34),    # Green
+    "C": (0, 214, 255),    # Yellow
+    "D": (22, 115, 249),   # Orange
+    "E": (247, 85, 168),   # Purple
+}
+
+_OD_BGR_COLORS: Dict[str, Tuple[int, int, int]] = {
+    "inbound": (94, 197, 34),    # #22C55E
+    "outbound": (22, 115, 249),  # #F97316
+    "internal": (246, 130, 59),  # #3B82F6
+    "external": (247, 85, 168),  # #A855F7
+}
+
+
+def draw_gates(img: np.ndarray, gate_polys: List[Tuple[str, np.ndarray, str]]) -> None:
+    """Draws color-coded Arm Gate lines (A/B/C/D/E) for O-D movement tracking."""
+    H, W = img.shape[:2]
+    z = max(H / 1080.0, 0.55)
+    black_bgr = (10, 10, 10)
+    for arm, P, label in gate_polys:
+        col = _ARM_BGR_COLORS.get(arm.upper(), (0, 214, 255))
+        pts = P.astype(np.int32)
+        cv2.polylines(img, [pts], False, black_bgr, max(4, round(5.2 * z)), cv2.LINE_AA)
+        cv2.polylines(img, [pts], False, col, max(2, round(3.0 * z)), cv2.LINE_AA)
+        rad = max(5, round(5.5 * z))
+        for px, py in pts:
+            cv2.circle(img, (int(px), int(py)), rad + 2, black_bgr, -1, cv2.LINE_AA)
+            cv2.circle(img, (int(px), int(py)), rad, col, -1, cv2.LINE_AA)
+        mid = P.mean(axis=0).astype(int)
+        tag = f"GATE {arm.upper()}" + (f" · {label[:16]}" if label else "")
+        fs = 0.50 * z
+        ft = max(1, round(1.5 * z))
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
+        tx = int(np.clip(mid[0] - tw / 2, 6, W - tw - 10))
+        ty = int(np.clip(mid[1] - 8, th + 6, H - 8))
+        cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), black_bgr, -1)
+        cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), col, 1)
+        cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
+
+
+def draw_od_panel(
+    img: np.ndarray,
+    od_counts: Dict[str, Counter],
+    place_code: str = "",
+) -> None:
+    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary box on the frame."""
+    H, W = img.shape[:2]
+    z = max(H / 1080.0, 0.55)
+    row_h = int(26 * z)
+    pw = int(310 * z)
+    ph = row_h * 5 + int(16 * z)
+    x0 = max(6, W - pw - int(14 * z))
+    y0 = int(16 * z)
+    x1, y1 = min(W - 4, x0 + pw), min(H - 4, y0 + ph)
+
+    roi = img[y0:y1, x0:x1]
+    dark = np.full_like(roi, 10)
+    cv2.addWeighted(roi, 0.24, dark, 0.76, 0, dst=roi)
+    cv2.rectangle(img, (x0, y0), (x1, y1), (0, 214, 255), 1)
+
+    fs = 0.52 * z
+    ft = max(1, round(1.5 * z))
+    title = f"O-D MOVEMENTS ({place_code})" if place_code else "O-D MOVEMENTS"
+    cv2.putText(img, title, (x0 + int(12 * z), y0 + int(22 * z)), cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 214, 255), ft, cv2.LINE_AA)
+    for idx, mtype in enumerate(("inbound", "outbound", "internal", "external"), start=1):
+        ry = y0 + int(22 * z) + idx * row_h
+        col = _OD_BGR_COLORS[mtype]
+        total = sum(od_counts.get(mtype, {}).values())
+        cv2.circle(img, (x0 + int(16 * z), ry - int(5 * z)), max(4, round(4.5 * z)), col, -1, cv2.LINE_AA)
+        cv2.putText(img, mtype.upper(), (x0 + int(30 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
+        cv2.putText(img, str(total), (x1 - int(65 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
+
+
 def draw_vehicle_box(
     canvas: np.ndarray,
     box: np.ndarray,

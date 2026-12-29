@@ -71,6 +71,9 @@ export interface VideoSnapshot {
   inbound: string;
   place_code?: string;
   place_name?: string;
+  gates?: ArmGate[];
+  od_counts?: OdCounts;
+  od_movement_counts?: Record<string, number>;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
   intervals: IntervalRow[];
@@ -249,6 +252,34 @@ export interface UICustomizationConfig {
   };
 }
 
+export interface ArmGate {
+  arm: string;
+  line: [number, number][];
+  label: string;
+}
+
+export interface OdMovementSpec {
+  id: string;
+  type: "inbound" | "outbound" | "internal" | "external";
+}
+
+export interface OdCounts {
+  inbound: Record<string, number>;
+  outbound: Record<string, number>;
+  internal: Record<string, number>;
+  external: Record<string, number>;
+}
+
+export interface GatesInfo {
+  place_code: string;
+  place_name: string;
+  arms: string[];
+  arm_labels: Record<string, string>;
+  od_movements: Record<string, OdMovementSpec>;
+  movement_colors: Record<string, string>;
+  gates: ArmGate[];
+}
+
 export interface SurveyPlacePreset {
   place_code: string;
   name: string;
@@ -263,6 +294,9 @@ export interface SurveyPlacePreset {
   default_line: [number, number][] | null;
   default_inbound: "left" | "right" | "up" | "down";
   default_line_source: string;
+  arms?: string[];
+  arm_labels?: Record<string, string>;
+  od_movements?: Record<string, OdMovementSpec>;
 }
 
 export interface DefaultFolderPreset {

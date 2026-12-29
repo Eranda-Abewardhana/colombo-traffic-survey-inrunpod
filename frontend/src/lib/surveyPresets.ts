@@ -43,7 +43,71 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         ]
       ],
       "default_inbound": "down",
-      "default_line_source": "C5 / C1_Lens1 kerb boundary preset (C11 auto-detects)"
+      "default_line_source": "C5 / C1_Lens1 kerb boundary preset (C11 auto-detects)",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "arm_labels": {
+        "A": "Dam St west (LK050)",
+        "B": "Saunders Pl north (LK047)",
+        "C": "Old Moor St (LK048)",
+        "D": "Dam St east (LK049)",
+        "E": "Saunders Pl south (LK046)"
+      },
+      "od_movements": {
+        "A->B": {
+          "id": "M1",
+          "type": "internal"
+        },
+        "A->D": {
+          "id": "M2",
+          "type": "outbound"
+        },
+        "A->E": {
+          "id": "M3",
+          "type": "internal"
+        },
+        "B->D": {
+          "id": "M4",
+          "type": "outbound"
+        },
+        "B->E": {
+          "id": "M5",
+          "type": "internal"
+        },
+        "C->B": {
+          "id": "M6",
+          "type": "inbound"
+        },
+        "C->D": {
+          "id": "M7",
+          "type": "external"
+        },
+        "C->E": {
+          "id": "M8",
+          "type": "inbound"
+        },
+        "D->B": {
+          "id": "M9",
+          "type": "inbound"
+        },
+        "D->E": {
+          "id": "M10",
+          "type": "inbound"
+        },
+        "E->B": {
+          "id": "M11",
+          "type": "internal"
+        },
+        "E->D": {
+          "id": "M12",
+          "type": "outbound"
+        }
+      }
     },
     {
       "place_code": "C6",
@@ -68,7 +132,45 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no inbound movement at this point.",
       "default_line": null,
       "default_inbound": "right",
-      "default_line_source": ""
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "arm_labels": {
+        "A": "New Moor St west (LK053)",
+        "B": "Saunders Pl north (LK051)",
+        "C": "New Moor St east (LK052)",
+        "D": "Saunders Pl south (LK047)"
+      },
+      "od_movements": {
+        "A->C": {
+          "id": "M1",
+          "type": "outbound"
+        },
+        "A->D": {
+          "id": "M2",
+          "type": "internal"
+        },
+        "B->C": {
+          "id": "M3",
+          "type": "outbound"
+        },
+        "B->D": {
+          "id": "M4",
+          "type": "internal"
+        },
+        "D->B": {
+          "id": "M5",
+          "type": "internal"
+        },
+        "D->C": {
+          "id": "M6",
+          "type": "outbound"
+        }
+      }
     },
     {
       "place_code": "C7",
@@ -90,7 +192,31 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no outbound movement at this point.",
       "default_line": null,
       "default_inbound": "left",
-      "default_line_source": ""
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C"
+      ],
+      "arm_labels": {
+        "A": "Central Rd east (LK054)",
+        "B": "Saunders Pl (LK051)",
+        "C": "Central Rd west (LK033)"
+      },
+      "od_movements": {
+        "A->C": {
+          "id": "M1",
+          "type": "inbound"
+        },
+        "A->B": {
+          "id": "M2",
+          "type": "inbound"
+        },
+        "B->C": {
+          "id": "M3",
+          "type": "internal"
+        }
+      }
     },
     {
       "place_code": "C9",
@@ -112,7 +238,31 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no inbound movement at this point. M1 and M3 are also corridor count S6 on LK056.",
       "default_line": null,
       "default_inbound": "right",
-      "default_line_source": ""
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C"
+      ],
+      "arm_labels": {
+        "A": "Sir Ratnajothi Mw west (LK034)",
+        "B": "St Paul's Mw (LK055)",
+        "C": "Sir Ratnajothi Mw east (LK056)"
+      },
+      "od_movements": {
+        "A->C": {
+          "id": "M1",
+          "type": "outbound"
+        },
+        "A->B": {
+          "id": "M2",
+          "type": "internal"
+        },
+        "B->C": {
+          "id": "M3",
+          "type": "outbound"
+        }
+      }
     },
     {
       "place_code": "C10",
@@ -138,7 +288,49 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no outbound movement at this point.",
       "default_line": null,
       "default_inbound": "down",
-      "default_line_source": ""
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "arm_labels": {
+        "A": "St Paul's Mw west (LK067)",
+        "B": "Sri Kathiresan St north (LK068)",
+        "C": "St Paul's Mw east (LK055)",
+        "D": "Sri Kathiresan St south (LK036)"
+      },
+      "od_movements": {
+        "A->C": {
+          "id": "M1",
+          "type": "internal"
+        },
+        "A->D": {
+          "id": "M2",
+          "type": "internal"
+        },
+        "B->C": {
+          "id": "M3",
+          "type": "inbound"
+        },
+        "B->D": {
+          "id": "M4",
+          "type": "inbound"
+        },
+        "B->A": {
+          "id": "M5",
+          "type": "inbound"
+        },
+        "C->D": {
+          "id": "M6",
+          "type": "internal"
+        },
+        "C->A": {
+          "id": "M7",
+          "type": "internal"
+        }
+      }
     },
     {
       "place_code": "C11",
@@ -159,7 +351,27 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no inbound movement at this point. M2 goes into St Paul's Mawatha (LK067).",
       "default_line": null,
       "default_inbound": "up",
-      "default_line_source": ""
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C"
+      ],
+      "arm_labels": {
+        "A": "Sea St south (LK066)",
+        "B": "Sea St north (LK069)",
+        "C": "St Paul's Mw (LK067)"
+      },
+      "od_movements": {
+        "A->B": {
+          "id": "M1",
+          "type": "outbound"
+        },
+        "A->C": {
+          "id": "M2",
+          "type": "internal"
+        }
+      }
     }
   ],
   "folders": [

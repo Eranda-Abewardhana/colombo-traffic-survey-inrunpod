@@ -1,9 +1,12 @@
 import { normalizeBackendInput } from "@/lib/defaults";
 import {
+  ArmGate,
   CountMode,
+  GatesInfo,
   HistoryRecord,
   LineInfo,
   LogsResponse,
+  OdCounts,
   PipelineStatus,
   PresetsPayload,
   UICustomizationConfig,
@@ -265,6 +268,59 @@ export async function saveLineConfig(
   }
 }
 
+export async function fetchGatesConfig(
+  backendUrl: string,
+  videoNo: number
+): Promise<GatesInfo> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/gates/${videoNo}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch arm gates (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function saveGatesConfig(
+  backendUrl: string,
+  authPinOrToken: string,
+  videoNo: number,
+  gates: ArmGate[],
+  placeCode: string,
+  autoStart: boolean = false
+): Promise<void> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/gates/${videoNo}`, {
+    method: "POST",
+    headers: authHeaders(authPinOrToken),
+    body: JSON.stringify({
+      gates,
+      place_code: placeCode,
+      auto_start: autoStart,
+      pin: authPinOrToken.trim(),
+      token: authPinOrToken.trim(),
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Failed to save arm gates (${res.status})`);
+  }
+}
+
+export async function clearGatesConfig(
+  backendUrl: string,
+  authPinOrToken: string,
+  videoNo: number
+): Promise<void> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/gates/${videoNo}`, {
+    method: "DELETE",
+    headers: authHeaders(authPinOrToken),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Failed to clear arm gates (${res.status})`);
+  }
+}
+
 export async function fetchHistoryList(backendUrl: string): Promise<HistoryRecord[]> {
   const res = await fetch(`${resolveApiBase(backendUrl)}/api/history`, {
     cache: "no-store",
@@ -317,6 +373,9 @@ export async function fetchAtomicLivePacket(
   count_mode: CountMode;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
+  od_counts?: OdCounts;
+  od_movement_counts?: Record<string, number>;
+  gates_count?: number;
   recent_event?: { cat: string; dir: string; clock: string; video_sec: number; tid: number } | null;
   frame_b64: string | null;
 }> {

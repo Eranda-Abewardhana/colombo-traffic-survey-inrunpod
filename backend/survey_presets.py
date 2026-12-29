@@ -10,6 +10,115 @@ from typing import Any, Dict, List, Optional
 _C1_LINE = [[0.425, 0.585], [0.905, 0.650]]
 _C1_INBOUND = "down"
 
+MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
+MOVEMENT_COLORS = {
+    "inbound": "#22C55E",   # Green (matches diagram legend)
+    "outbound": "#F97316",  # Orange
+    "internal": "#3B82F6",  # Blue
+    "external": "#A855F7",  # Purple
+}
+
+# Exact Origin -> Destination movement matrices transcribed from the C5-C11 survey diagrams.
+PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
+    "C5": {
+        "arms": ["A", "B", "C", "D", "E"],
+        "arm_labels": {
+            "A": "Dam St west (LK050)",
+            "B": "Saunders Pl north (LK047)",
+            "C": "Old Moor St (LK048)",
+            "D": "Dam St east (LK049)",
+            "E": "Saunders Pl south (LK046)",
+        },
+        "od_movements": {
+            "A->B": {"id": "M1", "type": "internal"},
+            "A->D": {"id": "M2", "type": "outbound"},
+            "A->E": {"id": "M3", "type": "internal"},
+            "B->D": {"id": "M4", "type": "outbound"},
+            "B->E": {"id": "M5", "type": "internal"},
+            "C->B": {"id": "M6", "type": "inbound"},
+            "C->D": {"id": "M7", "type": "external"},
+            "C->E": {"id": "M8", "type": "inbound"},
+            "D->B": {"id": "M9", "type": "inbound"},
+            "D->E": {"id": "M10", "type": "inbound"},
+            "E->B": {"id": "M11", "type": "internal"},
+            "E->D": {"id": "M12", "type": "outbound"},
+        },
+    },
+    "C6": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "New Moor St west (LK053)",
+            "B": "Saunders Pl north (LK051)",
+            "C": "New Moor St east (LK052)",
+            "D": "Saunders Pl south (LK047)",
+        },
+        "od_movements": {
+            "A->C": {"id": "M1", "type": "outbound"},
+            "A->D": {"id": "M2", "type": "internal"},
+            "B->C": {"id": "M3", "type": "outbound"},
+            "B->D": {"id": "M4", "type": "internal"},
+            "D->B": {"id": "M5", "type": "internal"},
+            "D->C": {"id": "M6", "type": "outbound"},
+        },
+    },
+    "C7": {
+        "arms": ["A", "B", "C"],
+        "arm_labels": {
+            "A": "Central Rd east (LK054)",
+            "B": "Saunders Pl (LK051)",
+            "C": "Central Rd west (LK033)",
+        },
+        "od_movements": {
+            "A->C": {"id": "M1", "type": "inbound"},
+            "A->B": {"id": "M2", "type": "inbound"},
+            "B->C": {"id": "M3", "type": "internal"},
+        },
+    },
+    "C9": {
+        "arms": ["A", "B", "C"],
+        "arm_labels": {
+            "A": "Sir Ratnajothi Mw west (LK034)",
+            "B": "St Paul's Mw (LK055)",
+            "C": "Sir Ratnajothi Mw east (LK056)",
+        },
+        "od_movements": {
+            "A->C": {"id": "M1", "type": "outbound"},
+            "A->B": {"id": "M2", "type": "internal"},
+            "B->C": {"id": "M3", "type": "outbound"},
+        },
+    },
+    "C10": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "St Paul's Mw west (LK067)",
+            "B": "Sri Kathiresan St north (LK068)",
+            "C": "St Paul's Mw east (LK055)",
+            "D": "Sri Kathiresan St south (LK036)",
+        },
+        "od_movements": {
+            "A->C": {"id": "M1", "type": "internal"},
+            "A->D": {"id": "M2", "type": "internal"},
+            "B->C": {"id": "M3", "type": "inbound"},
+            "B->D": {"id": "M4", "type": "inbound"},
+            "B->A": {"id": "M5", "type": "inbound"},
+            "C->D": {"id": "M6", "type": "internal"},
+            "C->A": {"id": "M7", "type": "internal"},
+        },
+    },
+    "C11": {
+        "arms": ["A", "B", "C"],
+        "arm_labels": {
+            "A": "Sea St south (LK066)",
+            "B": "Sea St north (LK069)",
+            "C": "St Paul's Mw (LK067)",
+        },
+        "od_movements": {
+            "A->B": {"id": "M1", "type": "outbound"},
+            "A->C": {"id": "M2", "type": "internal"},
+        },
+    },
+}
+
 CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     "C1": {
         "line": _C1_LINE,
@@ -140,9 +249,22 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
 CAMERA_TO_PLACE: Dict[str, Dict[str, Any]] = {}
 PLACE_BY_CODE: Dict[str, Dict[str, Any]] = {}
 for _place in SURVEY_PLACES:
+    _od = PLACE_OD_SPECS.get(_place["place_code"], {})
+    _place["arms"] = _od.get("arms", ["A", "B", "C", "D", "E"])
+    _place["arm_labels"] = _od.get("arm_labels", {})
+    _place["od_movements"] = _od.get("od_movements", {})
     PLACE_BY_CODE[_place["place_code"]] = _place
     for _cam in _place["camera_ids"]:
         CAMERA_TO_PLACE[_cam.upper()] = _place
+
+
+def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Optional[Dict[str, str]]:
+    """Maps (place_code, origin_arm, dest_arm) -> {'id': 'M6', 'type': 'inbound'|'outbound'|'internal'|'external'}."""
+    spec = PLACE_OD_SPECS.get((place_code or "").upper())
+    if not spec:
+        return None
+    key = f"{origin_arm.upper()}->{dest_arm.upper()}"
+    return spec["od_movements"].get(key)
 
 DEFAULT_FOLDERS: List[Dict[str, Any]] = [
     {

@@ -31,7 +31,9 @@ from .downloader import download_video_specs, fetch_model, prepare_video_jobs
 from .history import HistoryStore
 from .log_manager import LOG
 from .survey_presets import (
+    MOVEMENT_TYPES,
     PLACE_BY_CODE,
+    classify_od_movement,
     detect_default_line_for_camera,
     detect_place_from_name,
 )
@@ -43,7 +45,10 @@ from .vision import (
     best_category,
     box_iou,
     clock,
+    crosses,
+    draw_gates,
     draw_line,
+    draw_od_panel,
     draw_panel,
     draw_vehicle_box,
     encode_jpg,
@@ -511,6 +516,12 @@ class Stream:
         self.rows: List[Dict[str, Any]] = []
         self.live: Counter = Counter()
         self.co2: Counter = Counter()
+        # Origin->Destination (Arm A/B/C/D/E) state for 4-class Inbound/Outbound/Internal/External counting
+        self.od_counts: Dict[str, Counter] = {m: Counter() for m in MOVEMENT_TYPES}
+        self.od_movement_counts: Counter = Counter()
+        self.od_rows: List[Dict[str, Any]] = []
+        self.gate_polys: List[Tuple[str, np.ndarray, str]] = []
+        self._load_saved_gates()
 
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 20
         self.credit = 0.0
@@ -530,6 +541,32 @@ class Stream:
         m = str(self.job.get("count_mode", "both")).lower()
         return m if m in ("both", "inbound", "outbound") else "both"
 
+    def _load_saved_gates(self) -> None:
+        if self.job.get("gates"):
+            return
+        gates_file = self.settings.work_dir / "gates.json"
+        if gates_file.is_file():
+            try:
+                saved = json.loads(gates_file.read_text(encoding="utf-8"))
+                if self.job["name"] in saved:
+                    self.job["gates"] = saved[self.job["name"]]
+            except Exception:
+                pass
+
+    def _compile_gate_polys(self, w: int, h: int) -> List[Tuple[str, np.ndarray, str]]:
+        polys: List[Tuple[str, np.ndarray, str]] = []
+        for g in self.job.get("gates") or []:
+            arm = str(g.get("arm", "")).upper().strip()
+            raw_line = g.get("line") or []
+            if not arm or len(raw_line) < 2:
+                continue
+            pts = np.array([[float(x) * w, float(y) * h] for x, y in raw_line], dtype=float)
+            polys.append((arm, pts, str(g.get("label", ""))))
+        return polys
+
+    def _od_snapshot(self) -> Dict[str, Dict[str, int]]:
+        return {m: dict(self.od_counts.get(m, Counter())) for m in MOVEMENT_TYPES}
+
     def render_initial_preview(self) -> None:
         cap = cv2.VideoCapture(self.job["path"])
         cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, self.start_min * 60000.0))
@@ -539,12 +576,17 @@ class Stream:
             ok, frame = cap.read()
         cap.release()
         if ok:
-            draw_line(
-                frame,
-                *line_geometry(self.job, frame.shape[1], frame.shape[0]),
-                self.settings,
-                count_mode=self.count_mode,
-            )
+            g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
+            if g_polys:
+                draw_gates(frame, g_polys)
+                draw_od_panel(frame, self.od_counts, self.job.get("place_code", ""))
+            else:
+                draw_line(
+                    frame,
+                    *line_geometry(self.job, frame.shape[1], frame.shape[0]),
+                    self.settings,
+                    count_mode=self.count_mode,
+                )
             draw_panel(frame, Counter(), Counter(), 0, self.settings, video_sec=self.start_min * 60.0, count_mode=self.count_mode)
             self.last_img = frame
             self.frame_ver += 1
@@ -571,6 +613,9 @@ class Stream:
             "count_mode": self.count_mode,
             "counts_in": dict(totals["in"]),
             "counts_out": dict(totals["out"]),
+            "od_counts": self._od_snapshot(),
+            "od_movement_counts": dict(self.od_movement_counts),
+            "gates_count": len(self.job.get("gates") or []),
             "recent_event": self.last_crossing_event,
         }
         hdr_bytes = json.dumps(header).encode("utf-8")
@@ -681,6 +726,9 @@ class Stream:
             "inbound": self.job.get("inbound", "left"),
             "counts_in": dict(totals["in"]),
             "counts_out": dict(totals["out"]),
+            "gates": self.job.get("gates") or [],
+            "od_counts": self._od_snapshot(),
+            "od_movement_counts": dict(self.od_movement_counts),
             "intervals": self.intervals_cache,
             "frame_ver": self.frame_ver,
             "live": hls.url if (hls := self.hls) and hls.ready() else None,
@@ -695,6 +743,9 @@ class Stream:
             self.release()
         self.cap, self.eof, self.rate, self.mark, self.done = None, False, 0.0, None, -1
         self.live, self.co2 = Counter(), Counter()
+        self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
+        self.od_movement_counts = Counter()
+        self.od_rows = []
         self.rows, self.tracks, self.intervals_cache = [], {}, []
         self.last_crossing_event = None
         self._archived_current_run = False
@@ -724,6 +775,7 @@ class Stream:
 
         self.w, self.h = work_size(W, H, self.settings.work_width)
         self.P, self.N = line_geometry(self.job, self.w, self.h)
+        self.gate_polys = self._compile_gate_polys(self.w, self.h)
         self.max_gap = max(6, round(1.5 * fps))
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
         self.live_fps = max(1.0, min(fps / self.settings.frame_stride, float(play_fps)))
@@ -1015,8 +1067,58 @@ class Stream:
 
                 pt = np.array([(sbox[0] + sbox[2]) * 0.5, sbox[3]], dtype=float)
                 cat = best_category(t, det_cat) or det_cat
+                prev_pt = t.get("prev_pt")
+                t["prev_pt"] = pt
 
-                if not t["counted"]:
+                # Multi-Arm Gate O-D Tracking (Inbound / Outbound / Internal / External)
+                if self.gate_polys and prev_pt is not None and not t.get("od_counted"):
+                    for arm, g_poly, _g_lbl in self.gate_polys:
+                        if crosses(prev_pt, pt, g_poly):
+                            origin = t.get("origin_arm")
+                            if origin is None:
+                                t["origin_arm"] = arm
+                                t["origin_t"] = round(i / fps, 2)
+                                break
+                            elif arm != origin:
+                                t["od_counted"] = True
+                                mv = classify_od_movement(self.job.get("place_code", ""), origin, arm)
+                                if mv:
+                                    mtype = mv["type"]
+                                    mid = mv["id"]
+                                    self.od_counts[mtype][cat] += 1
+                                    self.od_movement_counts[mid] += 1
+                                    t_sec = round(i / fps, 2)
+                                    self.od_rows.append(
+                                        {
+                                            "time_s": t_sec,
+                                            "clock": clock(t_sec, self.job.get("start_time")),
+                                            "place_code": self.job.get("place_code", ""),
+                                            "origin_arm": origin,
+                                            "dest_arm": arm,
+                                            "movement_id": mid,
+                                            "movement_type": mtype,
+                                            "category": cat,
+                                            "track_id": tid,
+                                        }
+                                    )
+                                    self.last_crossing_event = {
+                                        "cat": cat,
+                                        "dir": f"{mtype} ({mid} {origin}->{arm})",
+                                        "clock": clock(t_sec, self.job.get("start_time")),
+                                        "video_sec": t_sec,
+                                        "tid": tid,
+                                    }
+                                    # Also reflect inbound/outbound into standard IN/OUT totals
+                                    if mtype in ("inbound", "outbound") and not t["counted"]:
+                                        dkey = "in" if mtype == "inbound" else "out"
+                                        t["counted"], t["dir"] = True, dkey
+                                        t["time_s"] = t_sec
+                                        t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
+                                        t["shown"] = (int(t_sec // step_sec), dkey, cat)
+                                        self.live[t["shown"]] += 1
+                                break
+
+                if not t["counted"] and not self.gate_polys:
                     move = update_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
                     if move is None:
                         move = late_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
@@ -1056,7 +1158,11 @@ class Stream:
 
         video_sec = (i + 1) / fps
         if canvas is not None:
-            draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
+            if self.gate_polys:
+                draw_gates(canvas, self.gate_polys)
+                draw_od_panel(canvas, self.od_counts, self.job.get("place_code", ""))
+            else:
+                draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
             draw_panel(
                 canvas,
                 self.live,
@@ -1155,6 +1261,10 @@ class Stream:
         table = self.table(self.done + 1)
         self.intervals_cache = table.to_dict("records")
         save_counts(table, self.tag, self.settings)
+        if self.od_rows:
+            od_csv = self.settings.work_dir / f"od_counts_{self.tag}.csv"
+            pd.DataFrame(self.od_rows).to_csv(od_csv, index=False)
+            LOG.ok("OD", f"Saved {len(self.od_rows)} O-D movement events -> {od_csv.name}")
         self.release()
 
         preview = self.preview if os.path.exists(self.preview) else None
@@ -1444,7 +1554,7 @@ def run_pipeline(hub: PipelineHub) -> None:
             while not hub.session_stop.is_set():
                 while not hub.control_q.empty():
                     cmd = hub.control_q.get_nowait()
-                    if cmd.get("action") in ("set_line", "video_reset", "video_stop", "stop_all") and pending:
+                    if cmd.get("action") in ("set_line", "set_gates", "video_reset", "video_stop", "stop_all") and pending:
                         handle_batch(*pending)
                         pending = None
                     apply_control(cmd)
