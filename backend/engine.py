@@ -492,7 +492,7 @@ class Stream:
 
         s_min = job.get("start_min") if job.get("start_min") is not None else self.settings.start_min
         self.start_min = float(s_min or 0.0)
-        self.end_min = job.get("end_min") if "end_min" in job and job.get("end_min") is not None else self.settings.end_min
+        self.end_min = job["end_min"] if "end_min" in job else self.settings.end_min
         self.tag = f"video{job['no']}_from{int(self.start_min)}min"
 
         self.state = "waiting"

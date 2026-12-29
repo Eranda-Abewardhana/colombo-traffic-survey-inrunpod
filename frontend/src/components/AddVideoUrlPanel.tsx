@@ -41,8 +41,8 @@ export default function AddVideoUrlPanel({
     { id: "row_1", url: "", count_mode: "auto", inbound: "auto" },
   ]);
   const [startMin, setStartMin] = useState<string>("0");
-  const [endMin, setEndMin] = useState<string>("15");
-  const [fullDuration, setFullDuration] = useState<boolean>(false);
+  const [endMin, setEndMin] = useState<string>("60");
+  const [fullDuration, setFullDuration] = useState<boolean>(true);
   const [autoStart, setAutoStart] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -86,7 +86,7 @@ export default function AddVideoUrlPanel({
       await addVideoUrls(config.backendUrl, config.authPinOrToken, {
         items: validItems,
         start_min: Number(startMin) || 0,
-        end_min: fullDuration ? "full" : Number(endMin) || 15,
+        end_min: fullDuration ? "full" : Number(endMin) || 60,
         auto_start: autoStart,
       });
       setRows([{ id: `row_${Date.now()}`, url: "", count_mode: "auto", inbound: "auto" }]);
@@ -295,7 +295,7 @@ export default function AddVideoUrlPanel({
                   checked={fullDuration}
                   onChange={(e) => setFullDuration(e.target.checked)}
                 />
-                <span>Full Video</span>
+                <span>Full Video (15-min intervals)</span>
               </label>
             </div>
 

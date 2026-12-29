@@ -161,7 +161,7 @@ class Settings:
     interval_min: int = 15
     run_videos: Optional[List[int]] = None
     start_min: float = 0.0
-    end_min: Optional[float] = 15.0
+    end_min: Optional[float] = None  # None = process full video in interval_min (15-min) blocks
     preview_min: Optional[float] = None  # None = encode full processed duration for History replay
 
     # Live streaming & HUD options
@@ -311,7 +311,7 @@ def load_settings() -> Settings:
         except Exception:
             pass
 
-    end_min_raw = os.environ.get("END_MIN", "15").strip()
+    end_min_raw = os.environ.get("END_MIN", "full").strip()
     if end_min_raw.lower() in ("", "none", "null", "full"):
         end_min: Optional[float] = None
     else:
