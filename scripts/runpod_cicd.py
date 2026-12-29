@@ -326,6 +326,25 @@ class RunPodClient:
                     return p
         return None
 
+    def cleanup_stale_ci_pods(self, keep_pod_id: Optional[str], preferred_gpus: List[str]) -> None:
+        """Terminates older stuck CI pods (colombo-traffic-survey-*) on wrong GPUs (e.g. RTX 4000 Ada from Run #4)."""
+        pods = self.list_my_pods()
+        want_shorts = [w.lower().replace("nvidia geforce ", "").replace("nvidia ", "").strip() for w in preferred_gpus]
+        for p in pods:
+            pid = str(p.get("id") or "")
+            pname = str(p.get("name") or "")
+            if not pid or pid == keep_pod_id:
+                continue
+            if pname.startswith("colombo-traffic-survey-") or pname.startswith("vehicle-counter-ci-"):
+                gpu_disp = str(((p.get("machine") or {}).get("gpuDisplayName")) or "").lower()
+                matches_want = any(ws and ws in gpu_disp for ws in want_shorts)
+                if not matches_want or keep_pod_id:
+                    log("CLEANUP", f"Terminating old/stuck CI Pod '{pname}' ({pid}, {gpu_disp or 'unknown GPU'})...")
+                    try:
+                        self.terminate_pod(pid)
+                    except Exception as exc:
+                        log("WARN", f"Could not terminate old Pod {pid}: {exc}")
+
     def configure_and_deploy_existing_pod(
         self,
         pod_id: str,
@@ -374,7 +393,14 @@ class RunPodClient:
         if docker_start_cmd:
             edit_input["dockerArgs"] = docker_start_cmd
 
-        self._graphql(gql, {"input": edit_input})
+        try:
+            self._graphql(gql, {"input": edit_input})
+        except Exception as exc:
+            # Retry keeping the Pod's exact existing containerDiskInGb if host disk resize was rejected
+            orig_disk = int(existing.get("containerDiskInGb") or 20)
+            log("WARN", f"podEditJob with {c_disk}GB disk note ({exc}); retrying with existing {orig_disk}GB disk...")
+            edit_input["containerDiskInGb"] = orig_disk
+            self._graphql(gql, {"input": edit_input})
 
         # Ensure the Pod is running after job edit
         time.sleep(2)
@@ -591,7 +617,12 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
     start_wait = time.time()
     last_wait_note = 0.0
 
+    boot_timeout_s = 240
     while time.time() < deadline:
+        if not header_shown and (time.time() - start_wait > boot_timeout_s):
+            raise TimeoutError(
+                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
+            )
         try:
             hr = requests.get(f"{backend_url}/api/health", timeout=10)
             if hr.status_code != 200 and not header_shown and (time.time() - last_wait_note >= 15.0):
@@ -658,7 +689,12 @@ def wait_for_frontend_ready(nextjs_url: str, timeout_s: int = 180) -> None:
     log("FRONTEND", f"Verifying Next.js Frontend UI health at {nextjs_url} ...")
     deadline = time.time() + timeout_s
     last_code = None
+    boot_timeout_s = 240
     while time.time() < deadline:
+        if not header_shown and (time.time() - start_wait > boot_timeout_s):
+            raise TimeoutError(
+                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
+            )
         try:
             r = requests.get(nextjs_url, timeout=10)
             last_code = r.status_code
@@ -680,7 +716,12 @@ def stream_runtime_logs_until_done(backend_url: str, start_cursor: int = 0, max_
     print(" LIVE RUNTIME VEHICLE COUNTING LOG STREAM", flush=True)
     print("=" * 78, flush=True)
 
+    boot_timeout_s = 240
     while time.time() < deadline:
+        if not header_shown and (time.time() - start_wait > boot_timeout_s):
+            raise TimeoutError(
+                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
+            )
         try:
             r = requests.get(f"{backend_url}/api/logs", params={"since": cursor, "limit": 500}, timeout=20)
             if r.status_code == 200:
@@ -969,6 +1010,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
 
         if existing_pod_id:
             pod_id = existing_pod_id
+            client.cleanup_stale_ci_pods(keep_pod_id=pod_id, preferred_gpus=gpu_types)
             allocated_gpu = client.configure_and_deploy_existing_pod(
                 pod_id=pod_id,
                 default_image=image,
