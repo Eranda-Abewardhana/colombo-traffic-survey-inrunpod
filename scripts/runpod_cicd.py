@@ -280,6 +280,110 @@ class RunPodClient:
 
         raise RuntimeError(f"Could not allocate any RunPod GPU Pod from {gpu_types}. Last error: {last_err}")
 
+    def list_my_pods(self) -> List[Dict[str, Any]]:
+        gql = """
+        query MyPods {
+          myself {
+            pods {
+              id
+              name
+              desiredStatus
+              imageName
+              containerDiskInGb
+              volumeInGb
+              volumeMountPath
+              ports
+              machine {
+                gpuDisplayName
+              }
+            }
+          }
+        }
+        """
+        try:
+            data = self._graphql(gql)
+            return ((data.get("myself") or {}).get("pods")) or []
+        except Exception:
+            try:
+                r = self.session.get(f"{REST_V2_BASE}/pods", timeout=30)
+                if r.status_code == 200:
+                    return r.json().get("pods") or []
+            except Exception:
+                pass
+        return []
+
+    def find_existing_running_pod(self, preferred_gpus: List[str]) -> Optional[Dict[str, Any]]:
+        """Finds an already-RUNNING Pod matching the requested GPU (e.g. RTX 5090) so CI/CD reuses it instead of double-billing."""
+        pods = self.list_my_pods()
+        running = [p for p in pods if str(p.get("desiredStatus") or p.get("status") or "").upper() == "RUNNING"]
+        if not running:
+            return None
+        for want in preferred_gpus:
+            want_short = want.lower().replace("nvidia geforce ", "").replace("nvidia ", "").strip()
+            for p in running:
+                gpu_disp = str(((p.get("machine") or {}).get("gpuDisplayName")) or "").lower()
+                if want_short and want_short in gpu_disp:
+                    return p
+        return None
+
+    def configure_and_deploy_existing_pod(
+        self,
+        pod_id: str,
+        default_image: str,
+        disk_gb: int,
+        ports: List[str],
+        env: Dict[str, str],
+        docker_start_cmd: Optional[str],
+    ) -> str:
+        """Updates an existing RunPod Pod in-place (exposing ports 8000/3000, injecting env secrets & startup cmd)."""
+        pods = self.list_my_pods()
+        existing = next((p for p in pods if p.get("id") == pod_id), None) or self.get_pod(pod_id)
+        cur_img = str(existing.get("imageName") or existing.get("image") or "").strip()
+        gpu_disp = str(((existing.get("machine") or {}).get("gpuDisplayName")) or "Existing GPU")
+
+        # Keep existing image if it already uses CUDA 12.8+ (instant 0s pull!), else upgrade to cu1281 image
+        if cur_img and ("cu128" in cur_img or "cuda12.8" in cur_img or os.environ.get("RUNPOD_IMAGE", "").strip()):
+            target_image = os.environ.get("RUNPOD_IMAGE", "").strip() or cur_img
+        else:
+            target_image = default_image
+
+        c_disk = max(int(existing.get("containerDiskInGb") or 0), disk_gb)
+        v_disk = int(existing.get("volumeInGb") or 0)
+        v_path = str(existing.get("volumeMountPath") or "/workspace")
+        merged_ports = list(dict.fromkeys(ports + ["8888/http"]))
+
+        log("DEPLOY", f"Updating Pod {pod_id} ({gpu_disp}) -> image={target_image}, ports={merged_ports}")
+        gql = """
+        mutation EditPod($input: PodEditJobInput!) {
+          podEditJob(input: $input) {
+            id
+            imageName
+            ports
+          }
+        }
+        """
+        edit_input: Dict[str, Any] = {
+            "podId": pod_id,
+            "imageName": target_image,
+            "containerDiskInGb": c_disk,
+            "volumeInGb": v_disk,
+            "volumeMountPath": v_path,
+            "ports": ",".join(merged_ports),
+            "env": [{"key": k, "value": str(v)} for k, v in env.items()],
+        }
+        if docker_start_cmd:
+            edit_input["dockerArgs"] = docker_start_cmd
+
+        self._graphql(gql, {"input": edit_input})
+
+        # Ensure the Pod is running after job edit
+        time.sleep(2)
+        info = self.get_pod(pod_id)
+        st = str(info.get("desiredStatus") or info.get("status") or "").upper()
+        if st != "RUNNING":
+            self.start_pod(pod_id)
+        return gpu_disp
+
     def get_pod(self, pod_id: str) -> Dict[str, Any]:
         try:
             r = self.session.get(f"{REST_V2_BASE}/pods/{pod_id}", timeout=30)
@@ -852,10 +956,27 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
 
         created_by_ci = False
         allocated_gpu = "Existing Pod"
+
+        # If RUNPOD_POD_ID wasn't explicitly set, check if user already has a RUNNING matching GPU Pod (e.g. RTX 5090)
+        if not existing_pod_id:
+            found_pod = client.find_existing_running_pod(gpu_types)
+            if found_pod and found_pod.get("id"):
+                existing_pod_id = str(found_pod["id"])
+                log(
+                    "DISCOVER",
+                    f"Found your already-running Pod '{found_pod.get('name')}' ({existing_pod_id}) — deploying onto it!",
+                )
+
         if existing_pod_id:
             pod_id = existing_pod_id
-            log("DEPLOY", f"Deploying latest commit onto existing RunPod Pod: {pod_id}")
-            client.restart_or_start_pod(pod_id)
+            allocated_gpu = client.configure_and_deploy_existing_pod(
+                pod_id=pod_id,
+                default_image=image,
+                disk_gb=disk_gb,
+                ports=["8000/http", "3000/http", "22/tcp"],
+                env=pod_env,
+                docker_start_cmd=docker_cmd,
+            )
             save_active_pod_state(pod_id, created_by_ci=False, cleanup_action="keep", deployed_keep_live=True)
         else:
             run_num = os.environ.get("GITHUB_RUN_NUMBER", str(int(time.time()) % 10000))

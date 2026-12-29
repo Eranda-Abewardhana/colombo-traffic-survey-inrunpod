@@ -78,7 +78,15 @@ fi
 echo "[BUILD 3/6] Runtime versions: Node $(node -v) | npm $(npm -v) | $(python3 --version)"
 
 # 4. Install Python dependencies (shows full pip build & wheel installation logs)
-echo "[BUILD 4/6] Installing Python GPU backend packages..."
+echo "[BUILD 4/6] Verifying PyTorch CUDA architecture & installing Python GPU packages..."
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format=csv,noheader | grep -Eqi "5090|5080"; then
+  if ! python3 -c "import torch; assert any('120' in a for a in torch.cuda.get_arch_list())" >/dev/null 2>&1; then
+    echo "[BUILD 4/6] RTX 50-series (Blackwell sm_120) detected — upgrading PyTorch to CUDA 12.8 (+cu128)..."
+    python3 -m pip install --no-cache-dir --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu128
+  else
+    echo "[BUILD 4/6] PyTorch native Blackwell sm_120 (CUDA 12.8+) support verified!"
+  fi
+fi
 if [ ! -f "$APP_ROOT/.deps_installed" ] || [ "${FORCE_PIP_INSTALL:-false}" = "true" ]; then
   python3 -m pip install --no-cache-dir --upgrade pip
   python3 -m pip install --no-cache-dir --progress-bar off -r "$APP_ROOT/backend/requirements.txt"
