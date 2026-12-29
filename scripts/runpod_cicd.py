@@ -51,12 +51,12 @@ ARTIFACTS_DIR = Path(os.environ.get("CICD_ARTIFACTS_DIR", "cicd_artifacts")).res
 # CUDA 12.8.1 + PyTorch 2.8.0 supports Blackwell (RTX 5090 sm_120) AND Ada/Ampere (RTX 4090, L4, A40, 3090)
 DEFAULT_PYTORCH_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 DEFAULT_GPU_FALLBACKS = [
-    "NVIDIA GeForce RTX 5090",
+    "NVIDIA GeForce RTX 4090",
 ]
 
 AUTO_FALLBACK_GPUS = [
-    "NVIDIA GeForce RTX 5090",
     "NVIDIA GeForce RTX 4090",
+    "NVIDIA GeForce RTX 5090",
     "NVIDIA L40S",
     "NVIDIA RTX 6000 Ada Generation",
     "NVIDIA A40",
@@ -313,7 +313,7 @@ class RunPodClient:
         return []
 
     def find_existing_running_pod(self, preferred_gpus: List[str]) -> Optional[Dict[str, Any]]:
-        """Finds an already-RUNNING Pod matching the requested GPU (e.g. RTX 5090) so CI/CD reuses it instead of double-billing."""
+        """Finds an already-RUNNING Pod matching the requested GPU (or any single running Pod) so CI/CD reuses it instead of double-billing."""
         pods = self.list_my_pods()
         running = [p for p in pods if str(p.get("desiredStatus") or p.get("status") or "").upper() == "RUNNING"]
         if not running:
@@ -324,6 +324,9 @@ class RunPodClient:
                 gpu_disp = str(((p.get("machine") or {}).get("gpuDisplayName")) or "").lower()
                 if want_short and want_short in gpu_disp:
                     return p
+        # If the user manually started a single GPU Pod (e.g. RTX 4090/5090/L4), deploy directly onto it
+        if len(running) == 1:
+            return running[0]
         return None
 
     def cleanup_stale_ci_pods(self, keep_pod_id: Optional[str], preferred_gpus: List[str]) -> None:
