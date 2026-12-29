@@ -3,6 +3,85 @@ import { PresetsPayload } from "@/types/pipeline";
 export const DEFAULT_PRESETS: PresetsPayload = {
   "places": [
     {
+      "place_code": "C4",
+      "name": "Olcott Mawatha east / Saunders Place / Mihindu Mawatha",
+      "camera_ids": [],
+      "camera_label": "C4 Cordon",
+      "default_count_mode": "both",
+      "inbound_movements": [
+        "M3: C to A — Olcott Mw east (LK025) -> Olcott Mw west (LK023)",
+        "M4: C to B — Olcott Mw east (LK025) -> Saunders Pl (LK024)"
+      ],
+      "outbound_movements": [
+        "M2: A to C — Olcott Mw west (LK023) -> Olcott Mw east (LK025)",
+        "M5: B to C — Saunders Pl (LK024) -> Olcott Mw east (LK025)",
+        "M6: A to D — Olcott Mw west (LK023) -> Mihindu Mw (LK026)",
+        "M7: B to D — Saunders Pl (LK024) -> Mihindu Mw (LK026)"
+      ],
+      "internal_movements": [
+        "M1 (A->B)"
+      ],
+      "external_movements": [
+        "M8 (C->D)"
+      ],
+      "note": "Olcott Mw east (LK025) and Mihindu Mw (LK026) are outside roads.",
+      "default_line": null,
+      "default_inbound": "left",
+      "default_line_source": "",
+      "arms": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "arm_labels": {
+        "A": "Olcott Mw west (LK023)",
+        "B": "Saunders Pl (LK024)",
+        "C": "Olcott Mw east (LK025)",
+        "D": "Mihindu Mw (LK026)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "inside",
+        "C": "outside",
+        "D": "outside"
+      },
+      "od_movements": {
+        "A->B": {
+          "id": "M1",
+          "type": "internal"
+        },
+        "A->C": {
+          "id": "M2",
+          "type": "outbound"
+        },
+        "C->A": {
+          "id": "M3",
+          "type": "inbound"
+        },
+        "C->B": {
+          "id": "M4",
+          "type": "inbound"
+        },
+        "B->C": {
+          "id": "M5",
+          "type": "outbound"
+        },
+        "A->D": {
+          "id": "M6",
+          "type": "outbound"
+        },
+        "B->D": {
+          "id": "M7",
+          "type": "outbound"
+        },
+        "C->D": {
+          "id": "M8",
+          "type": "external"
+        }
+      }
+    },
+    {
       "place_code": "C5",
       "name": "Old Moor Street / Dam Street",
       "camera_ids": [
@@ -49,12 +128,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -81,7 +160,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -91,12 +170,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -105,12 +184,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -129,6 +212,13 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "C": "Old Moor St (LK048)",
         "D": "Dam St east (LK049)",
         "E": "Saunders Pl south (LK046)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "inside",
+        "C": "outside",
+        "D": "outside",
+        "E": "inside"
       },
       "od_movements": {
         "A->B": {
@@ -216,6 +306,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "Saunders Pl north (LK051)",
         "C": "New Moor St east (LK052)",
         "D": "Saunders Pl south (LK047)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "inside",
+        "C": "outside",
+        "D": "inside"
       },
       "od_movements": {
         "A->C": {
@@ -328,6 +424,11 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "Saunders Pl (LK051)",
         "C": "Central Rd west (LK033)"
       },
+      "arm_zones": {
+        "A": "outside",
+        "B": "inside",
+        "C": "inside"
+      },
       "od_movements": {
         "A->C": {
           "id": "M1",
@@ -361,9 +462,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       ],
       "external_movements": [],
       "note": "There is no inbound movement at this point. M1 and M3 are also corridor count S6 on LK056.",
-      "default_line": null,
-      "default_inbound": "right",
-      "default_line_source": "",
+      "default_line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "default_inbound": "up",
+      "default_line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "default_gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ],
       "arms": [
         "A",
         "B",
@@ -373,6 +527,11 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "A": "Sir Ratnajothi Mw west (LK034)",
         "B": "St Paul's Mw (LK055)",
         "C": "Sir Ratnajothi Mw east (LK056)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "inside",
+        "C": "outside"
       },
       "od_movements": {
         "A->C": {
@@ -425,6 +584,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "Sri Kathiresan St north (LK068)",
         "C": "St Paul's Mw east (LK055)",
         "D": "Sri Kathiresan St south (LK036)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "outside",
+        "C": "inside",
+        "D": "inside"
       },
       "od_movements": {
         "A->C": {
@@ -486,6 +651,11 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "A": "Sea St south (LK066)",
         "B": "Sea St north (LK069)",
         "C": "St Paul's Mw (LK067)"
+      },
+      "arm_zones": {
+        "A": "inside",
+        "B": "outside",
+        "C": "inside"
       },
       "od_movements": {
         "A->B": {
@@ -558,12 +728,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -590,7 +760,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -600,12 +770,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -614,12 +784,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -654,12 +828,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -686,7 +860,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -696,12 +870,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -710,12 +884,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -750,12 +928,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -782,7 +960,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -792,12 +970,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -806,12 +984,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -846,12 +1028,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -878,7 +1060,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -888,12 +1070,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -902,12 +1084,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -942,12 +1128,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -974,7 +1160,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -984,12 +1170,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -998,12 +1184,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1038,12 +1228,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1070,7 +1260,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1080,12 +1270,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1094,12 +1284,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1134,12 +1328,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1166,7 +1360,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1176,12 +1370,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1190,12 +1384,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1230,12 +1428,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1262,7 +1460,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1272,12 +1470,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1286,12 +1484,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1326,12 +1528,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1358,7 +1560,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1368,12 +1570,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1382,12 +1584,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1422,12 +1628,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1454,7 +1660,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1464,12 +1670,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1478,12 +1684,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1518,12 +1728,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1550,7 +1760,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1560,12 +1770,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1574,12 +1784,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1614,12 +1828,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1646,7 +1860,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1656,12 +1870,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1670,12 +1884,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1710,12 +1928,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1742,7 +1960,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1752,12 +1970,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1766,12 +1984,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -1806,12 +2028,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.025,
-              0.675
+              0.065,
+              0.572
             ],
             [
-              0.305,
-              0.595
+              0.265,
+              0.592
             ]
           ],
           "label": "Dam St west (LK050)"
@@ -1838,7 +2060,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
               0.64
             ],
             [
-              0.915,
+              0.92,
               0.795
             ]
           ],
@@ -1848,12 +2070,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "D",
           "line": [
             [
-              0.915,
+              0.92,
               0.805
             ],
             [
-              0.725,
-              0.92
+              0.715,
+              0.925
             ]
           ],
           "label": "Dam St east (LK049)"
@@ -1862,12 +2084,16 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "E",
           "line": [
             [
-              0.025,
-              0.885
+              0.095,
+              0.61
             ],
             [
-              0.715,
-              0.92
+              0.115,
+              0.905
+            ],
+            [
+              0.695,
+              0.925
             ]
           ],
           "label": "Saunders Pl south (LK046)"
@@ -3045,10 +3271,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "07:00 – 08:00",
       "url": "https://drive.google.com/file/d/14AL1qKgHlaCKp0Vl403cNIDMf6ije70m/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_08_09",
@@ -3061,10 +3339,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "08:00 – 09:00",
       "url": "https://drive.google.com/file/d/1FA_eilkXVpQdefjxABbq9Tcy-9FJ9wEa/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_09_10",
@@ -3077,10 +3407,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "09:00 – 10:00",
       "url": "https://drive.google.com/file/d/1vw9b0ho9976YY5oIzASZIOpkIWWSTd03/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_10_11",
@@ -3093,10 +3475,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "10:00 – 11:00",
       "url": "https://drive.google.com/file/d/1foTBmw6AIEw5HHgfw7U_K7nNWGOn4fJu/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_11_12",
@@ -3109,10 +3543,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "11:00 – 12:00",
       "url": "https://drive.google.com/file/d/1DQisZ7DQVyIJdFox3TKaiqgnt49W1DNT/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_12_13",
@@ -3125,10 +3611,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "12:00 – 13:00",
       "url": "https://drive.google.com/file/d/1nZy8Uw1Ll7ptkgyQmSwASKSC29zohYiG/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_13_14",
@@ -3141,10 +3679,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "13:00 – 14:00",
       "url": "https://drive.google.com/file/d/1Awfr3AIj-QAzX-BJhbPCQ4UKu0BsNGJD/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_14_15",
@@ -3157,10 +3747,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "14:00 – 15:00",
       "url": "https://drive.google.com/file/d/13Dz24QAo2aiMwCYWnkQOw3YbRJUxSwFt/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_15_16",
@@ -3173,10 +3815,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "15:00 – 16:00",
       "url": "https://drive.google.com/file/d/1MlMVIRvgdZ5QQUttUtQFy6D7or3cpLt-/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_16_17",
@@ -3189,10 +3883,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "16:00 – 17:00",
       "url": "https://drive.google.com/file/d/1ByWIJfcL5UoPsCZp4OQOtyp-YD_cQbWZ/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_17_18",
@@ -3205,10 +3951,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "17:00 – 18:00",
       "url": "https://drive.google.com/file/d/1HQWP5OexydzXqA6ne73tueiaQnjGuRSA/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_18_19",
@@ -3221,10 +4019,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "18:00 – 19:00",
       "url": "https://drive.google.com/file/d/1lqs_7giOH5RBzC8E-ZT-DpeoEW2gwtlr/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.025,
+          0.72
+        ],
+        [
+          0.555,
+          0.895
+        ]
+      ],
+      "inbound": "up",
+      "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.195,
+              0.315
+            ],
+            [
+              0.735,
+              0.355
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw west (LK034)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.755,
+              0.375
+            ],
+            [
+              0.655,
+              0.685
+            ]
+          ],
+          "label": "St Paul's Mw (LK055)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.025,
+              0.72
+            ],
+            [
+              0.555,
+              0.895
+            ]
+          ],
+          "label": "Sir Ratnajothi Mw east (LK056)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_08_09",

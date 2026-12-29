@@ -61,7 +61,7 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "C9_C36",
     label: "C9/S6 · C36",
-    sublabel: "Lens 2 · Dec 17 · OUTBOUND",
+    sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
     match: (v) => v.camera_id === "C36",
   },
   {
@@ -222,8 +222,8 @@ export default function SurveyPresetsPanel({
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               Mapped by Place &amp; Camera ID with diagram-verified{" "}
-              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> rules.{" "}
-              <b style={{ color: "var(--ui-accent)" }}>C1 (C5) &amp; C18 (C7)</b> ship with multi-arm O–D Gates enabled by default;{" "}
+              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> cordon rules.{" "}
+              <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C18 (C7) &amp; C36 (C9/S6)</b> ship with multi-arm O–D Gates enabled by default;{" "}
               other cameras auto-detect their yellow boundary (editable in UI).
             </p>
           </div>

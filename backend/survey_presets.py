@@ -13,16 +13,52 @@ _C1_INBOUND = "down"
 _C18_LINE = [[0.060, 0.610], [0.555, 0.535]]
 _C18_INBOUND = "down"
 
+_C36_LINE = [[0.025, 0.720], [0.555, 0.895]]
+_C36_INBOUND = "up"
+
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
-    "inbound": "#22C55E",   # Green (matches diagram legend)
-    "outbound": "#F97316",  # Orange
-    "internal": "#3B82F6",  # Blue
-    "external": "#A855F7",  # Purple
+    "inbound": "#22C55E",   # Green (outside -> inside)
+    "outbound": "#F97316",  # Orange (inside -> outside)
+    "internal": "#3B82F6",  # Blue (inside -> inside)
+    "external": "#A855F7",  # Purple (outside -> outside)
 }
 
-# Exact Origin -> Destination movement matrices transcribed from the C5-C11 survey diagrams.
+# Universal Colombo Study-Area Cordon Rule:
+#   outside -> inside  = inbound
+#   inside  -> outside = outbound
+#   inside  -> inside  = internal
+#   outside -> outside = external
+ZONE_PAIR_TO_TYPE: Dict[ tuple, str ] = {
+    ("outside", "inside"): "inbound",
+    ("inside", "outside"): "outbound",
+    ("inside", "inside"): "internal",
+    ("outside", "outside"): "external",
+}
+
+# Exact Origin -> Destination movement matrices & study-area arm zones (C4-C11 / S6).
 PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
+    "C4": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "Olcott Mw west (LK023)",
+            "B": "Saunders Pl (LK024)",
+            "C": "Olcott Mw east (LK025)",
+            "D": "Mihindu Mw (LK026)",
+        },
+        "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "outside"},
+        "entry_only_arms": [],
+        "od_movements": {
+            "A->B": {"id": "M1", "type": "internal"},
+            "A->C": {"id": "M2", "type": "outbound"},
+            "C->A": {"id": "M3", "type": "inbound"},
+            "C->B": {"id": "M4", "type": "inbound"},
+            "B->C": {"id": "M5", "type": "outbound"},
+            "A->D": {"id": "M6", "type": "outbound"},
+            "B->D": {"id": "M7", "type": "outbound"},
+            "C->D": {"id": "M8", "type": "external"},
+        },
+    },
     "C5": {
         "arms": ["A", "B", "C", "D", "E"],
         "arm_labels": {
@@ -32,6 +68,9 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "D": "Dam St east (LK049)",
             "E": "Saunders Pl south (LK046)",
         },
+        # A, B, E are inside study area; C, D are outside cordon roads. A and C are one-way into junction.
+        "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "outside", "E": "inside"},
+        "entry_only_arms": ["A", "C"],
         "od_movements": {
             "A->B": {"id": "M1", "type": "internal"},
             "A->D": {"id": "M2", "type": "outbound"},
@@ -55,6 +94,8 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "C": "New Moor St east (LK052)",
             "D": "Saunders Pl south (LK047)",
         },
+        "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "inside"},
+        "entry_only_arms": ["A"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "outbound"},
             "A->D": {"id": "M2", "type": "internal"},
@@ -71,6 +112,8 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "B": "Saunders Pl (LK051)",
             "C": "Central Rd west (LK033)",
         },
+        "arm_zones": {"A": "outside", "B": "inside", "C": "inside"},
+        "entry_only_arms": ["A"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "inbound"},
             "A->B": {"id": "M2", "type": "inbound"},
@@ -84,6 +127,8 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "B": "St Paul's Mw (LK055)",
             "C": "Sir Ratnajothi Mw east (LK056)",
         },
+        "arm_zones": {"A": "inside", "B": "inside", "C": "outside"},
+        "entry_only_arms": ["A"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "outbound"},
             "A->B": {"id": "M2", "type": "internal"},
@@ -98,6 +143,8 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "C": "St Paul's Mw east (LK055)",
             "D": "Sri Kathiresan St south (LK036)",
         },
+        "arm_zones": {"A": "inside", "B": "outside", "C": "inside", "D": "inside"},
+        "entry_only_arms": ["B"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "internal"},
             "A->D": {"id": "M2", "type": "internal"},
@@ -115,6 +162,8 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "B": "Sea St north (LK069)",
             "C": "St Paul's Mw (LK067)",
         },
+        "arm_zones": {"A": "inside", "B": "outside", "C": "inside"},
+        "entry_only_arms": ["A"],
         "od_movements": {
             "A->B": {"id": "M1", "type": "outbound"},
             "A->C": {"id": "M2", "type": "internal"},
@@ -133,35 +182,62 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "inbound": _C18_INBOUND,
         "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
     },
+    "C36": {
+        "line": _C36_LINE,
+        "inbound": _C36_INBOUND,
+        "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+    },
 }
 
 # Default Multi-Arm O-D Gates per camera frame (normalized 0..1 frame coordinates).
-# C1 (Place C5: Old Moor St / Dam St) — 5 arms A..E:
-#   Arm A = Dam St west (LK050), Arm B = Saunders Pl north (LK047), Arm C = Old Moor St (LK048),
-#   Arm D = Dam St east (LK049), Arm E = Saunders Pl south (LK046).
-# C18 (Place C7: Central Rd / Saunders Pl) — 3 arms A..C:
-#   Arm A = Central Rd east (LK054, top-left incoming main road),
-#   Arm B = Saunders Pl (LK051, right-side road across double white stop line),
-#   Arm C = Central Rd west (LK033, bottom-right outgoing main road).
 _C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
 _C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
+_C9_ARM_LABELS = PLACE_OD_SPECS["C9"]["arm_labels"]
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
     "C1": [
-        {"arm": "A", "line": [[0.025, 0.675], [0.305, 0.595]], "label": _C5_ARM_LABELS["A"]},
+        {"arm": "A", "line": [[0.065, 0.572], [0.265, 0.592]], "label": _C5_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.395, 0.580], [0.895, 0.632]], "label": _C5_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.895, 0.640], [0.915, 0.795]], "label": _C5_ARM_LABELS["C"]},
-        {"arm": "D", "line": [[0.915, 0.805], [0.725, 0.920]], "label": _C5_ARM_LABELS["D"]},
-        {"arm": "E", "line": [[0.025, 0.885], [0.715, 0.920]], "label": _C5_ARM_LABELS["E"]},
+        {"arm": "C", "line": [[0.895, 0.640], [0.920, 0.795]], "label": _C5_ARM_LABELS["C"]},
+        {"arm": "D", "line": [[0.920, 0.805], [0.715, 0.925]], "label": _C5_ARM_LABELS["D"]},
+        {"arm": "E", "line": [[0.095, 0.610], [0.115, 0.905], [0.695, 0.925]], "label": _C5_ARM_LABELS["E"]},
     ],
     "C18": [
         {"arm": "A", "line": [[0.060, 0.610], [0.555, 0.535]], "label": _C7_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.790, 0.488], [0.985, 0.642]], "label": _C7_ARM_LABELS["B"]},
         {"arm": "C", "line": [[0.125, 0.905], [0.980, 0.765]], "label": _C7_ARM_LABELS["C"]},
     ],
+    "C36": [
+        {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.755, 0.375], [0.655, 0.685]], "label": _C9_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
+    ],
 }
 
-# Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C5-C11).
+# Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C4-C11).
 SURVEY_PLACES: List[Dict[str, Any]] = [
+    {
+        "place_code": "C4",
+        "name": "Olcott Mawatha east / Saunders Place / Mihindu Mawatha",
+        "camera_ids": [],
+        "camera_label": "C4 Cordon",
+        "default_count_mode": "both",
+        "inbound_movements": [
+            "M3: C to A — Olcott Mw east (LK025) -> Olcott Mw west (LK023)",
+            "M4: C to B — Olcott Mw east (LK025) -> Saunders Pl (LK024)",
+        ],
+        "outbound_movements": [
+            "M2: A to C — Olcott Mw west (LK023) -> Olcott Mw east (LK025)",
+            "M5: B to C — Saunders Pl (LK024) -> Olcott Mw east (LK025)",
+            "M6: A to D — Olcott Mw west (LK023) -> Mihindu Mw (LK026)",
+            "M7: B to D — Saunders Pl (LK024) -> Mihindu Mw (LK026)",
+        ],
+        "internal_movements": ["M1 (A->B)"],
+        "external_movements": ["M8 (C->D)"],
+        "note": "Olcott Mw east (LK025) and Mihindu Mw (LK026) are outside roads.",
+        "default_line": None,
+        "default_inbound": "left",
+        "default_line_source": "",
+    },
     {
         "place_code": "C5",
         "name": "Old Moor Street / Dam Street",
@@ -239,9 +315,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "internal_movements": ["M2 (A->B)"],
         "external_movements": [],
         "note": "There is no inbound movement at this point. M1 and M3 are also corridor count S6 on LK056.",
-        "default_line": None,
-        "default_inbound": "right",
-        "default_line_source": "",
+        "default_line": _C36_LINE,
+        "default_inbound": _C36_INBOUND,
+        "default_line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+        "default_gates": CAMERA_DEFAULT_GATES["C36"],
     },
     {
         "place_code": "C10",
@@ -287,6 +364,7 @@ for _place in SURVEY_PLACES:
     _od = PLACE_OD_SPECS.get(_place["place_code"], {})
     _place["arms"] = _od.get("arms", ["A", "B", "C", "D", "E"])
     _place["arm_labels"] = _od.get("arm_labels", {})
+    _place["arm_zones"] = _od.get("arm_zones", {})
     _place["od_movements"] = _od.get("od_movements", {})
     PLACE_BY_CODE[_place["place_code"]] = _place
     for _cam in _place["camera_ids"]:
@@ -294,12 +372,31 @@ for _place in SURVEY_PLACES:
 
 
 def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Optional[Dict[str, str]]:
-    """Maps (place_code, origin_arm, dest_arm) -> {'id': 'M6', 'type': 'inbound'|'outbound'|'internal'|'external'}."""
+    """
+    Maps (place_code, origin_arm, dest_arm) -> {'id': 'M6', 'type': 'inbound'|'outbound'|'internal'|'external'}.
+    Uses exact survey diagram movement IDs first, then applies the universal Colombo study-area cordon rule
+    (outside->inside = inbound, inside->outside = outbound, inside->inside = internal, outside->outside = external)
+    while rejecting exits into one-way entry-only arms.
+    """
     spec = PLACE_OD_SPECS.get((place_code or "").upper())
     if not spec:
         return None
-    key = f"{origin_arm.upper()}->{dest_arm.upper()}"
-    return spec["od_movements"].get(key)
+    o_arm = origin_arm.upper().strip()
+    d_arm = dest_arm.upper().strip()
+    if not o_arm or not d_arm or o_arm == d_arm:
+        return None
+    key = f"{o_arm}->{d_arm}"
+    exact = spec["od_movements"].get(key)
+    if exact:
+        return exact
+    if d_arm in (spec.get("entry_only_arms") or []):
+        return None
+    zones = spec.get("arm_zones") or {}
+    if o_arm in zones and d_arm in zones:
+        mtype = ZONE_PAIR_TO_TYPE.get((zones[o_arm], zones[d_arm]))
+        if mtype:
+            return {"id": f"{o_arm}->{d_arm}", "type": mtype}
+    return None
 
 DEFAULT_FOLDERS: List[Dict[str, Any]] = [
     {

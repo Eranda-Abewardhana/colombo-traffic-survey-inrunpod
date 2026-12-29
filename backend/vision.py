@@ -223,7 +223,12 @@ def draw_gates(
             cv2.circle(img, (int(px), int(py)), rad + 2, black_bgr, -1, cv2.LINE_AA)
             cv2.circle(img, (int(px), int(py)), rad, col, -1, cv2.LINE_AA)
 
-        mid_f = P.mean(axis=0)
+        if len(P) >= 2:
+            seg_lens = [float(np.hypot(b[0] - a[0], b[1] - a[1])) for a, b in zip(P[:-1], P[1:])]
+            best_k = int(np.argmax(seg_lens))
+            mid_f = 0.5 * (P[best_k] + P[best_k + 1])
+        else:
+            mid_f = P.mean(axis=0)
         vec = center - mid_f
         v_norm = float(np.hypot(vec[0], vec[1]))
         if v_norm > 4.0:

@@ -300,6 +300,7 @@ export interface SurveyPlacePreset {
   default_gates?: ArmGate[];
   arms?: string[];
   arm_labels?: Record<string, string>;
+  arm_zones?: Record<string, "inside" | "outside" | string>;
   od_movements?: Record<string, OdMovementSpec>;
 }
 

@@ -1068,7 +1068,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             save_active_pod_state(pod_id, created_by_ci=True, cleanup_action="terminate", deployed_keep_live=False)
             log("DEPLOY", f"Allocated RunPod Pod ID: {pod_id} on {allocated_gpu}")
 
-        nextjs_url = f"https://{pod_id}-3000.proxy.runpod.net"
+        nextjs_url = f"https://{pod_id}-3000.proxy.runpod.net/live"
         backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
 
         try:

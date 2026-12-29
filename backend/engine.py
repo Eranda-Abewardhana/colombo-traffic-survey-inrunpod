@@ -580,10 +580,64 @@ class Stream:
         )
         return polys
 
-    def _gate_side(self, g_poly: np.ndarray, p: np.ndarray) -> float:
-        a, b = g_poly[0], g_poly[-1]
-        d = b - a
-        return float(d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0]))
+    def _segment_crossing_is_entry(self, q0: np.ndarray, q1: np.ndarray, g_poly: np.ndarray) -> Optional[bool]:
+        """
+        Checks if step q0->q1 crosses any segment of g_poly.
+        Returns True when crossing INWARD toward self.gate_center, False when crossing OUTWARD, or None if not crossed.
+        Works accurately for 2-point lines and multi-point L-shaped polylines alike.
+        """
+        r = q1 - q0
+        for a, b in zip(g_poly[:-1], g_poly[1:]):
+            d, w = b - a, a - q0
+            den = r[0] * d[1] - r[1] * d[0]
+            if abs(den) > 1e-9:
+                u = (w[0] * d[1] - w[1] * d[0]) / den
+                v = (w[0] * r[1] - w[1] * r[0]) / den
+                if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
+                    seg_mid = 0.5 * (a + b)
+                    n = np.array([-d[1], d[0]], dtype=float)
+                    if float(np.dot(n, self.gate_center - seg_mid)) < 0.0:
+                        n = -n
+                    return float(np.dot(r, n)) > 0.0
+        return None
+
+    @staticmethod
+    def _dist_to_poly(pt: np.ndarray, g_poly: np.ndarray) -> float:
+        best = float("inf")
+        for a, b in zip(g_poly[:-1], g_poly[1:]):
+            d = b - a
+            denom = float(np.dot(d, d))
+            t_proj = float(np.clip(np.dot(pt - a, d) / denom, 0.0, 1.0)) if denom > 1e-9 else 0.0
+            proj = a + t_proj * d
+            best = min(best, float(np.hypot(pt[0] - proj[0], pt[1] - proj[1])))
+        return best
+
+    def _infer_spawn_origin_arm(
+        self,
+        first_pt: np.ndarray,
+        exit_pt: np.ndarray,
+        dest_arm: str,
+        max_dim: float,
+    ) -> Optional[str]:
+        """
+        Fallback when a large truck/bus spawns slightly inside an incoming road gate (or at frame 0 of the video):
+        picks the closest valid entry gate near first_pt if the vehicle traveled across the junction to dest_arm.
+        """
+        if float(np.hypot(exit_pt[0] - first_pt[0], exit_pt[1] - first_pt[1])) < 0.08 * max_dim:
+            return None
+        pcode = self.job.get("place_code", "")
+        best_arm: Optional[str] = None
+        best_dist = 0.24 * max_dim
+        for cand_arm, cand_poly, _ in self.gate_polys:
+            if cand_arm == dest_arm:
+                continue
+            if pcode and classify_od_movement(pcode, cand_arm, dest_arm) is None:
+                continue
+            dist = self._dist_to_poly(first_pt, cand_poly)
+            if dist < best_dist:
+                best_dist = dist
+                best_arm = cand_arm
+        return best_arm
 
     def _od_snapshot(self) -> Dict[str, Dict[str, int]]:
         totals = self.direction_totals()
@@ -1114,25 +1168,28 @@ class Stream:
 
                 pt = np.array([(sbox[0] + sbox[2]) * 0.5, sbox[3]], dtype=float)
                 cat = best_category(t, det_cat) or det_cat
+                if "first_pt" not in t:
+                    t["first_pt"] = pt.copy()
                 prev_pt = t.get("prev_pt")
                 t["prev_pt"] = pt
 
                 # Multi-Arm Gate O-D Tracking (Inbound / Outbound / Internal / External)
-                # ENTRY = crossing a gate toward the junction centre (sets origin arm);
-                # EXIT  = crossing a gate away from the centre (sets destination arm -> classify movement).
+                # ENTRY = crossing a gate segment toward the junction centre (sets origin arm);
+                # EXIT  = crossing a gate segment away from the centre (sets destination arm -> classify movement).
                 if self.gate_polys and prev_pt is not None and not t.get("od_counted"):
                     for arm, g_poly, _g_lbl in self.gate_polys:
-                        if crosses(prev_pt, pt, g_poly):
-                            centre_side = self._gate_side(g_poly, self.gate_center)
-                            now_side = self._gate_side(g_poly, pt)
-                            entering = (centre_side * now_side) > 0
-                            origin = t.get("origin_arm")
-                            if entering:
+                        crossing_entry = self._segment_crossing_is_entry(prev_pt, pt, g_poly)
+                        if crossing_entry is not None:
+                            if crossing_entry:
                                 t["origin_arm"] = arm
                                 t["origin_t"] = round(i / fps, 2)
                                 break
+                            origin = t.get("origin_arm")
+                            if origin is None:
+                                origin = self._infer_spawn_origin_arm(
+                                    t["first_pt"], pt, arm, float(max(W, H))
+                                )
                             if origin is None or arm == origin:
-                                # Exit without a known entry (vehicle was already inside at video start) -> skip
                                 break
                             if True:
                                 t["od_counted"] = True

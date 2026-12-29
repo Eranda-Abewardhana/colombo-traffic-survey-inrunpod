@@ -707,8 +707,19 @@ export default function LineEditorModal({
                 gates.map((g) => {
                   const col = ARM_COLORS[g.arm] || "#FFD600";
                   const pts = g.line.map(([x, y]) => [x * W, y * H] as [number, number]);
-                  const mx = pts.reduce((a, p) => a + p[0], 0) / Math.max(1, pts.length);
-                  const my = pts.reduce((a, p) => a + p[1], 0) / Math.max(1, pts.length);
+                  let mx = pts.reduce((a, p) => a + p[0], 0) / Math.max(1, pts.length);
+                  let my = pts.reduce((a, p) => a + p[1], 0) / Math.max(1, pts.length);
+                  if (pts.length >= 2) {
+                    let bestLen = -1;
+                    for (let i = 0; i < pts.length - 1; i++) {
+                      const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+                      if (l > bestLen) {
+                        bestLen = l;
+                        mx = 0.5 * (pts[i][0] + pts[i + 1][0]);
+                        my = 0.5 * (pts[i][1] + pts[i + 1][1]);
+                      }
+                    }
+                  }
                   return (
                     <g key={g.arm}>
                       {pts.length >= 2 && (
