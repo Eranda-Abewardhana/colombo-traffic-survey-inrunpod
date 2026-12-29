@@ -575,12 +575,12 @@ export default function LineEditorModal({
                         }))
                       );
                       setMsg(
-                        `Restored default ${gatesInfo.place_code} 5-Arm Gates (A–E) for Inbound / Outbound / Internal / External!`
+                        `Restored default ${gatesInfo.place_code} ${gatesInfo.default_gates!.length}-Arm Gates (${armList[0]}–${armList[armList.length - 1]})!`
                       );
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#FFD600] bg-black px-2.5 py-1 font-bold text-[#FFD600] hover:bg-[#FFD600] hover:text-black"
                   >
-                    <Sparkles className="h-3 w-3" /> Reset {gatesInfo.place_code} Preset Gates (A–E)
+                    <Sparkles className="h-3 w-3" /> Reset {gatesInfo.place_code} Preset Gates ({armList[0]}–{armList[armList.length - 1]})
                   </button>
                 )}
               </div>

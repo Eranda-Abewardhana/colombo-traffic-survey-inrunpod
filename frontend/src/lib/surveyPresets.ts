@@ -262,9 +262,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       ],
       "external_movements": [],
       "note": "There is no outbound movement at this point.",
-      "default_line": null,
-      "default_inbound": "left",
-      "default_line_source": "",
+      "default_line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "default_inbound": "down",
+      "default_line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "default_gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ],
       "arms": [
         "A",
         "B",
@@ -2040,10 +2093,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "06:00 – 07:00",
       "url": "https://drive.google.com/file/d/1d-x1HjDgy5mTbq7HHLvNvQ_VDDkIXue9/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_07_08",
@@ -2056,10 +2161,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "07:00 – 08:00",
       "url": "https://drive.google.com/file/d/1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_08_09",
@@ -2072,10 +2229,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "08:00 – 09:00",
       "url": "https://drive.google.com/file/d/1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_09_10",
@@ -2088,10 +2297,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "09:00 – 10:00",
       "url": "https://drive.google.com/file/d/14CN3yV-mgYDb1R8yhC7ZP_7cRqfzm1q_/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_10_11",
@@ -2104,10 +2365,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "10:00 – 11:00",
       "url": "https://drive.google.com/file/d/1eJKtO8eRDCDoAl5y9SbSBe1sYKOujDtR/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_11_12",
@@ -2120,10 +2433,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "11:00 – 12:00",
       "url": "https://drive.google.com/file/d/1bPJTmjiSNFDN1FBPxDSud6BXeu1rjuvG/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_12_13",
@@ -2136,10 +2501,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "12:00 – 13:00",
       "url": "https://drive.google.com/file/d/1XYKuNpwBEmSOQMaAYjlEuyQ-ZSNm84Lz/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_13_14",
@@ -2152,10 +2569,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "13:00 – 14:00",
       "url": "https://drive.google.com/file/d/103dSmjO1O2xrcwpQaHDWT8Q71J47W3WJ/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_14_15",
@@ -2168,10 +2637,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "14:00 – 15:00",
       "url": "https://drive.google.com/file/d/1yidq0P7ZXdvCLZ7z4WDkluaOyDAR3H60/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_15_16",
@@ -2184,10 +2705,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "15:00 – 16:00",
       "url": "https://drive.google.com/file/d/1hwLfw337j8YXEpOrrjGtWIsAF_PiTXwQ/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_16_17",
@@ -2200,10 +2773,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "16:00 – 17:00",
       "url": "https://drive.google.com/file/d/1DxmtIVrKElVAky9BbGX9OBW_q_qmYrQu/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_17_18",
@@ -2216,10 +2841,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "17:00 – 18:00",
       "url": "https://drive.google.com/file/d/16jHEdE33nrAy3ENPESihnHmZHMYV2A9b/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_18_19",
@@ -2232,10 +2909,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "18:00 – 19:00",
       "url": "https://drive.google.com/file/d/18GY7HlzQ_07duzR8J5u7C58QOFAzYVbJ/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c7_c18_20261217_19_20",
@@ -2248,10 +2977,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "19:00 – 20:00",
       "url": "https://drive.google.com/file/d/1pKEdinJqq4rbQw844ERj97g-vFBzLi5_/view?usp=drivesdk",
       "count_mode": "inbound",
-      "line": null,
-      "inbound": "left",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.06,
+          0.61
+        ],
+        [
+          0.555,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.06,
+              0.61
+            ],
+            [
+              0.555,
+              0.535
+            ]
+          ],
+          "label": "Central Rd east (LK054)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.79,
+              0.488
+            ],
+            [
+              0.985,
+              0.642
+            ]
+          ],
+          "label": "Saunders Pl (LK051)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.125,
+              0.905
+            ],
+            [
+              0.98,
+              0.765
+            ]
+          ],
+          "label": "Central Rd west (LK033)"
+        }
+      ]
     },
     {
       "id": "c9_c36_20261217_07_08",

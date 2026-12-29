@@ -55,7 +55,7 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "C7_C18",
     label: "C7 · C18",
-    sublabel: "Lens 2 · Dec 17 · INBOUND",
+    sublabel: "Lens 2 · Dec 17 · O–D GATES (Inbound/Internal)",
     match: (v) => v.camera_id === "C18",
   },
   {
@@ -223,8 +223,8 @@ export default function SurveyPresetsPanel({
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               Mapped by Place &amp; Camera ID with diagram-verified{" "}
               <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> rules.{" "}
-              <b style={{ color: "var(--ui-accent)" }}>C1 (C5)</b> ships with all 5 Arm O–D Gates (A–E) enabled by default;{" "}
-              C11, C18, C36 &amp; C2 auto-detect their yellow boundary (editable in UI).
+              <b style={{ color: "var(--ui-accent)" }}>C1 (C5) &amp; C18 (C7)</b> ship with multi-arm O–D Gates enabled by default;{" "}
+              other cameras auto-detect their yellow boundary (editable in UI).
             </p>
           </div>
         </div>
@@ -619,7 +619,7 @@ export default function SurveyPresetsPanel({
                             style={{ color: hasPresetGates || hasPresetLine ? "#FFD600" : "var(--ui-muted)" }}
                           >
                             {hasPresetGates
-                              ? "5 Arm Gates A–E Preset"
+                              ? `${v.gates!.length} Arm Gates ${v.gates![0].arm}–${v.gates![v.gates!.length - 1].arm} Preset`
                               : hasPresetLine
                               ? "Yellow Line Preset"
                               : "Auto-Detect Line"}

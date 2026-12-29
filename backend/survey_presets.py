@@ -10,6 +10,9 @@ from typing import Any, Dict, List, Optional
 _C1_LINE = [[0.395, 0.580], [0.895, 0.632]]
 _C1_INBOUND = "down"
 
+_C18_LINE = [[0.060, 0.610], [0.555, 0.535]]
+_C18_INBOUND = "down"
+
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
     "inbound": "#22C55E",   # Green (matches diagram legend)
@@ -124,17 +127,24 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "line": _C1_LINE,
         "inbound": _C1_INBOUND,
         "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
-    }
+    },
+    "C18": {
+        "line": _C18_LINE,
+        "inbound": _C18_INBOUND,
+        "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+    },
 }
 
-# Default Multi-Arm O-D Gates for C5 / C1_Lens1 camera frame (normalized 0..1 frame coordinates).
-# Camera looks NE across the C5 junction:
-#   Arm A = Dam St west (LK050, left alley with red No-Entry sign, one-way into junction)
-#   Arm B = Saunders Pl north (LK047, wide road ahead past CCS Traders white stop line)
-#   Arm C = Old Moor St (LK048, right edge mouth below yellow pillar, one-way into junction)
-#   Arm D = Dam St east (LK049, bottom-right double white stop-line mouth)
-#   Arm E = Saunders Pl south (LK046, bottom foreground road mouth)
+# Default Multi-Arm O-D Gates per camera frame (normalized 0..1 frame coordinates).
+# C1 (Place C5: Old Moor St / Dam St) — 5 arms A..E:
+#   Arm A = Dam St west (LK050), Arm B = Saunders Pl north (LK047), Arm C = Old Moor St (LK048),
+#   Arm D = Dam St east (LK049), Arm E = Saunders Pl south (LK046).
+# C18 (Place C7: Central Rd / Saunders Pl) — 3 arms A..C:
+#   Arm A = Central Rd east (LK054, top-left incoming main road),
+#   Arm B = Saunders Pl (LK051, right-side road across double white stop line),
+#   Arm C = Central Rd west (LK033, bottom-right outgoing main road).
 _C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
+_C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
     "C1": [
         {"arm": "A", "line": [[0.025, 0.675], [0.305, 0.595]], "label": _C5_ARM_LABELS["A"]},
@@ -142,7 +152,12 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "C", "line": [[0.895, 0.640], [0.915, 0.795]], "label": _C5_ARM_LABELS["C"]},
         {"arm": "D", "line": [[0.915, 0.805], [0.725, 0.920]], "label": _C5_ARM_LABELS["D"]},
         {"arm": "E", "line": [[0.025, 0.885], [0.715, 0.920]], "label": _C5_ARM_LABELS["E"]},
-    ]
+    ],
+    "C18": [
+        {"arm": "A", "line": [[0.060, 0.610], [0.555, 0.535]], "label": _C7_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.790, 0.488], [0.985, 0.642]], "label": _C7_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.125, 0.905], [0.980, 0.765]], "label": _C7_ARM_LABELS["C"]},
+    ],
 }
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C5-C11).
@@ -205,9 +220,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "internal_movements": ["M3 (B->C)"],
         "external_movements": [],
         "note": "There is no outbound movement at this point.",
-        "default_line": None,
-        "default_inbound": "left",
-        "default_line_source": "",
+        "default_line": _C18_LINE,
+        "default_inbound": _C18_INBOUND,
+        "default_line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+        "default_gates": CAMERA_DEFAULT_GATES["C18"],
     },
     {
         "place_code": "C9",
