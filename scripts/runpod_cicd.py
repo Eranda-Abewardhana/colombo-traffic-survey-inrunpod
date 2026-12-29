@@ -29,6 +29,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -47,12 +48,14 @@ GRAPHQL_URL = "https://api.runpod.io/graphql"
 STATE_FILE = Path(".runpod_active_pod.json")
 ARTIFACTS_DIR = Path(os.environ.get("CICD_ARTIFACTS_DIR", "cicd_artifacts")).resolve()
 
-DEFAULT_PYTORCH_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"
+# CUDA 12.8.1 + PyTorch 2.8.0 supports Blackwell (RTX 5090 sm_120) AND Ada/Ampere (RTX 4090, L4, A40, 3090)
+DEFAULT_PYTORCH_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 DEFAULT_GPU_FALLBACKS = [
-    "NVIDIA GeForce RTX 4090",
+    "NVIDIA GeForce RTX 5090",
 ]
 
 AUTO_FALLBACK_GPUS = [
+    "NVIDIA GeForce RTX 5090",
     "NVIDIA GeForce RTX 4090",
     "NVIDIA L40S",
     "NVIDIA RTX 6000 Ada Generation",
@@ -62,6 +65,33 @@ AUTO_FALLBACK_GPUS = [
     "NVIDIA RTX A5000",
     "NVIDIA GeForce RTX 3090",
 ]
+
+GPU_SHORTHAND_MAP = {
+    "5090": "NVIDIA GeForce RTX 5090",
+    "rtx 5090": "NVIDIA GeForce RTX 5090",
+    "rtx 5090 x1": "NVIDIA GeForce RTX 5090",
+    "nvidia rtx 5090": "NVIDIA GeForce RTX 5090",
+    "4090": "NVIDIA GeForce RTX 4090",
+    "rtx 4090": "NVIDIA GeForce RTX 4090",
+    "rtx 4090 x1": "NVIDIA GeForce RTX 4090",
+    "nvidia rtx 4090": "NVIDIA GeForce RTX 4090",
+    "3090": "NVIDIA GeForce RTX 3090",
+    "rtx 3090": "NVIDIA GeForce RTX 3090",
+    "rtx 3090 x1": "NVIDIA GeForce RTX 3090",
+    "l4": "NVIDIA L4",
+    "l40s": "NVIDIA L40S",
+    "a40": "NVIDIA A40",
+}
+
+
+def normalize_gpu_id(raw: str) -> str:
+    cleaned = re.sub(r"\s+", " ", raw.strip())
+    low = re.sub(r"\s+x\d+$", "", cleaned.lower()).strip()
+    if cleaned.lower() in GPU_SHORTHAND_MAP:
+        return GPU_SHORTHAND_MAP[cleaned.lower()]
+    if low in GPU_SHORTHAND_MAP:
+        return GPU_SHORTHAND_MAP[low]
+    return re.sub(r"\s+x\d+$", "", cleaned, flags=re.I).strip()
 
 FORWARDED_ENV_KEYS = [
     "MODEL_LINK",
@@ -793,7 +823,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
     if gpu_types_raw.lower() == "auto_fallback":
         gpu_types = list(AUTO_FALLBACK_GPUS)
     else:
-        gpu_types = [g.strip() for g in gpu_types_raw.split(",") if g.strip()] or list(DEFAULT_GPU_FALLBACKS)
+        gpu_types = [normalize_gpu_id(g) for g in gpu_types_raw.split(",") if g.strip()] or list(DEFAULT_GPU_FALLBACKS)
     cloud_type = os.environ.get("RUNPOD_CLOUD_TYPE", "ALL").strip() or "ALL"
     disk_gb = int(os.environ.get("RUNPOD_DISK_GB", "60") or "60")
     image = os.environ.get("RUNPOD_IMAGE", "").strip() or DEFAULT_PYTORCH_IMAGE
