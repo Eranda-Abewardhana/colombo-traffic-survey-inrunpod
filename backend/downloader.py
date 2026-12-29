@@ -227,6 +227,10 @@ class VideoDownloader:
         try:
             with sess.get(url, headers=headers, stream=True, timeout=(20, 60), allow_redirects=True) as r:
                 ctype = (r.headers.get("Content-Type") or "").lower()
+                if r.status_code == 404:
+                    raise FileNotFoundError(
+                        f"Google Drive file not found (HTTP 404) for ID '{file_id}'. Check the link for typos or deletion."
+                    )
                 if r.status_code != 200 or "text/html" in ctype:
                     return None
 
@@ -271,6 +275,8 @@ class VideoDownloader:
                 os.replace(part, dest)
                 LOG.ok("DOWNLOAD", f"Downloaded {fname} ({downloaded / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
                 return str(dest)
+        except FileNotFoundError:
+            raise
         except Exception as exc:
             LOG.warn("DOWNLOAD", f"Direct Drive stream fallback to gdown ({file_id}): {str(exc)[:160]}")
             return None
