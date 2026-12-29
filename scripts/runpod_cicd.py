@@ -50,11 +50,14 @@ ARTIFACTS_DIR = Path(os.environ.get("CICD_ARTIFACTS_DIR", "cicd_artifacts")).res
 DEFAULT_PYTORCH_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"
 DEFAULT_GPU_FALLBACKS = [
     "NVIDIA L4",
-    "NVIDIA GeForce RTX 4090",
+    "NVIDIA RTX 4000 Ada Generation",
     "NVIDIA RTX A5000",
     "NVIDIA RTX A4500",
-    "NVIDIA A40",
     "NVIDIA GeForce RTX 3090",
+    "NVIDIA RTX 2000 Ada Generation",
+    "NVIDIA GeForce RTX 4090",
+    "NVIDIA A40",
+    "NVIDIA L40S",
 ]
 
 FORWARDED_ENV_KEYS = [
@@ -176,33 +179,7 @@ class RunPodClient:
 
         for gpu_id in gpu_types:
             for cloud in clouds:
-                # 1. RunPod REST API v2
-                try:
-                    v2_payload: Dict[str, Any] = {
-                        "name": name,
-                        "image": image,
-                        "cloud": cloud,
-                        "gpu": {"id": gpu_id, "count": 1},
-                        "disk": disk_gb,
-                        "ports": ports,
-                        "env": env,
-                        "startSsh": True,
-                    }
-                    if docker_start_cmd:
-                        v2_payload["dockerArgs"] = docker_start_cmd
-                    r = self.session.post(f"{REST_V2_BASE}/pods", json=v2_payload, timeout=45)
-                    if r.status_code in (200, 201):
-                        data = r.json()
-                        pod_obj = data.get("pod", data)
-                        pod_id = pod_obj.get("id")
-                        if pod_id:
-                            return str(pod_id), f"{gpu_id} ({cloud})"
-                    else:
-                        last_err = f"REST v2 {r.status_code}: {r.text[:240]}"
-                except Exception as exc:
-                    last_err = str(exc)
-
-                # 2. Fallback GraphQL podFindAndDeployOnDemand
+                # 1. Primary: GraphQL podFindAndDeployOnDemand (guarantees immediate stock allocation + dockerArgs start command)
                 try:
                     gql_query = """
                     mutation DeployPod($input: PodFindAndDeployOnDemandInput!) {
@@ -233,7 +210,33 @@ class RunPodClient:
                         return str(pod["id"]), f"{gpu_id} ({cloud})"
                 except Exception as exc:
                     last_err = str(exc)
-                    log("PROVISION", f"GPU '{gpu_id}' ({cloud}) unavailable, trying next candidate... ({last_err[:120]})")
+                    log("PROVISION", f"GPU '{gpu_id}' ({cloud}) out of stock or unavailable, trying next GPU... ({last_err[:120]})")
+
+                # 2. Fallback: RunPod REST API v2 (uses 'args' for container startup command)
+                try:
+                    v2_payload: Dict[str, Any] = {
+                        "name": name,
+                        "image": image,
+                        "cloud": cloud,
+                        "gpu": {"id": gpu_id, "count": 1},
+                        "disk": disk_gb,
+                        "ports": ports,
+                        "env": env,
+                        "startSsh": True,
+                    }
+                    if docker_start_cmd:
+                        v2_payload["args"] = docker_start_cmd
+                    r = self.session.post(f"{REST_V2_BASE}/pods", json=v2_payload, timeout=45)
+                    if r.status_code in (200, 201):
+                        data = r.json()
+                        pod_obj = data.get("pod", data)
+                        pod_id = pod_obj.get("id")
+                        if pod_id:
+                            return str(pod_id), f"{gpu_id} ({cloud})"
+                    else:
+                        last_err = f"REST v2 {r.status_code}: {r.text[:240]}"
+                except Exception as exc:
+                    last_err = str(exc)
 
         raise RuntimeError(f"Could not allocate any RunPod GPU Pod from {gpu_types}. Last error: {last_err}")
 
