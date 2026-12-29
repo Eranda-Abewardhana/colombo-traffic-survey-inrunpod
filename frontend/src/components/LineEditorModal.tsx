@@ -520,11 +520,60 @@ export default function LineEditorModal({
           <div className="space-y-2 border-b border-neutral-800 bg-[#121212] px-5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
+                {gatesInfo?.available_places && gatesInfo.available_places.length > 0 && (
+                  <label className="mr-1 flex items-center gap-1.5 font-bold">
+                    <span className="text-neutral-400">Place:</span>
+                    <select
+                      value={gatesInfo.place_code}
+                      onChange={(e) => {
+                        const target = gatesInfo.available_places?.find(
+                          (p) => p.place_code === e.target.value
+                        );
+                        if (!target) return;
+                        setGatesInfo((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                place_code: target.place_code,
+                                place_name: target.place_name,
+                                arms: target.arms,
+                                arm_labels: target.arm_labels,
+                                arm_zones: target.arm_zones,
+                                od_movements: target.od_movements,
+                              }
+                            : prev
+                        );
+                        setGates((prev) =>
+                          prev
+                            .filter((g) => target.arms.includes(g.arm))
+                            .map((g) => ({
+                              ...g,
+                              label: target.arm_labels[g.arm] || g.label,
+                            }))
+                        );
+                        if (!target.arms.includes(activeArm)) {
+                          setActiveArm(target.arms[0] || "A");
+                        }
+                        setMsg(
+                          `Switched O–D rules to ${target.place_code} (${target.place_name}) — click Save Gates to apply.`
+                        );
+                      }}
+                      className="rounded-lg border border-[#FFD600] bg-black px-2 py-1 font-mono font-black text-[#FFD600] outline-none"
+                    >
+                      {gatesInfo.available_places.map((p) => (
+                        <option key={p.place_code} value={p.place_code}>
+                          {p.place_code} — {p.place_name.split("/")[0].trim()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {armList.map((arm) => {
                   const g = gates.find((x) => x.arm === arm);
                   const active = activeArm === arm;
                   const col = ARM_COLORS[arm] || "#FFD600";
                   const street = gatesInfo?.arm_labels?.[arm] || "";
+                  const zone = gatesInfo?.arm_zones?.[arm] || "";
                   return (
                     <button
                       key={arm}
@@ -532,7 +581,7 @@ export default function LineEditorModal({
                       onClick={() => {
                         setActiveArm(arm);
                         setMsg(
-                          `Selected Arm ${arm}${street ? ` (${street})` : ""} — click 2 points across that road mouth.`
+                          `Selected Arm ${arm}${street ? ` (${street})` : ""}${zone ? ` [${zone.toUpperCase()}]` : ""} — click 2 points across that road mouth.`
                         );
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-1 font-black transition"
@@ -541,9 +590,14 @@ export default function LineEditorModal({
                         borderColor: col,
                         color: active ? "#000000" : col,
                       }}
-                      title={street}
+                      title={`${street}${zone ? ` (${zone})` : ""}`}
                     >
                       <span>Gate {arm}</span>
+                      {zone && (
+                        <span className="rounded bg-black/30 px-1 font-mono text-[9px] uppercase">
+                          {zone === "outside" ? "OUT" : "IN"}
+                        </span>
+                      )}
                       {g && g.line.length >= 2 && (
                         <span className="rounded bg-black/30 px-1 text-[10px]">✓</span>
                       )}

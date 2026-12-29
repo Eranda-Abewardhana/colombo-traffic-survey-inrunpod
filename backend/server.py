@@ -27,6 +27,7 @@ from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
 from .survey_presets import (
     MOVEMENT_COLORS,
+    PLACE_BY_CODE,
     PLACE_OD_SPECS,
     detect_default_gates_for_camera,
     get_presets_payload,
@@ -435,15 +436,28 @@ def create_app(hub: PipelineHub) -> FastAPI:
         pcode = (j.get("place_code") or "C5").upper()
         spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
         default_gates = detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
+        available_places = [
+            {
+                "place_code": code,
+                "place_name": PLACE_BY_CODE[code]["name"] if code in PLACE_BY_CODE else code,
+                "arms": s["arms"],
+                "arm_labels": s["arm_labels"],
+                "arm_zones": s.get("arm_zones", {}),
+                "od_movements": s["od_movements"],
+            }
+            for code, s in PLACE_OD_SPECS.items()
+        ]
         return {
             "place_code": pcode,
             "place_name": j.get("place_name", ""),
             "arms": spec["arms"],
             "arm_labels": spec["arm_labels"],
+            "arm_zones": spec.get("arm_zones", {}),
             "od_movements": spec["od_movements"],
             "movement_colors": MOVEMENT_COLORS,
             "gates": j.get("gates") or [],
             "default_gates": default_gates,
+            "available_places": available_places,
         }
 
     @app.post("/api/gates/{no}")
@@ -474,10 +488,14 @@ def create_app(hub: PipelineHub) -> FastAPI:
 
         j["gates"] = clean_gates
         if body.get("place_code"):
-            j["place_code"] = str(body["place_code"]).upper()
+            new_pcode = str(body["place_code"]).upper().strip()
+            if new_pcode in PLACE_OD_SPECS:
+                j["place_code"] = new_pcode
+                if new_pcode in PLACE_BY_CODE:
+                    j["place_name"] = PLACE_BY_CODE[new_pcode]["name"]
         gates_file = hub.settings.work_dir / "gates.json"
         saved = json.loads(gates_file.read_text(encoding="utf-8")) if gates_file.is_file() else {}
-        saved[j["name"]] = clean_gates
+        saved[j["name"]] = {"place_code": j.get("place_code", "C5"), "gates": clean_gates}
         gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
         LOG.ok("GATES", f"Video {no} ({j.get('place_code')}) saved {len(clean_gates)} Arm Gate(s): {[g['arm'] for g in clean_gates]}")
 

@@ -272,15 +272,26 @@ export interface OdCounts {
   external: Record<string, number>;
 }
 
+export interface PlaceOdSpecSummary {
+  place_code: string;
+  place_name: string;
+  arms: string[];
+  arm_labels: Record<string, string>;
+  arm_zones?: Record<string, "inside" | "outside" | string>;
+  od_movements: Record<string, OdMovementSpec>;
+}
+
 export interface GatesInfo {
   place_code: string;
   place_name: string;
   arms: string[];
   arm_labels: Record<string, string>;
+  arm_zones?: Record<string, "inside" | "outside" | string>;
   od_movements: Record<string, OdMovementSpec>;
   movement_colors: Record<string, string>;
   gates: ArmGate[];
   default_gates?: ArmGate[];
+  available_places?: PlaceOdSpecSummary[];
 }
 
 export interface SurveyPlacePreset {

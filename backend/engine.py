@@ -561,7 +561,15 @@ class Stream:
             try:
                 saved = json.loads(gates_file.read_text(encoding="utf-8"))
                 if self.job["name"] in saved:
-                    self.job["gates"] = saved[self.job["name"]]
+                    entry = saved[self.job["name"]]
+                    if isinstance(entry, dict):
+                        self.job["gates"] = entry.get("gates") or []
+                        pcode = str(entry.get("place_code") or "").upper().strip()
+                        if pcode and pcode in PLACE_BY_CODE:
+                            self.job["place_code"] = pcode
+                            self.job["place_name"] = PLACE_BY_CODE[pcode]["name"]
+                    else:
+                        self.job["gates"] = entry
             except Exception:
                 pass
 
@@ -1191,51 +1199,50 @@ class Stream:
                                 )
                             if origin is None or arm == origin:
                                 break
-                            if True:
+                            mv = classify_od_movement(self.job.get("place_code", ""), origin, arm)
+                            if mv:
                                 t["od_counted"] = True
-                                mv = classify_od_movement(self.job.get("place_code", ""), origin, arm)
-                                if mv:
-                                    mtype = mv["type"]
-                                    mid = mv["id"]
-                                    od_to_dkey = {
-                                        "inbound": "in",
-                                        "outbound": "out",
-                                        "internal": "internal",
-                                        "external": "external",
-                                    }
-                                    dkey = od_to_dkey.get(mtype, "in")
-                                    self.od_counts[mtype][cat] += 1
-                                    self.od_movement_counts[mid] += 1
-                                    t_sec = round(i / fps, 2)
-                                    self.od_rows.append(
-                                        {
-                                            "time_s": t_sec,
-                                            "clock": clock(t_sec, self.job.get("start_time")),
-                                            "place_code": self.job.get("place_code", ""),
-                                            "origin_arm": origin,
-                                            "dest_arm": arm,
-                                            "movement_id": mid,
-                                            "movement_type": mtype,
-                                            "category": cat,
-                                            "track_id": tid,
-                                        }
-                                    )
-                                    self.last_crossing_event = {
-                                        "cat": cat,
-                                        "dir": f"{mtype} ({mid} {origin}->{arm})",
+                                mtype = mv["type"]
+                                mid = mv["id"]
+                                od_to_dkey = {
+                                    "inbound": "in",
+                                    "outbound": "out",
+                                    "internal": "internal",
+                                    "external": "external",
+                                }
+                                dkey = od_to_dkey.get(mtype, "in")
+                                self.od_counts[mtype][cat] += 1
+                                self.od_movement_counts[mid] += 1
+                                t_sec = round(i / fps, 2)
+                                self.od_rows.append(
+                                    {
+                                        "time_s": t_sec,
                                         "clock": clock(t_sec, self.job.get("start_time")),
-                                        "video_sec": t_sec,
-                                        "tid": tid,
+                                        "place_code": self.job.get("place_code", ""),
+                                        "origin_arm": origin,
+                                        "dest_arm": arm,
+                                        "movement_id": mid,
+                                        "movement_type": mtype,
+                                        "category": cat,
+                                        "track_id": tid,
                                     }
-                                    # Record all 4 O-D movement types (Inbound/Outbound/Internal/External) into live & CLIP verifier
-                                    if not t["counted"]:
-                                        t["counted"], t["dir"] = True, dkey
-                                        t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
-                                        t["time_s"] = t_sec
-                                        t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
-                                        t["shown"] = (int(t_sec // step_sec), dkey, cat)
-                                        self.live[t["shown"]] += 1
-                                break
+                                )
+                                self.last_crossing_event = {
+                                    "cat": cat,
+                                    "dir": f"{mtype} ({mid} {origin}->{arm})",
+                                    "clock": clock(t_sec, self.job.get("start_time")),
+                                    "video_sec": t_sec,
+                                    "tid": tid,
+                                }
+                                # Record all 4 O-D movement types (Inbound/Outbound/Internal/External) into live & CLIP verifier
+                                if not t["counted"]:
+                                    t["counted"], t["dir"] = True, dkey
+                                    t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
+                                    t["time_s"] = t_sec
+                                    t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
+                                    t["shown"] = (int(t_sec // step_sec), dkey, cat)
+                                    self.live[t["shown"]] += 1
+                            break
 
                 if not t["counted"] and not self.gate_polys:
                     move = update_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
