@@ -5,6 +5,7 @@ import {
   LineInfo,
   LogsResponse,
   PipelineStatus,
+  PresetsPayload,
   UICustomizationConfig,
 } from "@/types/pipeline";
 
@@ -86,12 +87,29 @@ export async function fetchPipelineLogs(
   return res.json();
 }
 
+export async function fetchPresets(backendUrl: string): Promise<PresetsPayload> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/presets`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Presets HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 export async function addVideoUrls(
   backendUrl: string,
   authPinOrToken: string,
   payload: {
     urls?: string;
-    items?: { url: string; count_mode: CountMode; inbound: string }[];
+    items?: {
+      url: string;
+      count_mode: CountMode;
+      inbound: string;
+      name?: string;
+      place_code?: string;
+      line?: [number, number][] | null;
+    }[];
     count_mode?: CountMode;
     inbound?: string;
     start_min: number;

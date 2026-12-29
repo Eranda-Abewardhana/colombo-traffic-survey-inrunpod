@@ -329,13 +329,22 @@ export default function VideoStreamCard({
         style={{ borderColor: "var(--ui-border)" }}
       >
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className="rounded px-2 py-0.5 font-mono text-[11px] font-black text-black"
               style={{ backgroundColor: "var(--ui-accent)" }}
             >
               V{video.no}
             </span>
+            {video.place_code && (
+              <span
+                className="rounded border border-[#FFD600] bg-black px-2 py-0.5 font-mono text-[10px] font-black text-[#FFD600]"
+                title={video.place_name || video.place_code}
+              >
+                {video.place_code}
+                {video.place_name ? ` · ${video.place_name}` : ""}
+              </span>
+            )}
             <span className="truncate text-sm font-extrabold">{video.name}</span>
           </div>
           <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>

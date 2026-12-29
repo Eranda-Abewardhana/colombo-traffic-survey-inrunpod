@@ -8,6 +8,7 @@ import FleetSummaryCards from "@/components/FleetSummaryCards";
 import HistoryPanel from "@/components/HistoryPanel";
 import LineEditorModal from "@/components/LineEditorModal";
 import LiveProcessLogPanel from "@/components/LiveProcessLogPanel";
+import SurveyPresetsPanel from "@/components/SurveyPresetsPanel";
 import TelemetryStrip from "@/components/TelemetryStrip";
 import TopNavbar, { ActiveTab } from "@/components/TopNavbar";
 import VideoStreamCard from "@/components/VideoStreamCard";
@@ -15,6 +16,7 @@ import {
   fetchHistoryList,
   fetchPipelineLogs,
   fetchPipelineStatus,
+  fetchPresets,
   finishCiSession,
   sendControlAction,
 } from "@/lib/api";
@@ -23,6 +25,7 @@ import {
   HistoryRecord,
   LogEntry,
   PipelineStatus,
+  PresetsPayload,
   UICustomizationConfig,
 } from "@/types/pipeline";
 
@@ -32,6 +35,7 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("workspace");
 
   const [status, setStatus] = useState<PipelineStatus | null>(null);
+  const [presets, setPresets] = useState<PresetsPayload | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
   const [connected, setConnected] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -117,12 +121,29 @@ export default function DashboardPage() {
     }
   }, [config.backendUrl]);
 
+  const loadPresets = useCallback(async () => {
+    try {
+      const data = await fetchPresets(config.backendUrl);
+      setPresets(data);
+    } catch {
+      // ignore while offline
+    }
+  }, [config.backendUrl]);
+
+  useEffect(() => {
+    if (connected && !presets) {
+      loadPresets();
+    }
+  }, [connected, presets, loadPresets]);
+
   useEffect(() => {
     logSeqRef.current = 0;
     prevHistoryCountRef.current = -1;
     setLogs([]);
+    setPresets(null);
     loadHistory();
-  }, [config.backendUrl, loadHistory]);
+    loadPresets();
+  }, [config.backendUrl, loadHistory, loadPresets]);
 
   const pollNow = useCallback(async () => {
     if (pollInFlightRef.current) return;
@@ -272,6 +293,15 @@ export default function DashboardPage() {
 
         {activeTab === "workspace" && (
           <>
+            {/* Colombo Survey C5-C11 / S6 Place Mappings & Default C5 (C1_Lens1) 14 Videos */}
+            <SurveyPresetsPanel
+              config={config}
+              presets={presets}
+              activeVideos={status?.videos || []}
+              onAdded={pollNow}
+              onToast={showToast}
+            />
+
             {/* Frontend Video URL Ingestion & Direction Selector */}
             <AddVideoUrlPanel
               config={config}

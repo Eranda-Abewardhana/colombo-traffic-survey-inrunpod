@@ -69,6 +69,8 @@ export interface VideoSnapshot {
   line: [number, number][];
   line_source: string;
   inbound: string;
+  place_code?: string;
+  place_name?: string;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
   intervals: IntervalRow[];
@@ -244,4 +246,47 @@ export interface UICustomizationConfig {
     cameraGrid: boolean;
     processLogs: boolean;
   };
+}
+
+export interface SurveyPlacePreset {
+  place_code: string;
+  name: string;
+  camera_ids: string[];
+  camera_label: string;
+  default_count_mode: CountMode;
+  inbound_movements: string[];
+  outbound_movements: string[];
+  internal_movements: string[];
+  external_movements: string[];
+  note: string;
+  default_line: [number, number][] | null;
+  default_inbound: "left" | "right" | "up" | "down";
+  default_line_source: string;
+}
+
+export interface DefaultFolderPreset {
+  place_code: string;
+  camera_id: string;
+  label: string;
+  url: string;
+  count_mode: CountMode;
+}
+
+export interface DefaultVideoPreset {
+  id: string;
+  place_code: string;
+  place_name: string;
+  camera_id: string;
+  name: string;
+  time_slot: string;
+  url: string;
+  count_mode: CountMode;
+  line: [number, number][] | null;
+  inbound: "left" | "right" | "up" | "down";
+}
+
+export interface PresetsPayload {
+  places: SurveyPlacePreset[];
+  folders: DefaultFolderPreset[];
+  videos: DefaultVideoPreset[];
 }

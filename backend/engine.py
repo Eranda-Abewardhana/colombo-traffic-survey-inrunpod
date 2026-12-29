@@ -30,6 +30,7 @@ from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
 from .downloader import download_video_specs, fetch_model, prepare_video_jobs
 from .history import HistoryStore
 from .log_manager import LOG
+from .survey_presets import PLACE_BY_CODE, detect_place_from_name
 from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, reset_live_dir, work_size, write_frames
 from .vision import (
     ClipVanFreightVerifier,
@@ -162,19 +163,47 @@ class PipelineHub:
         auto_start: bool = False,
         items: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Asynchronously downloads per-video URL configs added via the Next.js UI and auto-detects yellow counting lines."""
+        """Asynchronously downloads per-video URL configs (preserving preset Place/Line/Direction when provided) & auto-detects yellow lines."""
         normalized_items: List[Dict[str, Any]] = []
         if isinstance(items, list) and items:
             for entry in items:
                 entry_urls = parse_video_links(str(entry.get("url", "")))
-                cm = str(entry.get("count_mode") or count_mode or "both").lower()
-                if cm not in ("both", "inbound", "outbound"):
-                    cm = "both"
-                ib = str(entry.get("inbound") or inbound or self.settings.default_inbound).lower()
-                if ib not in ("left", "right", "up", "down"):
-                    ib = self.settings.default_inbound
+                explicit_place = PLACE_BY_CODE.get(str(entry.get("place_code") or "").upper())
+                preset_line = entry.get("line") if isinstance(entry.get("line"), list) and len(entry.get("line")) >= 2 else None
                 for u in entry_urls:
-                    normalized_items.append({"url": u, "count_mode": cm, "inbound": ib})
+                    matched_place = explicit_place or detect_place_from_name(str(entry.get("name") or u))
+                    raw_cm = str(entry.get("count_mode") or "").lower()
+                    if raw_cm in ("both", "inbound", "outbound"):
+                        cm = raw_cm
+                    elif matched_place:
+                        cm = matched_place["default_count_mode"]
+                    else:
+                        cm = count_mode if count_mode in ("both", "inbound", "outbound") else "both"
+
+                    raw_ib = str(entry.get("inbound") or "").lower()
+                    if raw_ib in ("left", "right", "up", "down"):
+                        ib = raw_ib
+                    elif matched_place:
+                        ib = matched_place["default_inbound"]
+                    else:
+                        ib = inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound
+
+                    use_line = preset_line or (matched_place.get("default_line") if matched_place else None)
+                    normalized_items.append(
+                        {
+                            "url": u,
+                            "count_mode": cm,
+                            "inbound": ib,
+                            "line": use_line,
+                            "place_code": matched_place["place_code"] if matched_place else "",
+                            "place_name": matched_place["name"] if matched_place else "",
+                            "line_source": (
+                                matched_place.get("default_line_source")
+                                if (use_line and matched_place and matched_place.get("default_line_source"))
+                                else ("preset yellow boundary" if use_line else "")
+                            ),
+                        }
+                    )
         else:
             if isinstance(raw_urls, list):
                 urls: List[str] = []
@@ -182,9 +211,29 @@ class PipelineHub:
                     urls.extend(parse_video_links(str(item)))
             else:
                 urls = parse_video_links(str(raw_urls))
-            cm = count_mode if count_mode in ("both", "inbound", "outbound") else "both"
-            ib = inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound
-            normalized_items = [{"url": u, "count_mode": cm, "inbound": ib} for u in urls]
+            for u in urls:
+                matched_place = detect_place_from_name(u)
+                cm = (
+                    matched_place["default_count_mode"]
+                    if (matched_place and not count_mode)
+                    else (count_mode if count_mode in ("both", "inbound", "outbound") else "both")
+                )
+                ib = (
+                    matched_place["default_inbound"]
+                    if (matched_place and not inbound)
+                    else (inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound)
+                )
+                normalized_items.append(
+                    {
+                        "url": u,
+                        "count_mode": cm,
+                        "inbound": ib,
+                        "line": matched_place.get("default_line") if matched_place else None,
+                        "place_code": matched_place["place_code"] if matched_place else "",
+                        "place_name": matched_place["name"] if matched_place else "",
+                        "line_source": matched_place.get("default_line_source", "") if matched_place else "",
+                    }
+                )
 
         if not normalized_items:
             raise ValueError("Please provide at least one valid video URL (Google Drive, MP4, or stream URL).")
@@ -226,9 +275,12 @@ class PipelineHub:
                 specs = [
                     {
                         "url": it["url"],
-                        "line": None,  # Force automatic yellow counting line boundary detection per video!
+                        "line": it.get("line"),  # Uses C5 preset boundary line when mapped, else auto-detects!
                         "inbound": it["inbound"],
                         "count_mode": it["count_mode"],
+                        "place_code": it.get("place_code", ""),
+                        "place_name": it.get("place_name", ""),
+                        "line_source": it.get("line_source", ""),
                         "start_min": start_min,
                         "end_min": end_min,
                         "start_time": None,
@@ -253,10 +305,26 @@ class PipelineHub:
                 task_state["status"] = "detecting_line"
                 task_state["message"] = f"Auto-detecting yellow counting line boundary for {len(new_jobs)} video(s)..."
                 probe_gpu_video(new_jobs, self.settings, self.num_gpus)
-                resolve_counting_lines(new_jobs, self.pool, self.settings)
 
+                # Resolve & register each video immediately as its yellow line finishes so multiple videos run in parallel!
                 added_nos: List[int] = []
                 for job in new_jobs:
+                    # Auto-enrich place code/name & direction mode from filename camera ID (C1/C11->C5, C21->C6, C18->C7, C36->C9/S6, C24->C10, C2->C11)
+                    place = detect_place_from_name(job["name"]) or detect_place_from_name(job.get("url", ""))
+                    if place:
+                        job.setdefault("place_code", place["place_code"])
+                        if not job.get("place_code"):
+                            job["place_code"] = place["place_code"]
+                        if not job.get("place_name"):
+                            job["place_name"] = place["name"]
+                        if not job.get("line") and place.get("default_line"):
+                            job["line"] = place["default_line"]
+                            job["inbound"] = place["default_inbound"]
+                            job["line_source"] = place.get("default_line_source", "preset yellow boundary")
+                    task_state["message"] = (
+                        f"Preparing {job.get('place_code') or 'Video'} {job['no']} ({job['name']})..."
+                    )
+                    resolve_counting_lines([job], self.pool, self.settings)
                     st = Stream(job, self, self.review_dir)
                     if auto_start:
                         st.set_state("queued")
@@ -268,7 +336,7 @@ class PipelineHub:
                 task_state["status"] = "ready"
                 task_state["added_videos"] = added_nos
                 task_state["message"] = (
-                    f"Ready! Added Video(s) {added_nos} with auto-detected yellow counting line."
+                    f"Ready! Added Video(s) {added_nos} with preset/auto-detected yellow counting line."
                     + (" Queued for counting." if auto_start else " Inspect/adjust line or press Play.")
                 )
                 LOG.ok("INGEST", f"[{task_id}] {task_state['message']}")
@@ -594,6 +662,8 @@ class Stream:
             "height": self.job["height"],
             "fps": round(self.fps, 1),
             "count_mode": self.count_mode,
+            "place_code": self.job.get("place_code", ""),
+            "place_name": self.job.get("place_name", ""),
             "line": self.job.get("line", []),
             "line_source": self.job.get("line_source", ""),
             "inbound": self.job.get("inbound", "left"),

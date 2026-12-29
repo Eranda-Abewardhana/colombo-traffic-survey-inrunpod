@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -400,8 +401,15 @@ class DetectorPool:
         LOG.info("MODEL", "\n".join(mapping_lines))
 
         self.models: List[Tuple[YOLO, str]] = [(primary, primary_device)]
+        self._gpu_locks: List[threading.Lock] = [threading.Lock()]
         for g in range(1, num_gpus):
             self.models.append((YOLO(model_path), f"cuda:{g}"))
+            self._gpu_locks.append(threading.Lock())
+
+        # Dedicated thread-safe YOLO replica for parallel yellow-line auto-detection so it never blocks live counting!
+        self._line_lock = threading.Lock()
+        self._line_model: YOLO = YOLO(model_path)
+        self._line_device: str = primary_device
 
     def clean_detections(self, frame_shape: Tuple[int, ...], raw_out: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> sv.Detections:
         H, W = frame_shape[:2]
@@ -445,19 +453,19 @@ class DetectorPool:
 
     @torch.inference_mode()
     def detect_single(self, frame: np.ndarray) -> sv.Detections:
-        model_0, dev_0 = self.models[0]
-        b = model_0.predict(
-            frame,
-            imgsz=self.imgsz,
-            conf=self.settings.det_conf_floor,
-            iou=self.settings.nms_iou,
-            classes=self.counted_class_ids,
-            agnostic_nms=True,
-            device=dev_0,
-            verbose=False,
-            **self.fp16,
-        )[0].boxes
-        raw = (b.xyxy.cpu().numpy(), b.conf.cpu().numpy(), b.cls.cpu().numpy().astype(int))
+        with self._line_lock:
+            b = self._line_model.predict(
+                frame,
+                imgsz=self.imgsz,
+                conf=self.settings.det_conf_floor,
+                iou=self.settings.nms_iou,
+                classes=self.counted_class_ids,
+                agnostic_nms=True,
+                device=self._line_device,
+                verbose=False,
+                **self.fp16,
+            )[0].boxes
+            raw = (b.xyxy.cpu().numpy(), b.conf.cpu().numpy(), b.cls.cpu().numpy().astype(int))
         return self.clean_detections(frame.shape, raw)
 
     @torch.inference_mode()
@@ -465,6 +473,7 @@ class DetectorPool:
         if not items:
             return []
         model_g, device = self.models[gpu_idx]
+        lock_g = self._gpu_locks[gpu_idx]
         fp16_g = _fp16_kwargs(device)
         found: List[Optional[sv.Detections]] = [None] * len(items)
         shapes: Dict[Tuple[int, ...], List[int]] = {}
@@ -482,21 +491,22 @@ class DetectorPool:
                 x = x.permute(0, 3, 1, 2).float()
                 x = F.interpolate(x, size=(nh, nw), mode="bilinear", align_corners=False)
                 x = F.pad(x, (left, right, top, bottom), value=114.0)
-                out = model_g.predict(
-                    x.flip(1) / 255.0,
-                    imgsz=self.imgsz,
-                    conf=self.settings.det_conf_floor,
-                    iou=self.settings.nms_iou,
-                    classes=self.counted_class_ids,
-                    agnostic_nms=True,
-                    device=device,
-                    verbose=False,
-                    **fp16_g,
-                )
-                preds = [
-                    (res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy(), res.boxes.cls.cpu().numpy().astype(int))
-                    for res in out
-                ]
+                with lock_g:
+                    out = model_g.predict(
+                        x.flip(1) / 255.0,
+                        imgsz=self.imgsz,
+                        conf=self.settings.det_conf_floor,
+                        iou=self.settings.nms_iou,
+                        classes=self.counted_class_ids,
+                        agnostic_nms=True,
+                        device=device,
+                        verbose=False,
+                        **fp16_g,
+                    )
+                    preds = [
+                        (res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy(), res.boxes.cls.cpu().numpy().astype(int))
+                        for res in out
+                    ]
                 for k, raw in zip(part, preds):
                     frame = items[k][1]
                     boxes, confs, cls = raw
@@ -513,21 +523,23 @@ def moving_tracks(
     path: str,
     pool: DetectorPool,
     settings: Settings,
-    seconds: int = 90,
+    seconds: int = 25,
     start_min: Optional[float] = None,
 ) -> List[np.ndarray]:
+    """Samples vehicle ground-contact tracks quickly (~5 fps for 25s, resized to max 960px wide) for instant parallel line detection."""
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     s_min = settings.start_min if start_min is None else float(start_min)
     cap.set(cv2.CAP_PROP_POS_MSEC, s_min * 60000)
-    every = max(1, round(fps / 10))
+    every = max(1, round(fps / 5))
     tracker = sv.ByteTrack(
         track_activation_threshold=settings.conf_thres,
         minimum_matching_threshold=0.9,
         frame_rate=max(1, round(fps / every)),
     )
     points: Dict[int, List[Tuple[float, float]]] = {}
-    for i in range(int(seconds * fps)):
+    max_frames = int(seconds * fps)
+    for i in range(max_frames):
         if not cap.grab():
             break
         if i % every:
@@ -535,12 +547,24 @@ def moving_tracks(
         ok, frame = cap.retrieve()
         if not ok:
             break
-        det = tracker.update_with_detections(pool.detect_single(frame))
+        orig_h, orig_w = frame.shape[:2]
+        scale = 1.0
+        if orig_w > 960:
+            scale = 960.0 / orig_w
+            small = cv2.resize(frame, (960, int(round(orig_h * scale))), interpolation=cv2.INTER_AREA)
+        else:
+            small = frame
+        det = tracker.update_with_detections(pool.detect_single(small))
         if det.tracker_id is None:
             continue
+        inv = 1.0 / scale
         for box, tid in zip(det.xyxy, det.tracker_id):
-            if box[3] < frame.shape[0] - 3:
-                points.setdefault(int(tid), []).append(((box[0] + box[2]) / 2, box[3]))
+            by = box[3] * inv
+            if by < orig_h - 3:
+                points.setdefault(int(tid), []).append((((box[0] + box[2]) / 2) * inv, by))
+        # Early exit once we already have plenty of long moving vehicle tracks!
+        if i > int(10 * fps) and len([p for p in points.values() if len(p) >= 5]) >= 12:
+            break
     cap.release()
     return [np.array(p, dtype=float) for p in points.values() if len(p) >= 3]
 
@@ -582,33 +606,40 @@ def resolve_counting_lines(jobs: List[Dict[str, Any]], pool: DetectorPool, setti
     saved_lines = json.loads(lines_file.read_text(encoding="utf-8")) if lines_file.is_file() else {}
     for job in jobs:
         W, H = job["width"], job["height"]
-        LOG.info("LINE", f"Auto-detecting yellow counting line boundary on Video {job['no']} ({job['name']})...")
-        job["auto_line"] = suggest_line(
-            moving_tracks(job["path"], pool, settings, start_min=job.get("start_min")), W, H
-        )
         explicit_mode = job.get("count_mode")
         if job["name"] in saved_lines:
             saved_entry = dict(saved_lines[job["name"]])
             if explicit_mode in ("both", "inbound", "outbound"):
                 saved_entry["count_mode"] = explicit_mode
             job.update(saved_entry, line_source="saved from Next.js UI")
+            job.setdefault("auto_line", None)
         elif job.get("line"):
-            job["line_source"] = "configured via Settings"
-        elif job["auto_line"]:
-            job.update(
-                line=job["auto_line"],
-                inbound=fit_inbound(job["auto_line"], job.get("inbound") or settings.default_inbound, W, H),
-                line_source="auto-detected yellow road boundary",
-            )
+            # Preset boundary line already calibrated (e.g. C5 Old Moor St / Dam St) — instant ready, zero scan delay!
+            job.setdefault("line_source", "preset yellow boundary")
+            if not job.get("line_source"):
+                job["line_source"] = "preset yellow boundary"
+            job.setdefault("auto_line", job["line"])
         else:
-            job.update(
-                line=[[0.05, 0.60], [0.95, 0.60]],
-                inbound="down",
-                line_source="fallback yellow line (drag handles in UI to adjust)",
+            LOG.info("LINE", f"Auto-detecting yellow counting line boundary on Video {job['no']} ({job['name']})...")
+            job["auto_line"] = suggest_line(
+                moving_tracks(job["path"], pool, settings, start_min=job.get("start_min")), W, H
             )
+            if job["auto_line"]:
+                job.update(
+                    line=job["auto_line"],
+                    inbound=fit_inbound(job["auto_line"], job.get("inbound") or settings.default_inbound, W, H),
+                    line_source="auto-detected yellow road boundary",
+                )
+            else:
+                job.update(
+                    line=[[0.05, 0.60], [0.95, 0.60]],
+                    inbound="down",
+                    line_source="fallback yellow line (drag handles in UI to adjust)",
+                )
         LOG.ok(
             "LINE",
-            f"Video {job['no']} ({job['line_source']}): line={job['line']} inbound={job['inbound']} mode={job.get('count_mode', 'both').upper()}",
+            f"Video {job['no']} ({job.get('place_code') or 'CAM'} · {job['line_source']}): "
+            f"line={job['line']} inbound={job['inbound']} mode={job.get('count_mode', 'both').upper()}",
         )
 
 

@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
 from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
+from .survey_presets import get_presets_payload
 from .vision import fit_inbound, line_geometry, moving_tracks, suggest_line
 
 
@@ -120,6 +121,11 @@ def create_app(hub: PipelineHub) -> FastAPI:
         if st is None:
             raise HTTPException(status_code=404, detail=f"Stream {no} not found")
         return st
+
+    @app.get("/api/presets")
+    def api_presets() -> Dict[str, Any]:
+        """Returns C5-C11/S6 place-to-camera mappings, direction modes, and all 14 default C5 (C1_Lens1) video URLs."""
+        return get_presets_payload()
 
     @app.get("/api/health")
     def api_health() -> Dict[str, Any]:
