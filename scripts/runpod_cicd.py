@@ -49,15 +49,18 @@ ARTIFACTS_DIR = Path(os.environ.get("CICD_ARTIFACTS_DIR", "cicd_artifacts")).res
 
 DEFAULT_PYTORCH_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"
 DEFAULT_GPU_FALLBACKS = [
+    "NVIDIA GeForce RTX 4090",
+]
+
+AUTO_FALLBACK_GPUS = [
+    "NVIDIA GeForce RTX 4090",
+    "NVIDIA L40S",
+    "NVIDIA RTX 6000 Ada Generation",
+    "NVIDIA A40",
     "NVIDIA L4",
     "NVIDIA RTX 4000 Ada Generation",
     "NVIDIA RTX A5000",
-    "NVIDIA RTX A4500",
     "NVIDIA GeForce RTX 3090",
-    "NVIDIA RTX 2000 Ada Generation",
-    "NVIDIA GeForce RTX 4090",
-    "NVIDIA A40",
-    "NVIDIA L40S",
 ]
 
 FORWARDED_ENV_KEYS = [
@@ -176,67 +179,74 @@ class RunPodClient:
     ) -> Tuple[str, str]:
         last_err = "No GPU types provided"
         clouds = ["SECURE", "COMMUNITY"] if cloud_type.upper() == "ALL" else [cloud_type.upper()]
+        # If strictly requesting 1 specific GPU (e.g. RTX 4090 x1), retry up to 8 times (2 min) across Secure & Community clouds
+        max_rounds = 8 if len(gpu_types) == 1 else 1
 
-        for gpu_id in gpu_types:
-            for cloud in clouds:
-                # 1. Primary: GraphQL podFindAndDeployOnDemand (guarantees immediate stock allocation + dockerArgs start command)
-                try:
-                    gql_query = """
-                    mutation DeployPod($input: PodFindAndDeployOnDemandInput!) {
-                      podFindAndDeployOnDemand(input: $input) {
-                        id
-                        imageName
-                        desiredStatus
-                      }
-                    }
-                    """
-                    gql_input: Dict[str, Any] = {
-                        "cloudType": cloud,
-                        "gpuCount": 1,
-                        "gpuTypeId": gpu_id,
-                        "volumeInGb": 0,
-                        "containerDiskInGb": disk_gb,
-                        "name": name,
-                        "imageName": image,
-                        "ports": ", ".join(ports),
-                        "env": [{"key": k, "value": str(v)} for k, v in env.items()],
-                        "startSsh": True,
-                    }
-                    if docker_start_cmd:
-                        gql_input["dockerArgs"] = docker_start_cmd
-                    data = self._graphql(gql_query, {"input": gql_input})
-                    pod = data.get("podFindAndDeployOnDemand") or {}
-                    if pod.get("id"):
-                        return str(pod["id"]), f"{gpu_id} ({cloud})"
-                except Exception as exc:
-                    last_err = str(exc)
-                    log("PROVISION", f"GPU '{gpu_id}' ({cloud}) out of stock or unavailable, trying next GPU... ({last_err[:120]})")
+        for attempt_round in range(1, max_rounds + 1):
+            for gpu_id in gpu_types:
+                for cloud in clouds:
+                    # 1. Primary: GraphQL podFindAndDeployOnDemand (guarantees immediate stock allocation + dockerArgs start command)
+                    try:
+                        gql_query = """
+                        mutation DeployPod($input: PodFindAndDeployOnDemandInput!) {
+                          podFindAndDeployOnDemand(input: $input) {
+                            id
+                            imageName
+                            desiredStatus
+                          }
+                        }
+                        """
+                        gql_input: Dict[str, Any] = {
+                            "cloudType": cloud,
+                            "gpuCount": 1,
+                            "gpuTypeId": gpu_id,
+                            "volumeInGb": 0,
+                            "containerDiskInGb": disk_gb,
+                            "name": name,
+                            "imageName": image,
+                            "ports": ", ".join(ports),
+                            "env": [{"key": k, "value": str(v)} for k, v in env.items()],
+                            "startSsh": True,
+                        }
+                        if docker_start_cmd:
+                            gql_input["dockerArgs"] = docker_start_cmd
+                        data = self._graphql(gql_query, {"input": gql_input})
+                        pod = data.get("podFindAndDeployOnDemand") or {}
+                        if pod.get("id"):
+                            return str(pod["id"]), f"{gpu_id} ({cloud})"
+                    except Exception as exc:
+                        last_err = str(exc)
+                        log("PROVISION", f"[Round {attempt_round}/{max_rounds}] GPU '{gpu_id}' ({cloud}) busy/unavailable: {last_err[:120]}")
 
-                # 2. Fallback: RunPod REST API v2 (uses 'args' for container startup command)
-                try:
-                    v2_payload: Dict[str, Any] = {
-                        "name": name,
-                        "image": image,
-                        "cloud": cloud,
-                        "gpu": {"id": gpu_id, "count": 1},
-                        "disk": disk_gb,
-                        "ports": ports,
-                        "env": env,
-                        "startSsh": True,
-                    }
-                    if docker_start_cmd:
-                        v2_payload["args"] = docker_start_cmd
-                    r = self.session.post(f"{REST_V2_BASE}/pods", json=v2_payload, timeout=45)
-                    if r.status_code in (200, 201):
-                        data = r.json()
-                        pod_obj = data.get("pod", data)
-                        pod_id = pod_obj.get("id")
-                        if pod_id:
-                            return str(pod_id), f"{gpu_id} ({cloud})"
-                    else:
-                        last_err = f"REST v2 {r.status_code}: {r.text[:240]}"
-                except Exception as exc:
-                    last_err = str(exc)
+                    # 2. Fallback: RunPod REST API v2 (uses 'args' for container startup command)
+                    try:
+                        v2_payload: Dict[str, Any] = {
+                            "name": name,
+                            "image": image,
+                            "cloud": cloud,
+                            "gpu": {"id": gpu_id, "count": 1},
+                            "disk": disk_gb,
+                            "ports": ports,
+                            "env": env,
+                            "startSsh": True,
+                        }
+                        if docker_start_cmd:
+                            v2_payload["args"] = docker_start_cmd
+                        r = self.session.post(f"{REST_V2_BASE}/pods", json=v2_payload, timeout=45)
+                        if r.status_code in (200, 201):
+                            data = r.json()
+                            pod_obj = data.get("pod", data)
+                            pod_id = pod_obj.get("id")
+                            if pod_id:
+                                return str(pod_id), f"{gpu_id} ({cloud})"
+                        else:
+                            last_err = f"REST v2 {r.status_code}: {r.text[:240]}"
+                    except Exception as exc:
+                        last_err = str(exc)
+
+            if attempt_round < max_rounds:
+                log("PROVISION", f"Waiting 15s for '{gpu_types[0]}' capacity on RunPod Secure/Community Cloud...")
+                time.sleep(15)
 
         raise RuntimeError(f"Could not allocate any RunPod GPU Pod from {gpu_types}. Last error: {last_err}")
 
@@ -774,8 +784,11 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
     cleanup_action = os.environ.get("RUNPOD_CLEANUP_ACTION", "terminate").strip().lower() or "terminate"
     include_previews = os.environ.get("DOWNLOAD_PREVIEWS", "true").strip().lower() in ("1", "true", "yes")
 
-    gpu_types_raw = os.environ.get("RUNPOD_GPU_TYPES", "") or os.environ.get("RUNPOD_GPU_TYPE", "")
-    gpu_types = [g.strip() for g in gpu_types_raw.split(",") if g.strip()] or list(DEFAULT_GPU_FALLBACKS)
+    gpu_types_raw = (os.environ.get("RUNPOD_GPU_TYPES", "") or os.environ.get("RUNPOD_GPU_TYPE", "")).strip()
+    if gpu_types_raw.lower() == "auto_fallback":
+        gpu_types = list(AUTO_FALLBACK_GPUS)
+    else:
+        gpu_types = [g.strip() for g in gpu_types_raw.split(",") if g.strip()] or list(DEFAULT_GPU_FALLBACKS)
     cloud_type = os.environ.get("RUNPOD_CLOUD_TYPE", "ALL").strip() or "ALL"
     disk_gb = int(os.environ.get("RUNPOD_DISK_GB", "60") or "60")
     image = os.environ.get("RUNPOD_IMAGE", "").strip() or DEFAULT_PYTORCH_IMAGE

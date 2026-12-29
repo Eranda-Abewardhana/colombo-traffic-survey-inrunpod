@@ -12,6 +12,17 @@ on:
           - deploy_and_attach
           - terminate_pod
         default: deploy_live
+      gpu_type:
+        description: "RunPod GPU to allocate (default strictly 'NVIDIA GeForce RTX 4090' x1)"
+        required: true
+        type: choice
+        options:
+          - NVIDIA GeForce RTX 4090
+          - auto_fallback
+          - NVIDIA L40S
+          - NVIDIA A40
+          - NVIDIA L4
+        default: NVIDIA GeForce RTX 4090
       pod_id:
         description: "Optional RunPod Pod ID (for updating an existing Pod or terminating it in 'terminate_pod' mode)"
         required: false
@@ -113,7 +124,7 @@ jobs:
           # RunPod credentials & compute configuration from GitHub Secrets
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           RUNPOD_POD_ID: ${{ inputs.pod_id || secrets.RUNPOD_POD_ID }}
-          RUNPOD_GPU_TYPES: ${{ secrets.RUNPOD_GPU_TYPES }}
+          RUNPOD_GPU_TYPES: ${{ inputs.gpu_type || secrets.RUNPOD_GPU_TYPES || 'NVIDIA GeForce RTX 4090' }}
           RUNPOD_CLOUD_TYPE: ${{ secrets.RUNPOD_CLOUD_TYPE }}
           RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
