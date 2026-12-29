@@ -37,6 +37,7 @@ export default function DashboardPage() {
   const [lastError, setLastError] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const logSeqRef = useRef<number>(0);
+  const pollInFlightRef = useRef<boolean>(false);
   const prevHistoryCountRef = useRef<number>(-1);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -124,6 +125,8 @@ export default function DashboardPage() {
   }, [config.backendUrl, loadHistory]);
 
   const pollNow = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
     try {
       const [st, lg] = await Promise.all([
         fetchPipelineStatus(config.backendUrl),
@@ -140,15 +143,20 @@ export default function DashboardPage() {
       }
 
       if (lg.entries.length > 0) {
-        logSeqRef.current = lg.next_seq;
+        logSeqRef.current = Math.max(logSeqRef.current, lg.next_seq);
         setLogs((prev) => {
-          const combined = [...prev, ...lg.entries];
+          const seen = new Set(prev.map((e) => e.seq));
+          const fresh = lg.entries.filter((e) => !seen.has(e.seq));
+          if (fresh.length === 0) return prev;
+          const combined = [...prev, ...fresh];
           return combined.length > 4000 ? combined.slice(-4000) : combined;
         });
       }
     } catch (err: unknown) {
       setConnected(false);
       setLastError(err instanceof Error ? err.message : "Backend unreachable");
+    } finally {
+      pollInFlightRef.current = false;
     }
   }, [config.backendUrl, loadHistory]);
 

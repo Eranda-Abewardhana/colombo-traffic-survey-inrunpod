@@ -88,7 +88,6 @@ if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format
   fi
 fi
 if [ ! -f "$APP_ROOT/.deps_installed" ] || [ "${FORCE_PIP_INSTALL:-false}" = "true" ]; then
-  python3 -m pip install --no-cache-dir --upgrade pip
   python3 -m pip install --no-cache-dir --progress-bar off -r "$APP_ROOT/backend/requirements.txt"
   touch "$APP_ROOT/.deps_installed"
 else
