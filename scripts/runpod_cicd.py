@@ -94,6 +94,7 @@ def normalize_gpu_id(raw: str) -> str:
     return re.sub(r"\s+x\d+$", "", cleaned, flags=re.I).strip()
 
 FORWARDED_ENV_KEYS = [
+    "DEPLOY_SHA",
     "MODEL_LINK",
     "MODEL_FILE",
     "CLASS_OVERRIDE",
@@ -500,6 +501,7 @@ def build_pod_env(mode: str) -> Dict[str, str]:
         "BACKEND_PORT": "8000",
         "FRONTEND_PORT": "3000",
         "ENABLE_NEXTJS_UI": "true",
+        "DEPLOY_SHA": os.environ.get("GITHUB_SHA", "").strip(),
         "AUTO_START": os.environ.get("AUTO_START", "true" if has_initial_videos else "false"),
         "BATCH_EXIT_ON_FINISH": os.environ.get("BATCH_EXIT_ON_FINISH", batch_auto_exit),
     }
@@ -605,13 +607,20 @@ def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env:
     subprocess.run(ssh_base + [launch_cmd], check=True)
 
 
-def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> int:
+def stream_build_and_startup_logs(
+    backend_url: str,
+    timeout_s: int = 1200,
+    expected_sha: str = "",
+    on_stale_cb: Optional[Any] = None,
+) -> int:
     """
     Streams 100% of live RunPod building logs (pip install, npm install, next build) from
     bootstrap_log_server.py AND FastAPI GPU model initialization logs until phase='ready'/'running'.
+    When expected_sha is set, ignores responses from a previous container until RunPod restarts
+    into the new commit SHA.
     Returns the FastAPI log cursor seq reached.
     """
-    log("BUILD", f"Connecting to RunPod build stream on {backend_url} ...")
+    log("BUILD", f"Connecting to RunPod build stream on {backend_url} (expected sha={expected_sha[:7] or 'any'}) ...")
     deadline = time.time() + timeout_s
     boot_offset = 0
     printed_boot_stream = False
@@ -620,12 +629,14 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
     start_wait = time.time()
     last_wait_note = 0.0
     last_ok_seen = 0.0
+    stale_seen_at = 0.0
+    stale_restarted = False
 
-    boot_timeout_s = 240
+    boot_timeout_s = 300
     while time.time() < deadline:
         if not header_shown and (time.time() - start_wait > boot_timeout_s):
             raise TimeoutError(
-                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
+                f"RunPod container did not expose HTTP port 8000 for commit {expected_sha[:7] or 'latest'} within {boot_timeout_s}s."
             )
         if header_shown and last_ok_seen and (time.time() - last_ok_seen > 180):
             raise RuntimeError("Lost contact with RunPod backend for >3 minutes (Pod may have been stopped or terminated).")
@@ -635,8 +646,29 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
                 last_wait_note = time.time()
                 log("WAIT", f"RunPod container pulling image / booting HTTP proxy ({int(time.time() - start_wait)}s elapsed, HTTP {hr.status_code})...")
             if hr.status_code == 200:
-                last_ok_seen = time.time()
                 hdata = hr.json()
+                cur_sha = str(hdata.get("deploy_sha") or "").strip()
+                if expected_sha and cur_sha != expected_sha:
+                    now = time.time()
+                    if not stale_seen_at:
+                        stale_seen_at = now
+                    if now - last_wait_note >= 12.0:
+                        last_wait_note = now
+                        log(
+                            "WAIT",
+                            f"Previous container (sha={cur_sha[:7] or 'legacy'}) still responding — waiting for restart into {expected_sha[:7]} ({int(now - stale_seen_at)}s)...",
+                        )
+                    if on_stale_cb and not stale_restarted and (now - stale_seen_at >= 35.0):
+                        stale_restarted = True
+                        log("DEPLOY", f"Old container did not restart after 35s — forcing Pod restart into {expected_sha[:7]}...")
+                        try:
+                            on_stale_cb()
+                        except Exception as exc:
+                            log("WARN", f"Forced restart warning: {exc}")
+                    time.sleep(2.5)
+                    continue
+
+                last_ok_seen = time.time()
                 if not header_shown:
                     print("\n" + "=" * 78, flush=True)
                     print(" LIVE RUNPOD CONTAINER BUILD & MODEL INITIALIZATION LOGS", flush=True)
@@ -1054,7 +1086,13 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                 upload_local_workspace_over_ssh(ssh_target[0], ssh_target[1], ssh_key_path, pod_env)
 
             # 1. Stream ALL live container building logs + YOLO26n startup logs
-            api_cursor = stream_build_and_startup_logs(backend_url, timeout_s=2400)
+            expected_sha = os.environ.get("GITHUB_SHA", "").strip()
+            api_cursor = stream_build_and_startup_logs(
+                backend_url,
+                timeout_s=2400,
+                expected_sha=expected_sha,
+                on_stale_cb=(lambda: client.restart_or_start_pod(pod_id)) if existing_pod_id else None,
+            )
 
             # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
             wait_for_frontend_ready(nextjs_url, timeout_s=180)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,7 @@ def main() -> int:
                         "phase": "building",
                         "bootstrap_only": True,
                         "model_ready": False,
+                        "deploy_sha": os.environ.get("DEPLOY_SHA", ""),
                     },
                 )
                 return

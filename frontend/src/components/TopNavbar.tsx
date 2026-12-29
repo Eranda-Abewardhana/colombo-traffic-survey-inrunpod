@@ -93,6 +93,18 @@ export default function TopNavbar({
                   {config.projectBadge}
                 </span>
               )}
+              {status?.deploy_sha && (
+                <span
+                  className="rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                  style={{
+                    borderColor: "var(--ui-border)",
+                    color: "var(--ui-muted)",
+                  }}
+                  title={`Deployed commit: ${status.deploy_sha}`}
+                >
+                  {status.deploy_sha.slice(0, 7)}
+                </span>
+              )}
             </div>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               {config.subtitle || status?.ui_subtitle}

@@ -93,6 +93,7 @@ export interface IngestTask {
 
 export interface PipelineStatus {
   phase: PipelinePhase;
+  deploy_sha?: string;
   model_ready?: boolean;
   error: string | null;
   finished_all: boolean;

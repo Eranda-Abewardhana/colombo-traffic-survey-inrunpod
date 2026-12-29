@@ -38,6 +38,7 @@ echo "======================================================================"
 echo " RunPod GPU 6-Category Vehicle Counter — Deployment & Build Starting"
 echo " Workspace : $APP_ROOT"
 echo " Outputs   : $WORK_DIR"
+echo " Deploy SHA: ${DEPLOY_SHA:-unknown}"
 echo " API Port  : $BACKEND_PORT  |  Next.js UI Port : $FRONTEND_PORT"
 echo "======================================================================"
 

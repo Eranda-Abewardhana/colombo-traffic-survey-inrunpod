@@ -21,6 +21,7 @@ import {
   sendControlAction,
 } from "@/lib/api";
 import { DEFAULT_UI_CONFIG, STORAGE_KEY, THEME_PRESETS } from "@/lib/defaults";
+import { DEFAULT_PRESETS } from "@/lib/surveyPresets";
 import {
   HistoryRecord,
   LogEntry,
@@ -35,7 +36,7 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("workspace");
 
   const [status, setStatus] = useState<PipelineStatus | null>(null);
-  const [presets, setPresets] = useState<PresetsPayload | null>(null);
+  const [presets, setPresets] = useState<PresetsPayload | null>(DEFAULT_PRESETS);
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
   const [connected, setConnected] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -124,23 +125,25 @@ export default function DashboardPage() {
   const loadPresets = useCallback(async () => {
     try {
       const data = await fetchPresets(config.backendUrl);
-      setPresets(data);
+      if (data && Array.isArray(data.places) && data.places.length > 0) {
+        setPresets(data);
+      }
     } catch {
-      // ignore while offline
+      // keep bundled DEFAULT_PRESETS when backend is still updating or offline
+      setPresets((cur) => cur || DEFAULT_PRESETS);
     }
   }, [config.backendUrl]);
 
   useEffect(() => {
-    if (connected && !presets) {
+    if (connected) {
       loadPresets();
     }
-  }, [connected, presets, loadPresets]);
+  }, [connected, loadPresets]);
 
   useEffect(() => {
     logSeqRef.current = 0;
     prevHistoryCountRef.current = -1;
     setLogs([]);
-    setPresets(null);
     loadHistory();
     loadPresets();
   }, [config.backendUrl, loadHistory, loadPresets]);

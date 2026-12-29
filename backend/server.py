@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
 import struct
 import time
@@ -137,6 +138,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "error": hub.error,
             "uptime_s": round(time.time() - hub.started_at, 1),
             "num_gpus": hub.num_gpus,
+            "deploy_sha": os.environ.get("DEPLOY_SHA", ""),
         }
 
     @app.get("/api/status")
@@ -156,6 +158,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
         ingest_list = sorted(hub.ingest_tasks.values(), key=lambda t: t["created_at"], reverse=True)[:8]
         return {
             "phase": hub.phase,
+            "deploy_sha": os.environ.get("DEPLOY_SHA", ""),
             "model_ready": hub.pool is not None,
             "error": hub.error,
             "finished_all": hub.finished_all,
