@@ -1,0 +1,23 @@
+# Python & outputs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+outputs/
+tmp/
+*.pt
+*.mp4
+*.zip
+*.ipynb
+
+# Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+next-env.d.ts
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+id_ed25519*

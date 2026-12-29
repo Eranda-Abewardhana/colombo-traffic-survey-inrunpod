@@ -1,0 +1,379 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import AddVideoUrlPanel from "@/components/AddVideoUrlPanel";
+import AnalyticsCharts from "@/components/AnalyticsCharts";
+import CustomizationDrawer from "@/components/CustomizationDrawer";
+import FleetSummaryCards from "@/components/FleetSummaryCards";
+import HistoryPanel from "@/components/HistoryPanel";
+import LineEditorModal from "@/components/LineEditorModal";
+import LiveProcessLogPanel from "@/components/LiveProcessLogPanel";
+import TelemetryStrip from "@/components/TelemetryStrip";
+import TopNavbar, { ActiveTab } from "@/components/TopNavbar";
+import VideoStreamCard from "@/components/VideoStreamCard";
+import {
+  fetchHistoryList,
+  fetchPipelineLogs,
+  fetchPipelineStatus,
+  finishCiSession,
+  sendControlAction,
+} from "@/lib/api";
+import { DEFAULT_UI_CONFIG, STORAGE_KEY, THEME_PRESETS } from "@/lib/defaults";
+import {
+  HistoryRecord,
+  LogEntry,
+  PipelineStatus,
+  UICustomizationConfig,
+} from "@/types/pipeline";
+
+export default function DashboardPage() {
+  const [config, setConfig] = useState<UICustomizationConfig>(DEFAULT_UI_CONFIG);
+  const [hydrated, setHydrated] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("workspace");
+
+  const [status, setStatus] = useState<PipelineStatus | null>(null);
+  const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
+  const [connected, setConnected] = useState(false);
+  const [lastError, setLastError] = useState<string | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const logSeqRef = useRef<number>(0);
+  const prevHistoryCountRef = useRef<number>(-1);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editLineVideoNo, setEditLineVideoNo] = useState<number | null>(null);
+  const [replayHistoryId, setReplayHistoryId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3600);
+  }, []);
+
+  // Hydrate Yellow/Black/White UI configuration
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      const params = new URLSearchParams(window.location.search);
+      const queryBackend = params.get("backend") || params.get("pod");
+      const merged: UICustomizationConfig = {
+        ...DEFAULT_UI_CONFIG,
+        ...parsed,
+        theme: THEME_PRESETS[parsed.theme as keyof typeof THEME_PRESETS]
+          ? parsed.theme
+          : DEFAULT_UI_CONFIG.theme,
+        widgets: {
+          ...DEFAULT_UI_CONFIG.widgets,
+          ...(parsed.widgets || {}),
+        },
+        categoryColors: {
+          ...DEFAULT_UI_CONFIG.categoryColors,
+          ...(parsed.categoryColors || {}),
+        },
+        categoryLabels: {
+          ...DEFAULT_UI_CONFIG.categoryLabels,
+          ...(parsed.categoryLabels || {}),
+        },
+      };
+      if (queryBackend) {
+        merged.backendUrl = queryBackend;
+      }
+      setConfig(merged);
+    } catch {
+      // keep defaults
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Apply Yellow/Black/White CSS custom properties
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    } catch {
+      // ignore storage quota
+    }
+    const preset = THEME_PRESETS[config.theme] || THEME_PRESETS.carbon_yellow;
+    const root = document.documentElement;
+    root.style.setProperty("--ui-bg", preset.bg);
+    root.style.setProperty("--ui-surface", preset.surface);
+    root.style.setProperty("--ui-surface-alt", preset.surfaceAlt);
+    root.style.setProperty("--ui-border", preset.border);
+    root.style.setProperty("--ui-text", preset.text);
+    root.style.setProperty("--ui-muted", preset.muted);
+    root.style.setProperty("--ui-accent", config.accentColor);
+  }, [config, hydrated]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const list = await fetchHistoryList(config.backendUrl);
+      setHistoryItems(list);
+    } catch {
+      // ignore while offline
+    }
+  }, [config.backendUrl]);
+
+  useEffect(() => {
+    logSeqRef.current = 0;
+    prevHistoryCountRef.current = -1;
+    setLogs([]);
+    loadHistory();
+  }, [config.backendUrl, loadHistory]);
+
+  const pollNow = useCallback(async () => {
+    try {
+      const [st, lg] = await Promise.all([
+        fetchPipelineStatus(config.backendUrl),
+        fetchPipelineLogs(config.backendUrl, logSeqRef.current, 600),
+      ]);
+      setStatus(st);
+      setConnected(true);
+      setLastError(null);
+
+      const hCount = st.history_count ?? 0;
+      if (hCount !== prevHistoryCountRef.current) {
+        prevHistoryCountRef.current = hCount;
+        loadHistory();
+      }
+
+      if (lg.entries.length > 0) {
+        logSeqRef.current = lg.next_seq;
+        setLogs((prev) => {
+          const combined = [...prev, ...lg.entries];
+          return combined.length > 4000 ? combined.slice(-4000) : combined;
+        });
+      }
+    } catch (err: unknown) {
+      setConnected(false);
+      setLastError(err instanceof Error ? err.message : "Backend unreachable");
+    }
+  }, [config.backendUrl, loadHistory]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    pollNow();
+    const timer = window.setInterval(pollNow, Math.max(500, config.pollIntervalMs));
+    return () => window.clearInterval(timer);
+  }, [hydrated, pollNow, config.pollIntervalMs]);
+
+  const handleControl = async (
+    action: string,
+    extra: Record<string, unknown> = {}
+  ) => {
+    try {
+      await sendControlAction(
+        config.backendUrl,
+        config.authPinOrToken,
+        action,
+        extra
+      );
+      window.setTimeout(pollNow, 180);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Control request failed";
+      showToast(msg);
+      if (msg.toLowerCase().includes("pin") || msg.toLowerCase().includes("token")) {
+        setDrawerOpen(true);
+      }
+    }
+  };
+
+  const handleFinishSession = async () => {
+    if (
+      !window.confirm(
+        "Finish this RunPod CI/CD session? All active videos will be saved to History, exported to GitHub Actions Artifacts, and the GPU Pod will shut down."
+      )
+    ) {
+      return;
+    }
+    try {
+      await finishCiSession(config.backendUrl, config.authPinOrToken);
+      showToast("Session finish signaled — exporting artifacts to CI/CD & cleaning up RunPod!");
+      window.setTimeout(pollNow, 400);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to finish session");
+    }
+  };
+
+  const gridColsClass =
+    config.gridColumns === 1
+      ? "grid-cols-1"
+      : config.gridColumns === 2
+      ? "grid-cols-1 lg:grid-cols-2"
+      : config.gridColumns === 3
+      ? "grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3"
+      : "grid-cols-1 xl:grid-cols-2";
+
+  const editingVideo = status?.videos.find((v) => v.no === editLineVideoNo);
+  const inboundLabel = config.overrideDirections
+    ? config.inboundLabel || "INBOUND"
+    : status?.dir_labels?.in || "INBOUND";
+  const outboundLabel = config.overrideDirections
+    ? config.outboundLabel || "OUTBOUND"
+    : status?.dir_labels?.out || "OUTBOUND";
+
+  return (
+    <div className="min-h-screen pb-14">
+      <TopNavbar
+        config={config}
+        status={status}
+        connected={connected}
+        lastError={lastError}
+        activeTab={activeTab}
+        historyCount={historyItems.length}
+        onSelectTab={(t) => {
+          setActiveTab(t);
+          if (t === "history") loadHistory();
+        }}
+        onControl={handleControl}
+        onFinishSession={handleFinishSession}
+        onOpenCustomizer={() => setDrawerOpen(true)}
+      />
+
+      <main className="mx-auto flex max-w-[1760px] flex-col gap-5 px-4 pt-5 sm:px-6">
+        {/* Offline Connection Helper Banner */}
+        {!connected && hydrated && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 text-xs"
+            style={{
+              backgroundColor: "var(--ui-surface)",
+              borderColor: "var(--ui-accent)",
+            }}
+          >
+            <div>
+              <div className="text-sm font-black uppercase" style={{ color: "var(--ui-accent)" }}>
+                Waiting for RunPod GPU Backend Connection...
+              </div>
+              <p className="mt-0.5" style={{ color: "var(--ui-muted)" }}>
+                {config.backendUrl
+                  ? `Polling remote RunPod API: ${config.backendUrl} (${lastError || "connecting..."})`
+                  : "Polling RunPod proxy (/backend-proxy -> :8000). If hosting externally (e.g. Vercel), click Connect RunPod Pod to paste your Pod ID."}
+              </p>
+            </div>
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="rounded-xl px-4 py-2 font-black text-black transition hover:opacity-90"
+              style={{ backgroundColor: "var(--ui-accent)" }}
+            >
+              Connect RunPod Pod
+            </button>
+          </div>
+        )}
+
+        {activeTab === "workspace" && (
+          <>
+            {/* Frontend Video URL Ingestion & Direction Selector */}
+            <AddVideoUrlPanel
+              config={config}
+              ingestTasks={status?.ingest_tasks || []}
+              modelReady={Boolean(status?.model_ready)}
+              onAdded={pollNow}
+              onToast={showToast}
+            />
+
+            {/* Stage Stepper + GPU & Governor Strip */}
+            <TelemetryStrip
+              config={config}
+              status={status}
+              onControl={handleControl}
+            />
+
+            {/* 6-Category Fleet Summary KPIs */}
+            {status && status.videos.length > 0 && (
+              <FleetSummaryCards config={config} status={status} />
+            )}
+
+            {/* Directional Flow Bars */}
+            <AnalyticsCharts config={config} status={status} />
+
+            {/* Live Zero-Delay Camera Stream Cards */}
+            {config.widgets.cameraGrid && status && status.videos.length > 0 && (
+              <section className={`grid gap-5 ${gridColsClass}`}>
+                {status.videos.map((v) => (
+                  <VideoStreamCard
+                    key={v.no}
+                    video={v}
+                    status={status}
+                    config={config}
+                    onControl={handleControl}
+                    onEditLine={(no) => setEditLineVideoNo(no)}
+                    onOpenHistoryReplay={(hid) => {
+                      setReplayHistoryId(hid);
+                      setActiveTab("history");
+                      loadHistory();
+                    }}
+                    onRefresh={pollNow}
+                    onToast={showToast}
+                  />
+                ))}
+              </section>
+            )}
+
+            {/* Compact Live Process Console Log Stream */}
+            <LiveProcessLogPanel logs={logs} config={config} />
+          </>
+        )}
+
+        {activeTab === "history" && (
+          <HistoryPanel
+            items={historyItems}
+            config={config}
+            initialOpenId={replayHistoryId}
+            onClearInitialOpenId={() => setReplayHistoryId(null)}
+            onRefreshHistory={loadHistory}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === "logs" && (
+          <LiveProcessLogPanel
+            logs={logs}
+            config={{
+              ...config,
+              widgets: { ...config.widgets, processLogs: true },
+            }}
+          />
+        )}
+      </main>
+
+      {/* Draggable Yellow Counting-Line Boundary Editor */}
+      <LineEditorModal
+        videoNo={editLineVideoNo}
+        videoName={editingVideo?.name}
+        inboundLabel={inboundLabel}
+        outboundLabel={outboundLabel}
+        config={config}
+        onClose={() => setEditLineVideoNo(null)}
+        onSaved={() => {
+          showToast("Yellow counting boundary & direction saved!");
+          window.setTimeout(pollNow, 250);
+        }}
+      />
+
+      {/* Yellow / Black / White Customization Studio */}
+      <CustomizationDrawer
+        open={drawerOpen}
+        config={config}
+        onChange={setConfig}
+        onClose={() => setDrawerOpen(false)}
+        onToast={showToast}
+      />
+
+      {/* High-Contrast Yellow/Black Toast */}
+      {toast && (
+        <div
+          className="fixed bottom-5 right-5 z-50 rounded-xl border-2 px-4 py-2.5 text-xs font-black shadow-2xl"
+          style={{
+            backgroundColor: "#000000",
+            borderColor: "#FFD600",
+            color: "#FFD600",
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,15 @@
+ultralytics>=8.4.0
+supervision==0.27.0
+yt-dlp[default]>=2025.1.1
+gdown>=5.2.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+psutil>=6.0.0
+nvidia-ml-py>=12.560.30
+opencv-python-headless>=4.10.0.84
+numpy>=1.26.0
+pandas>=2.2.0
+transformers>=4.46.0
+pillow>=10.4.0
+python-dotenv>=1.0.1
+requests>=2.32.0

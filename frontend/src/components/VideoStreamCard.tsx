@@ -1,0 +1,749 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Edit3,
+  History,
+  Maximize2,
+  Pause,
+  Play,
+  Square,
+  Trash2,
+  Zap,
+} from "lucide-react";
+import {
+  buildMediaUrl,
+  fetchAtomicLivePacket,
+  removeWorkspaceVideo,
+  resolveWebSocketUrl,
+  updateVideoConfig,
+} from "@/lib/api";
+import {
+  CountMode,
+  CrossingFlashEvent,
+  PipelineStatus,
+  UICustomizationConfig,
+  VideoSnapshot,
+} from "@/types/pipeline";
+
+interface VideoStreamCardProps {
+  video: VideoSnapshot;
+  status: PipelineStatus;
+  config: UICustomizationConfig;
+  onControl: (action: string, extra?: Record<string, unknown>) => void;
+  onEditLine: (videoNo: number) => void;
+  onOpenHistoryReplay: (historyId: string) => void;
+  onRefresh: () => void;
+  onToast: (msg: string) => void;
+}
+
+interface SyncedFrameMeta {
+  ver: number;
+  state: string;
+  speed: number;
+  rate: number;
+  pct: number;
+  clock: string;
+  count_mode: CountMode;
+  counts_in: Record<string, number>;
+  counts_out: Record<string, number>;
+  recent_event?: CrossingFlashEvent | null;
+}
+
+const SPEED_OPTIONS = [
+  { val: 1, label: "1×" },
+  { val: 2, label: "2×" },
+  { val: 4, label: "4×" },
+  { val: 0, label: "MAX" },
+] as const;
+
+export default function VideoStreamCard({
+  video,
+  status,
+  config,
+  onControl,
+  onEditLine,
+  onOpenHistoryReplay,
+  onRefresh,
+  onToast,
+}: VideoStreamCardProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const [wsConnected, setWsConnected] = useState(false);
+  const [hasCanvasFrame, setHasCanvasFrame] = useState(false);
+  const [syncMeta, setSyncMeta] = useState<SyncedFrameMeta | null>(null);
+  const [showIntervals, setShowIntervals] = useState(false);
+
+  // Zero-delay binary WebSocket stream (or atomic JSON+Base64 fallback)
+  useEffect(() => {
+    if (config.streamMode !== "live_sync") {
+      setWsConnected(false);
+      return;
+    }
+
+    let cancelled = false;
+    let fallbackTimer: number | null = null;
+    const wsUrl = resolveWebSocketUrl(config.backendUrl, `/api/ws/video/${video.no}`);
+
+    const drawBlobAndCommitMeta = async (blob: Blob, meta: SyncedFrameMeta) => {
+      try {
+        const bmp = await createImageBitmap(blob);
+        if (cancelled) {
+          bmp.close();
+          return;
+        }
+        const canvas = canvasRef.current;
+        if (canvas) {
+          if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+            canvas.width = bmp.width;
+            canvas.height = bmp.height;
+          }
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(bmp, 0, 0);
+            setHasCanvasFrame(true);
+          }
+        }
+        bmp.close();
+        // Update displayed counts in the EXACT same paint frame as the image!
+        setSyncMeta(meta);
+      } catch {
+        setSyncMeta(meta);
+      }
+    };
+
+    const startHttpAtomicFallback = () => {
+      if (cancelled || fallbackTimer !== null) return;
+      let busy = false;
+      let lastVer = -1;
+      const tick = async () => {
+        if (cancelled || busy) return;
+        busy = true;
+        try {
+          const pkt = await fetchAtomicLivePacket(config.backendUrl, video.no);
+          if (cancelled) return;
+          if (pkt.frame_b64 && pkt.ver !== lastVer) {
+            lastVer = pkt.ver;
+            const bin = atob(pkt.frame_b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            await drawBlobAndCommitMeta(new Blob([bytes], { type: "image/jpeg" }), {
+              ver: pkt.ver,
+              state: pkt.state,
+              speed: pkt.speed,
+              rate: pkt.rate,
+              pct: pkt.pct,
+              clock: pkt.clock,
+              count_mode: pkt.count_mode,
+              counts_in: pkt.counts_in,
+              counts_out: pkt.counts_out,
+              recent_event: pkt.recent_event,
+            });
+          } else {
+            setSyncMeta({
+              ver: pkt.ver,
+              state: pkt.state,
+              speed: pkt.speed,
+              rate: pkt.rate,
+              pct: pkt.pct,
+              clock: pkt.clock,
+              count_mode: pkt.count_mode,
+              counts_in: pkt.counts_in,
+              counts_out: pkt.counts_out,
+              recent_event: pkt.recent_event,
+            });
+          }
+        } catch {
+          // ignore transient poll errors
+        } finally {
+          busy = false;
+        }
+      };
+      tick();
+      fallbackTimer = window.setInterval(tick, 140);
+    };
+
+    if (wsUrl) {
+      try {
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = "arraybuffer";
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (!cancelled) setWsConnected(true);
+        };
+
+        ws.onmessage = (ev) => {
+          if (cancelled || !(ev.data instanceof ArrayBuffer)) return;
+          const buf = ev.data;
+          if (buf.byteLength < 4) return;
+          const view = new DataView(buf);
+          const hdrLen = view.getUint32(0, false);
+          if (buf.byteLength < 4 + hdrLen) return;
+
+          const hdrText = new TextDecoder().decode(new Uint8Array(buf, 4, hdrLen));
+          const hdr = JSON.parse(hdrText);
+          const meta: SyncedFrameMeta = {
+            ver: hdr.ver,
+            state: hdr.state,
+            speed: hdr.speed,
+            rate: hdr.rate,
+            pct: hdr.pct,
+            clock: hdr.clock,
+            count_mode: hdr.count_mode || video.count_mode,
+            counts_in: hdr.counts_in || {},
+            counts_out: hdr.counts_out || {},
+            recent_event: hdr.recent_event || null,
+          };
+
+          if (!hdr.heartbeat && buf.byteLength > 4 + hdrLen) {
+            const jpgBytes = new Uint8Array(buf, 4 + hdrLen);
+            drawBlobAndCommitMeta(new Blob([jpgBytes], { type: "image/jpeg" }), meta);
+          } else {
+            setSyncMeta(meta);
+          }
+        };
+
+        ws.onerror = () => {
+          setWsConnected(false);
+          startHttpAtomicFallback();
+        };
+
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!cancelled) startHttpAtomicFallback();
+        };
+      } catch {
+        startHttpAtomicFallback();
+      }
+    } else {
+      startHttpAtomicFallback();
+    }
+
+    return () => {
+      cancelled = true;
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [video.no, config.backendUrl, config.streamMode, video.count_mode]);
+
+  const sendFastControl = (action: string, extra: Record<string, unknown> = {}) => {
+    if (
+      wsRef.current &&
+      wsRef.current.readyState === WebSocket.OPEN &&
+      !status.needs_pin
+    ) {
+      wsRef.current.send(JSON.stringify({ action, ...extra }));
+    } else {
+      onControl(action, { no: video.no, ...extra });
+    }
+  };
+
+  const handleModeSwitch = async (nextMode: CountMode) => {
+    if (nextMode === activeMode) return;
+    const isRunningOrDone = activeState !== "waiting";
+    try {
+      await updateVideoConfig(config.backendUrl, config.authPinOrToken, video.no, {
+        count_mode: nextMode,
+        restart: isRunningOrDone,
+        auto_start: activeState === "running",
+      });
+      onToast(
+        `Video ${video.no} set to ${nextMode.toUpperCase()}${
+          isRunningOrDone ? " (restarting count with new direction mode)" : ""
+        }`
+      );
+      onRefresh();
+    } catch (err: unknown) {
+      onToast(err instanceof Error ? err.message : "Failed to switch direction mode");
+    }
+  };
+
+  const handleRemove = async () => {
+    if (!window.confirm(`Remove Video ${video.no} (${video.name}) from workspace?`)) return;
+    try {
+      await removeWorkspaceVideo(config.backendUrl, config.authPinOrToken, video.no);
+      onToast(`Removed Video ${video.no}`);
+      onRefresh();
+    } catch (err: unknown) {
+      onToast(err instanceof Error ? err.message : "Failed to remove video");
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const el = wrapRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    }
+  };
+
+  // Use zero-delay frame-synced metadata when available!
+  const activeState = syncMeta?.state || video.state;
+  const activeSpeed = syncMeta?.speed ?? video.speed;
+  const activeRate = syncMeta?.rate ?? video.rate;
+  const activePct = syncMeta?.pct ?? video.pct;
+  const activeClock = syncMeta?.clock || video.clock;
+  const activeMode: CountMode = syncMeta?.count_mode || video.count_mode || "both";
+  const countsIn = syncMeta?.counts_in || video.counts_in;
+  const countsOut = syncMeta?.counts_out || video.counts_out;
+  const recentEvt = syncMeta?.recent_event || video.recent_event;
+
+  const visibleCats = config.categoryOrder.filter(
+    (c) => !config.hiddenCategories.includes(c)
+  );
+
+  const inLabel = config.overrideDirections
+    ? config.inboundLabel || "INBOUND"
+    : status.dir_labels?.in || "INBOUND";
+  const outLabel = config.overrideDirections
+    ? config.outboundLabel || "OUTBOUND"
+    : status.dir_labels?.out || "OUTBOUND";
+
+  const fallbackImgUrl = buildMediaUrl(
+    config.backendUrl,
+    `/api/frame/${video.no}.jpg?v=${video.frame_ver}`
+  );
+
+  return (
+    <article
+      className="flex flex-col overflow-hidden rounded-2xl border-2 shadow-lg transition"
+      style={{
+        backgroundColor: "var(--ui-surface)",
+        borderColor: activeState === "running" ? "var(--ui-accent)" : "var(--ui-border)",
+      }}
+    >
+      {/* Card Top Header */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+        style={{ borderColor: "var(--ui-border)" }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span
+              className="rounded px-2 py-0.5 font-mono text-[11px] font-black text-black"
+              style={{ backgroundColor: "var(--ui-accent)" }}
+            >
+              V{video.no}
+            </span>
+            <span className="truncate text-sm font-extrabold">{video.name}</span>
+          </div>
+          <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>
+            {video.total_min} min · {video.width}×{video.height} @ {video.fps} fps · Yellow Line:{" "}
+            <b style={{ color: "var(--ui-accent)" }}>{video.line_source || "auto-detected"}</b>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {wsConnected && activeState === "running" && (
+            <span className="inline-flex items-center gap-1 rounded bg-[#FFD600] px-2 py-0.5 text-[10px] font-black uppercase text-black">
+              <Zap className="h-3 w-3 fill-black" /> 0ms Sync
+            </span>
+          )}
+          <span
+            className="rounded-full border px-2.5 py-0.5 text-[11px] font-black uppercase"
+            style={{
+              backgroundColor:
+                activeState === "running" ? "var(--ui-accent)" : "var(--ui-surface-alt)",
+              borderColor:
+                activeState === "running" || activeState === "done"
+                  ? "var(--ui-accent)"
+                  : "var(--ui-border)",
+              color: activeState === "running" ? "#000000" : "var(--ui-text)",
+            }}
+          >
+            {activeState === "throttled" ? "QUEUED" : activeState}
+          </span>
+          <button
+            onClick={handleRemove}
+            className="rounded-lg border p-1.5 transition hover:border-[#FFD600]"
+            style={{ borderColor: "var(--ui-border)" }}
+            title="Remove video from workspace"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Zero-Delay Video Canvas Viewport */}
+      {config.streamMode !== "metrics" && (
+        <div ref={wrapRef} className="group relative aspect-video w-full bg-black">
+          {(!hasCanvasFrame || config.streamMode === "snapshot") && (
+            <img
+              src={fallbackImgUrl}
+              alt={`Video ${video.no} annotated frame`}
+              className="absolute inset-0 h-full w-full object-contain"
+            />
+          )}
+          <canvas
+            ref={canvasRef}
+            className={`absolute inset-0 h-full w-full object-contain ${
+              hasCanvasFrame && config.streamMode === "live_sync"
+                ? "opacity-100"
+                : "opacity-0 pointer-events-none"
+            }`}
+          />
+
+          {/* Latest Vehicle Crossing Live Flash */}
+          {recentEvt && activeState === "running" && (
+            <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur">
+              <span className="h-2 w-2 rounded-full bg-[#FFD600]" />
+              <span>
+                Counted <b className="text-[#FFD600]">{recentEvt.cat}</b> (
+                {recentEvt.dir.toUpperCase()}) @ {recentEvt.clock}
+              </span>
+            </div>
+          )}
+
+          <button
+            onClick={toggleFullscreen}
+            className="absolute right-3 top-3 rounded-lg border border-[#FFD600] bg-black/80 p-1.5 text-[#FFD600] opacity-0 transition group-hover:opacity-100"
+            title="Toggle fullscreen"
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Yellow Progress Bar */}
+      <div className="h-2 w-full bg-black">
+        <div
+          className="h-full transition-all duration-150"
+          style={{
+            width: `${Math.min(100, Math.max(0, activePct))}%`,
+            backgroundColor: "var(--ui-accent)",
+          }}
+        />
+      </div>
+
+      {/* Player Controls + Direction Mode + Counts */}
+      <div className="flex flex-col gap-3 p-4">
+        {/* Player Transport Bar: Play, Pause, Stop, Speed 1x/2x/4x/Max, Yellow Line */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2 text-xs"
+          style={{
+            backgroundColor: "var(--ui-surface-alt)",
+            borderColor: "var(--ui-border)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => sendFastControl("video_start")}
+              className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black text-black transition hover:opacity-90"
+              style={{ backgroundColor: "var(--ui-accent)" }}
+            >
+              <Play className="h-3.5 w-3.5 fill-black" />
+              {activeState === "done" || activeState === "stopped" ? "Replay / Re-run" : "Play"}
+            </button>
+
+            <button
+              onClick={() => sendFastControl("video_pause")}
+              disabled={activeState !== "running" && activeState !== "queued"}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:opacity-85 disabled:opacity-40"
+              style={{
+                backgroundColor: "var(--ui-surface)",
+                borderColor: "var(--ui-border)",
+              }}
+            >
+              <Pause className="h-3.5 w-3.5" /> Pause
+            </button>
+
+            <button
+              onClick={() => sendFastControl("video_stop")}
+              disabled={activeState === "waiting" || activeState === "done" || activeState === "stopped"}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:opacity-85 disabled:opacity-40"
+              style={{
+                backgroundColor: "var(--ui-surface)",
+                borderColor: "var(--ui-border)",
+              }}
+              title="Stop counting & archive video + counts to History"
+            >
+              <Square className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} /> Stop
+            </button>
+
+            {/* Direct Speed Selector Buttons */}
+            <div
+              className="ml-1 flex items-center rounded-lg border p-0.5"
+              style={{
+                backgroundColor: "var(--ui-surface)",
+                borderColor: "var(--ui-border)",
+              }}
+            >
+              {SPEED_OPTIONS.map((sp) => {
+                const isSel = activeSpeed === sp.val;
+                return (
+                  <button
+                    key={sp.label}
+                    onClick={() => sendFastControl("video_speed", { speed: sp.val })}
+                    className="rounded-md px-2 py-1 font-mono text-[11px] font-black transition"
+                    style={{
+                      backgroundColor: isSel ? "var(--ui-accent)" : "transparent",
+                      color: isSel ? "#000000" : "var(--ui-text)",
+                    }}
+                    title={`Set playback & counting speed to ${sp.label}`}
+                  >
+                    {sp.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => onEditLine(video.no)}
+              className="inline-flex items-center gap-1 rounded-lg border-2 px-2.5 py-1.5 font-black transition hover:opacity-90"
+              style={{
+                backgroundColor: "#000000",
+                borderColor: "var(--ui-accent)",
+                color: "var(--ui-accent)",
+              }}
+            >
+              <Edit3 className="h-3.5 w-3.5" /> Yellow Line
+            </button>
+
+            {video.last_history_id && (
+              <button
+                onClick={() => onOpenHistoryReplay(video.last_history_id!)}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-black text-black transition hover:opacity-90"
+                style={{ backgroundColor: "var(--ui-accent)" }}
+              >
+                <History className="h-3.5 w-3.5" /> Watch History Replay
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Per-Video Direction Mode Quick Selector + Clock / Speed Rate */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="font-bold" style={{ color: "var(--ui-muted)" }}>
+              Direction:
+            </span>
+            {(
+              [
+                { id: "both", label: "BOTH" },
+                { id: "inbound", label: "INBOUND ONLY" },
+                { id: "outbound", label: "OUTBOUND ONLY" },
+              ] as const
+            ).map((m) => {
+              const active = activeMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => handleModeSwitch(m.id)}
+                  className="rounded-md border px-2 py-0.5 text-[11px] font-black transition"
+                  style={{
+                    backgroundColor: active ? "var(--ui-accent)" : "var(--ui-surface-alt)",
+                    borderColor: active ? "var(--ui-accent)" : "var(--ui-border)",
+                    color: active ? "#000000" : "var(--ui-text)",
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="font-mono text-xs" style={{ color: "var(--ui-muted)" }}>
+            Clock <b style={{ color: "var(--ui-text)" }}>{activeClock}</b> ·{" "}
+            <b style={{ color: "var(--ui-accent)" }}>{activePct.toFixed(1)}%</b>
+            {activeState === "running" && ` · ${activeRate.toFixed(2)}× RT`}
+          </div>
+        </div>
+
+        {/* Frame-Synchronized Zero-Delay Direction Counts */}
+        <div className="space-y-1.5">
+          {(activeMode === "both" || activeMode === "inbound") && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span
+                className="rounded px-2 py-0.5 text-[11px] font-black text-black"
+                style={{ backgroundColor: "var(--ui-accent)" }}
+              >
+                {inLabel}
+              </span>
+              {visibleCats.map((cat) => {
+                const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
+                return (
+                  <span
+                    key={cat}
+                    className="rounded-md border px-2 py-0.5 font-bold"
+                    style={{
+                      backgroundColor: "var(--ui-surface-alt)",
+                      borderColor: "var(--ui-border)",
+                    }}
+                  >
+                    {lbl}: <b style={{ color: "var(--ui-accent)" }}>{countsIn?.[cat] || 0}</b>
+                  </span>
+                );
+              })}
+              <span
+                className="rounded-md border-2 px-2.5 py-0.5 font-black"
+                style={{
+                  borderColor: "var(--ui-accent)",
+                  backgroundColor: "var(--ui-surface-alt)",
+                }}
+              >
+                Total: {countsIn?.Total || 0}
+              </span>
+            </div>
+          )}
+
+          {(activeMode === "both" || activeMode === "outbound") && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span
+                className="rounded border px-2 py-0.5 text-[11px] font-black"
+                style={{
+                  backgroundColor: "var(--ui-surface-alt)",
+                  borderColor: "var(--ui-text)",
+                }}
+              >
+                {outLabel}
+              </span>
+              {visibleCats.map((cat) => {
+                const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
+                return (
+                  <span
+                    key={cat}
+                    className="rounded-md border px-2 py-0.5 font-bold"
+                    style={{
+                      backgroundColor: "var(--ui-surface-alt)",
+                      borderColor: "var(--ui-border)",
+                    }}
+                  >
+                    {lbl}: <b>{countsOut?.[cat] || 0}</b>
+                  </span>
+                );
+              })}
+              <span
+                className="rounded-md border px-2.5 py-0.5 font-black"
+                style={{
+                  borderColor: "var(--ui-text)",
+                  backgroundColor: "var(--ui-surface-alt)",
+                }}
+              >
+                Total: {countsOut?.Total || 0}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* File Downloads & Collapsible 15-Min Interval Matrix */}
+        {video.files.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {video.files.map((f) => (
+              <a
+                key={f.file}
+                href={buildMediaUrl(
+                  config.backendUrl,
+                  `/api/download/${encodeURIComponent(f.file)}`
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition hover:border-[#FFD600]"
+                style={{
+                  backgroundColor: "var(--ui-surface-alt)",
+                  borderColor: "var(--ui-border)",
+                }}
+              >
+                <Download className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
+                {f.label}
+              </a>
+            ))}
+          </div>
+        )}
+
+        <div
+          className="rounded-xl border"
+          style={{
+            backgroundColor: "var(--ui-surface-alt)",
+            borderColor: "var(--ui-border)",
+          }}
+        >
+          <button
+            onClick={() => setShowIntervals((s) => !s)}
+            className="flex w-full items-center justify-between px-3 py-2 text-xs font-bold"
+          >
+            <span>
+              {status.interval_min || 15}-Minute Interval Summary ({video.intervals.length} rows)
+            </span>
+            {showIntervals ? (
+              <ChevronUp className="h-4 w-4" style={{ color: "var(--ui-accent)" }} />
+            ) : (
+              <ChevronDown className="h-4 w-4" style={{ color: "var(--ui-accent)" }} />
+            )}
+          </button>
+
+          {showIntervals && (
+            <div
+              className="overflow-x-auto border-t px-3 pb-3 pt-2"
+              style={{ borderColor: "var(--ui-border)" }}
+            >
+              {video.intervals.length === 0 ? (
+                <div className="py-2 text-xs" style={{ color: "var(--ui-muted)" }}>
+                  Waiting for counted vehicle crossings...
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr
+                      className="border-b font-black"
+                      style={{
+                        borderColor: "var(--ui-border)",
+                        color: "var(--ui-accent)",
+                      }}
+                    >
+                      <th className="py-1.5 pr-2 text-left">From</th>
+                      <th className="py-1.5 pr-2 text-left">To</th>
+                      <th className="py-1.5 pr-2 text-left">Direction</th>
+                      {visibleCats.map((c) => (
+                        <th key={c} className="px-1.5 py-1.5 text-right">
+                          {config.categoryLabels[c] || status.labels?.[c] || c}
+                        </th>
+                      ))}
+                      <th className="py-1.5 pl-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {video.intervals.map((row, idx) => (
+                      <tr
+                        key={idx}
+                        className="border-b last:border-b-0"
+                        style={{ borderColor: "var(--ui-border)" }}
+                      >
+                        <td className="py-1.5 pr-2 font-mono">{row.from}</td>
+                        <td className="py-1.5 pr-2 font-mono">{row.to}</td>
+                        <td className="py-1.5 pr-2 font-semibold">{row.direction}</td>
+                        {visibleCats.map((c) => (
+                          <td key={c} className="px-1.5 py-1.5 text-right font-mono">
+                            {row[c] ?? 0}
+                          </td>
+                        ))}
+                        <td
+                          className="py-1.5 pl-2 text-right font-mono font-black"
+                          style={{ color: "var(--ui-accent)" }}
+                        >
+                          {row.Total ?? 0}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+frontend/node_modules
+frontend/.next
+outputs
+tmp
+__pycache__
+*.pyc
+*.ipynb
+.env
+.env.local

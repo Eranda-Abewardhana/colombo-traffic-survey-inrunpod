@@ -1,0 +1,1448 @@
+"""Parallel GPU execution engine, dynamic frontend video queue, zero-delay WebSocket frames, and History archival."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import queue
+import shutil
+import struct
+import tempfile
+import threading
+import time
+import traceback
+import uuid
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+import pandas as pd
+import psutil
+import supervision as sv
+import torch
+
+from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
+from .downloader import download_video_specs, fetch_model, prepare_video_jobs
+from .history import HistoryStore
+from .log_manager import LOG
+from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, reset_live_dir, work_size, write_frames
+from .vision import (
+    ClipVanFreightVerifier,
+    DetectorPool,
+    as_text,
+    best_category,
+    box_iou,
+    clock,
+    draw_line,
+    draw_panel,
+    draw_vehicle_box,
+    encode_jpg,
+    interval_table,
+    late_crossing,
+    line_geometry,
+    resolve_counting_lines,
+    same_vehicle_already_counted,
+    save_counts,
+    smooth_track_box,
+    update_crossing,
+)
+
+SPEEDS = [1, 2, 4, 0]  # 0 = Max unthrottled GPU throughput
+CHUNK = 4
+BATCH = 16
+TILE_SECONDS = 0.5
+FINISHED = ("done", "stopped", "failed")
+LOST_SECONDS = 2.0
+
+try:
+    import pynvml
+    pynvml.nvmlInit()
+except Exception:
+    pynvml = None
+
+
+def query_gpu_stats(num_gpus: int) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for g in range(num_gpus):
+        try:
+            free_b, total_b = torch.cuda.mem_get_info(g)
+            used_b = total_b - free_b
+            util: Dict[str, Any] = {}
+            if pynvml is not None:
+                try:
+                    h = pynvml.nvmlDeviceGetHandleByIndex(g)
+                    util = {
+                        "util": pynvml.nvmlDeviceGetUtilizationRates(h).gpu,
+                        "dec": pynvml.nvmlDeviceGetDecoderUtilization(h)[0],
+                        "enc": pynvml.nvmlDeviceGetEncoderUtilization(h)[0],
+                    }
+                except Exception:
+                    pass
+            out.append(
+                {
+                    **util,
+                    "id": g,
+                    "name": torch.cuda.get_device_name(g),
+                    "used_gb": round(used_b / 1e9, 2),
+                    "free_gb": round(free_b / 1e9, 2),
+                    "total_gb": round(total_b / 1e9, 2),
+                }
+            )
+        except Exception:
+            pass
+    return out
+
+
+class PipelineHub:
+    """Shared state exposed to the FastAPI server, WebSocket zero-delay players, and Next.js frontend."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.lock = threading.Lock()
+        self.phase: str = "initializing"  # initializing | downloading_model | downloading_videos | detecting_lines | ready | running | completed | failed
+        self.error: Optional[str] = None
+        self.started_at: float = time.time()
+        self.finished_at: Optional[float] = None
+        self.finished_all: bool = False
+        self.session_stop = threading.Event()
+
+        self.num_gpus: int = torch.cuda.device_count()
+        self.device: str = "cuda:0" if self.num_gpus > 0 else "cpu"
+        self.vcpus: int = os.cpu_count() or 2
+
+        self.start_parallel: int = (
+            settings.max_parallel
+            if settings.max_parallel is not None
+            else (max(2, min(6, max(2 * self.num_gpus, self.vcpus))) if self.num_gpus > 0 else 1)
+        )
+        self.ceil_parallel: int = (
+            settings.max_parallel
+            if settings.max_parallel is not None
+            else (min(7, max(self.start_parallel + 1, 3 * self.num_gpus)) if self.num_gpus > 0 else 1)
+        )
+
+        self.max_parallel: int = self.ceil_parallel
+        self.effective_parallel: int = self.start_parallel
+        self.auto_governor: bool = settings.auto_governor
+        self.governor_note: str = "Initializing RunPod GPU pipeline..."
+        self.fps: float = 0.0
+
+        self.next_video_no: int = 1
+        self.jobs: List[Dict[str, Any]] = []
+        self.streams: List["Stream"] = []
+        self.ingest_tasks: Dict[str, Dict[str, Any]] = {}
+        self.results: List[Tuple[Dict[str, Any], List[Dict[str, Any]], pd.DataFrame, Optional[str], str]] = []
+        self.final_report: Dict[str, Any] = {}
+        self.control_q: "queue.Queue[Dict[str, Any]]" = queue.Queue()
+
+        self.pool: Optional[DetectorPool] = None
+        self.verifier: Optional[ClipVanFreightVerifier] = None
+        self.nvenc_ok: Dict[int, bool] = {}
+        self.review_dir: Path = settings.model_dir.parent / "review"
+        self.history = HistoryStore(settings.work_dir)
+
+    def allocate_video_no(self, count: int = 1) -> int:
+        with self.lock:
+            start = self.next_video_no
+            self.next_video_no += max(1, count)
+            return start
+
+    def enqueue_video_urls(
+        self,
+        raw_urls: Any = "",
+        count_mode: str = "both",
+        inbound: str = "left",
+        start_min: Optional[float] = None,
+        end_min: Optional[float] = None,
+        auto_start: bool = False,
+        items: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Asynchronously downloads per-video URL configs added via the Next.js UI and auto-detects yellow counting lines."""
+        normalized_items: List[Dict[str, Any]] = []
+        if isinstance(items, list) and items:
+            for entry in items:
+                entry_urls = parse_video_links(str(entry.get("url", "")))
+                cm = str(entry.get("count_mode") or count_mode or "both").lower()
+                if cm not in ("both", "inbound", "outbound"):
+                    cm = "both"
+                ib = str(entry.get("inbound") or inbound or self.settings.default_inbound).lower()
+                if ib not in ("left", "right", "up", "down"):
+                    ib = self.settings.default_inbound
+                for u in entry_urls:
+                    normalized_items.append({"url": u, "count_mode": cm, "inbound": ib})
+        else:
+            if isinstance(raw_urls, list):
+                urls: List[str] = []
+                for item in raw_urls:
+                    urls.extend(parse_video_links(str(item)))
+            else:
+                urls = parse_video_links(str(raw_urls))
+            cm = count_mode if count_mode in ("both", "inbound", "outbound") else "both"
+            ib = inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound
+            normalized_items = [{"url": u, "count_mode": cm, "inbound": ib} for u in urls]
+
+        if not normalized_items:
+            raise ValueError("Please provide at least one valid video URL (Google Drive, MP4, or stream URL).")
+
+        urls = [it["url"] for it in normalized_items]
+        modes_summary = "/".join(sorted({it["count_mode"] for it in normalized_items}))
+        task_id = f"add_{uuid.uuid4().hex[:8]}"
+        task_state = {
+            "task_id": task_id,
+            "urls": urls,
+            "count_mode": modes_summary,
+            "status": "downloading",
+            "message": f"Downloading {len(normalized_items)} video URL(s)...",
+            "added_videos": [],
+            "created_at": time.time(),
+        }
+        with self.lock:
+            self.ingest_tasks[task_id] = task_state
+
+        def _worker() -> None:
+            try:
+                while self.pool is None and not self.session_stop.is_set() and self.phase != "failed":
+                    task_state["message"] = "Waiting for YOLO26n GPU model initialization..."
+                    time.sleep(0.5)
+                if self.pool is None:
+                    raise RuntimeError("GPU DetectorPool is unavailable.")
+
+                specs = [
+                    {
+                        "url": it["url"],
+                        "line": None,  # Force automatic yellow counting line boundary detection per video!
+                        "inbound": it["inbound"],
+                        "count_mode": it["count_mode"],
+                        "start_min": start_min,
+                        "end_min": end_min,
+                        "start_time": None,
+                    }
+                    for it in normalized_items
+                ]
+
+                base_no = self.allocate_video_no(len(specs) * 4)
+                LOG.info("INGEST", f"[{task_id}] Downloading {len(specs)} video URL(s) submitted from Next.js UI...")
+                new_jobs = download_video_specs(specs, self.settings, starting_no=base_no)
+                if not new_jobs:
+                    raise RuntimeError("Video download failed or produced no readable video files. Check URL sharing permissions.")
+
+                with self.lock:
+                    self.next_video_no = max(self.next_video_no, max(j["no"] for j in new_jobs) + 1)
+
+                task_state["status"] = "detecting_line"
+                task_state["message"] = f"Auto-detecting yellow counting line boundary for {len(new_jobs)} video(s)..."
+                probe_gpu_video(new_jobs, self.settings, self.num_gpus)
+                resolve_counting_lines(new_jobs, self.pool, self.settings)
+
+                added_nos: List[int] = []
+                for job in new_jobs:
+                    st = Stream(job, self, self.review_dir)
+                    if auto_start:
+                        st.set_state("queued")
+                    with self.lock:
+                        self.jobs.append(job)
+                        self.streams.append(st)
+                    added_nos.append(job["no"])
+
+                task_state["status"] = "ready"
+                task_state["added_videos"] = added_nos
+                task_state["message"] = (
+                    f"Ready! Added Video(s) {added_nos} with auto-detected yellow counting line."
+                    + (" Queued for counting." if auto_start else " Inspect/adjust line or press Play.")
+                )
+                LOG.ok("INGEST", f"[{task_id}] {task_state['message']}")
+            except Exception as exc:
+                task_state["status"] = "failed"
+                task_state["message"] = str(exc)
+                LOG.error("INGEST", f"[{task_id}] Failed to ingest video URL(s): {exc}")
+
+        threading.Thread(target=_worker, name=f"ingest-{task_id}", daemon=True).start()
+        return task_state
+
+    def remove_video(self, no: int) -> bool:
+        target = next((s for s in self.streams if s.job["no"] == no), None)
+        if target is None:
+            return False
+        target.release()
+        target.state = "stopped"
+        with self.lock:
+            self.streams = [s for s in self.streams if s.job["no"] != no]
+            self.jobs = [j for j in self.jobs if j["no"] != no]
+        LOG.info("VIDEO", f"Removed Video {no} ({target.job['name']}) from active workspace.")
+        return True
+
+
+class ResourceManager:
+    def __init__(self, hub: PipelineHub) -> None:
+        self.hub = hub
+        self.min_slots = max(1, hub.num_gpus or 1)
+        self.max_parallel = max(1, int(hub.ceil_parallel))
+        self.effective = max(1, min(int(hub.start_parallel), self.max_parallel))
+        self.auto_governor = hub.settings.auto_governor
+        self.min_rt = hub.settings.min_realtime
+        self.last_check = time.time()
+        self.last_action = 0.0
+        self.slow_streak = 0
+        self.note = f"Ready — {self.effective} parallel GPU slot(s) configured ({hub.num_gpus} GPU(s))"
+        self._sync_hub()
+
+    def _sync_hub(self) -> None:
+        self.hub.max_parallel = self.max_parallel
+        self.hub.effective_parallel = self.effective
+        self.hub.auto_governor = self.auto_governor
+        self.hub.governor_note = self.note
+
+    def adjust_slots(self, delta: int) -> None:
+        self.max_parallel = int(np.clip(self.max_parallel + delta, 1, 8))
+        self.effective = int(np.clip(self.effective + delta, 1, self.max_parallel))
+        self.note = f"Parallel slots adjusted: {self.effective} active / {self.max_parallel} max"
+        LOG.info("GOVERNOR", self.note)
+        self._sync_hub()
+
+    def schedule(self, streams: List["Stream"]) -> None:
+        running = [s for s in streams if s.state == "running"]
+        while len(running) > self.effective:
+            victim = running.pop(-1)
+            victim.set_state("throttled")
+
+        candidates = [s for s in streams if s.state == "throttled"] + [s for s in streams if s.state == "queued"]
+        while len(running) < self.effective and candidates:
+            nxt = candidates.pop(0)
+            nxt.set_state("running")
+            running.append(nxt)
+
+        if not streams:
+            self.note = "Ready — Add video URL(s) in the Next.js UI to auto-detect yellow counting lines & start counting"
+            self._sync_hub()
+            return
+
+        now = time.time()
+        if not self.auto_governor or now - self.last_check < 6.0:
+            self._sync_hub()
+            return
+        self.last_check = now
+
+        warm = [s for s in running if s.started_run_at and (now - s.started_run_at) >= 12.0 and s.rate > 0]
+        gpu_info = query_gpu_stats(self.hub.num_gpus)
+        min_free_vram = min([g["free_gb"] for g in gpu_info], default=16.0)
+        ram_pct = psutil.virtual_memory().percent
+        cpu_pct = psutil.cpu_percent(interval=None)
+        avg_rt = float(np.mean([s.rate for s in warm])) if warm else None
+
+        if now - self.last_action >= 15.0:
+            mem_tight = (min_free_vram < 1.2) or (ram_pct > 88.0)
+            too_slow = avg_rt is not None and avg_rt < self.min_rt * 0.90
+            self.slow_streak = self.slow_streak + 1 if too_slow else 0
+
+            if (mem_tight or self.slow_streak >= 2) and self.effective > self.min_slots and len(running) > self.min_slots:
+                self.effective -= 1
+                victim = running[-1]
+                victim.set_state("throttled")
+                reason = "low VRAM/RAM" if mem_tight else f"avg speed {avg_rt:.2f}x < {self.min_rt:.1f}x"
+                self.note = f"Auto-throttled to {self.effective} parallel video(s) ({reason})"
+                LOG.warn("GOVERNOR", self.note)
+                self.last_action = now
+                self.slow_streak = 0
+            elif (
+                self.effective < self.max_parallel
+                and any(s.state in ("throttled", "queued") for s in streams)
+                and not mem_tight
+                and min_free_vram > 2.2
+                and ram_pct < 80.0
+                and cpu_pct < 85.0
+                and avg_rt is not None
+                and len(warm) == len(running)
+                and (avg_rt >= self.min_rt * 1.38 or all(s.speed and s.rate >= 0.92 * s.speed for s in warm))
+            ):
+                self.effective += 1
+                self.note = f"Auto-scaled up to {self.effective} parallel videos (avg {avg_rt:.2f}x realtime)"
+                LOG.info("GOVERNOR", self.note)
+                self.last_action = now
+        elif avg_rt is not None:
+            self.note = f"{len(running)} active · avg {avg_rt:.2f}x real-time · free VRAM {min_free_vram:.1f} GB"
+        self._sync_hub()
+
+
+class Stream:
+    """Processes a single camera video with zero-delay synchronized frame+count packets and automatic History archival."""
+
+    def __init__(self, job: Dict[str, Any], hub: PipelineHub, review_dir: Path) -> None:
+        self.job = job
+        self.hub = hub
+        self.settings = hub.settings
+        self.review_dir = review_dir
+
+        s_min = job.get("start_min") if job.get("start_min") is not None else self.settings.start_min
+        self.start_min = float(s_min or 0.0)
+        self.end_min = job.get("end_min") if "end_min" in job and job.get("end_min") is not None else self.settings.end_min
+        self.tag = f"video{job['no']}_from{int(self.start_min)}min"
+
+        self.state = "waiting"
+        # Default to 1x smooth playback when watching live unless SMOOTH_LIVE is explicitly false & speed changed
+        self.speed = SPEEDS[0] if self.settings.smooth_live else 1
+        self.cap: Optional[subprocess.Popen] = None
+        self.eof = False
+        self.shown_at = 0.0
+        self.mark: Optional[Tuple[float, float]] = None
+        self.rate = 0.0
+        self.started_run_at: Optional[float] = None
+
+        self.last_img: Optional[np.ndarray] = None
+        self.frame_ver = 0
+        self.still_cache: Tuple[int, bytes] = (-1, b"")
+
+        # Zero-delay synchronized packet lock & condition for WebSocket live player
+        self._pkt_lock = threading.Lock()
+        self._pkt_cond = threading.Condition(self._pkt_lock)
+        self._latest_ws_binary: bytes = b""
+        self._latest_ws_ver: int = 0
+        self.last_crossing_event: Optional[Dict[str, Any]] = None
+        self.last_history_id: Optional[str] = None
+        self._archived_current_run: bool = False
+
+        self.hls: Optional[LiveVideo] = None
+        self.hq: Optional["queue.Queue[Optional[np.ndarray]]"] = None
+        self.wq: Optional["queue.Queue[Optional[np.ndarray]]"] = None
+        self.intervals_cache: List[Dict[str, Any]] = []
+        self.cache_at = 0.0
+
+        self.tracks: Dict[int, Dict[str, Any]] = {}
+        self.rows: List[Dict[str, Any]] = []
+        self.live: Counter = Counter()
+        self.co2: Counter = Counter()
+
+        play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 20
+        self.credit = 0.0
+        self.credit_at = 0.0
+        self.live_fps = float(max(1, play_fps))
+        self.first = 0
+        self.done = -1
+        self.expected = 1
+        self.next_live_t = 0.0
+        self.fps = float(job.get("fps", 25.0))
+        self.confirm_frames = 2 if self.settings.frame_stride > 1 else 4
+
+        self.render_initial_preview()
+
+    @property
+    def count_mode(self) -> str:
+        m = str(self.job.get("count_mode", "both")).lower()
+        return m if m in ("both", "inbound", "outbound") else "both"
+
+    def render_initial_preview(self) -> None:
+        cap = cv2.VideoCapture(self.job["path"])
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, self.start_min * 60000.0))
+        ok, frame = cap.read()
+        if not ok:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = cap.read()
+        cap.release()
+        if ok:
+            draw_line(
+                frame,
+                *line_geometry(self.job, frame.shape[1], frame.shape[0]),
+                self.settings,
+                count_mode=self.count_mode,
+            )
+            draw_panel(frame, Counter(), Counter(), 0, self.settings, video_sec=self.start_min * 60.0, count_mode=self.count_mode)
+            self.last_img = frame
+            self.frame_ver += 1
+            self._publish_ws_packet(frame, video_sec=self.start_min * 60.0)
+
+    def _publish_ws_packet(self, canvas: np.ndarray, video_sec: float) -> None:
+        """Bundles annotated JPEG bytes + exact-frame counts into one atomic binary WebSocket frame."""
+        totals = self.direction_totals()
+        pct = (
+            (100.0 * max(0, self.done + 1 - self.first) / max(1, self.expected - self.first))
+            if self.cap is not None
+            else (100.0 if self.state == "done" else 0.0)
+        )
+        jpg = encode_jpg(canvas, self.settings.live_width, self.settings.live_quality)
+        header = {
+            "ver": self.frame_ver,
+            "no": self.job["no"],
+            "state": self.state,
+            "speed": self.speed,
+            "rate": round(self.rate, 2),
+            "pct": round(min(100.0, pct), 2),
+            "video_sec": round(video_sec, 3),
+            "clock": clock(video_sec, self.job.get("start_time")),
+            "count_mode": self.count_mode,
+            "counts_in": dict(totals["in"]),
+            "counts_out": dict(totals["out"]),
+            "recent_event": self.last_crossing_event,
+        }
+        hdr_bytes = json.dumps(header).encode("utf-8")
+        packet = struct.pack(">I", len(hdr_bytes)) + hdr_bytes + jpg
+        with self._pkt_cond:
+            self.still_cache = (self.frame_ver, jpg)
+            self._latest_ws_binary = packet
+            self._latest_ws_ver = self.frame_ver
+            self._pkt_cond.notify_all()
+
+    def wait_for_ws_packet(self, since_ver: int, timeout: float = 1.0) -> Tuple[int, bytes]:
+        with self._pkt_cond:
+            if self._latest_ws_ver <= since_ver:
+                self._pkt_cond.wait(timeout=timeout)
+            return self._latest_ws_ver, self._latest_ws_binary
+
+    def still(self) -> bytes:
+        ver, img = self.frame_ver, self.last_img
+        if img is not None and self.still_cache[0] != ver:
+            self.still_cache = (ver, encode_jpg(img, self.settings.live_width, self.settings.live_quality))
+        return self.still_cache[1]
+
+    def set_state(self, state: str) -> None:
+        if self.state in FINISHED and state not in ("waiting", "queued"):
+            return
+        if state == "running" and self.state != "running":
+            self.started_run_at = time.time()
+            self.credit, self.credit_at = float(CHUNK), time.time()
+            self.mark = None
+            LOG.info("STREAM", f"Video {self.job['no']} ({self.job['name']}) -> RUNNING (mode={self.count_mode.upper()})")
+        elif state != "running" and state != self.state:
+            self.mark = None
+            LOG.info("STREAM", f"Video {self.job['no']} ({self.job['name']}) -> {state.upper()}")
+        self.state = state
+
+    def next_speed(self) -> None:
+        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+        lbl = f"{self.speed}x" if self.speed else "Max"
+        LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
+
+    def set_speed_value(self, speed_val: int) -> None:
+        if speed_val in SPEEDS:
+            self.speed = speed_val
+            lbl = f"{self.speed}x" if self.speed else "Max"
+            LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
+
+    def direction_totals(self) -> Dict[str, Counter]:
+        vbgr = self.settings.vehicle_bgr
+        totals = {d: Counter() for d in DIRECTIONS}
+        mode = self.count_mode
+        for (_, d, category), v in list(self.live.items()):
+            if mode == "inbound" and d != "in":
+                continue
+            if mode == "outbound" and d != "out":
+                continue
+            if category in vbgr:
+                totals[d][category] += v
+        for d in DIRECTIONS:
+            totals[d]["Total"] = sum(totals[d][c] for c in self.settings.hud_order)
+        return totals
+
+    def update_rate(self) -> None:
+        if self.cap is not None and self.state == "running":
+            seen = max(0.0, (self.done + 1) / self.fps)
+            now = time.time()
+            if self.mark and now - self.mark[0] >= 0.4:
+                inst = (seen - self.mark[1]) / max(now - self.mark[0], 1e-6)
+                self.rate = inst if self.rate <= 0 else (0.65 * self.rate + 0.35 * inst)
+                self.mark = (now, seen)
+            elif not self.mark:
+                self.mark = (now, seen)
+
+    def public_snapshot(self) -> Dict[str, Any]:
+        totals = self.direction_totals()
+        seen = max(0.0, (self.done + 1) / self.fps) if self.cap is not None else self.start_min * 60.0
+        pct = (
+            (100.0 * max(0, self.done + 1 - self.first) / max(1, self.expected - self.first))
+            if self.cap is not None
+            else (100.0 if self.state == "done" else 0.0)
+        )
+        files = []
+        for lbl, pat in [
+            ("CSV", f"counts_{self.tag}.csv"),
+            ("TXT", f"counts_{self.tag}.txt"),
+            ("Events", f"events_{self.tag}.csv"),
+            ("MP4 Video", f"preview_{self.tag}.mp4"),
+        ]:
+            if (self.settings.work_dir / pat).is_file():
+                files.append({"label": lbl, "file": pat})
+        return {
+            "no": self.job["no"],
+            "name": self.job["name"],
+            "url": self.job.get("url", ""),
+            "state": self.state,
+            "speed": self.speed,
+            "rate": round(self.rate, 2),
+            "pct": round(min(100.0, pct), 1),
+            "clock": clock(seen, self.job.get("start_time")),
+            "total_min": round(self.job["minutes"], 1),
+            "width": self.job["width"],
+            "height": self.job["height"],
+            "fps": round(self.fps, 1),
+            "count_mode": self.count_mode,
+            "line": self.job.get("line", []),
+            "line_source": self.job.get("line_source", ""),
+            "inbound": self.job.get("inbound", "left"),
+            "counts_in": dict(totals["in"]),
+            "counts_out": dict(totals["out"]),
+            "intervals": self.intervals_cache,
+            "frame_ver": self.frame_ver,
+            "live": hls.url if (hls := self.hls) and hls.ready() else None,
+            "last_history_id": self.last_history_id,
+            "recent_event": self.last_crossing_event,
+            "files": files,
+        }
+
+    def reset(self, auto_queue: Optional[bool] = None) -> None:
+        was = self.state
+        if self.cap is not None:
+            self.release()
+        self.cap, self.eof, self.rate, self.mark, self.done = None, False, 0.0, None, -1
+        self.live, self.co2 = Counter(), Counter()
+        self.rows, self.tracks, self.intervals_cache = [], {}, []
+        self.last_crossing_event = None
+        self._archived_current_run = False
+        self.next_live_t = 0.0
+        for f in self.settings.work_dir.glob(f"*_{self.tag}.*"):
+            f.unlink(missing_ok=True)
+        self.hub.results[:] = [r for r in self.hub.results if r[0]["no"] != self.job["no"]]
+        self.render_initial_preview()
+        self.state = "waiting"
+        if auto_queue is True:
+            self.set_state("queued")
+        elif auto_queue is False:
+            self.set_state("waiting")
+        else:
+            self.set_state(was if was in ("waiting", "paused") else "queued")
+
+    def open(self) -> None:
+        self._archived_current_run = False
+        cap = cv2.VideoCapture(self.job["path"])
+        fps = self.fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.first = int(self.start_min * 60 * fps)
+        self.last = int(float(self.end_min) * 60 * fps) if self.end_min is not None else None
+        self.expected = min(total, self.last) if self.last is not None and total > 0 else (self.last or total)
+        cap.release()
+
+        self.w, self.h = work_size(W, H, self.settings.work_width)
+        self.P, self.N = line_geometry(self.job, self.w, self.h)
+        self.max_gap = max(6, round(1.5 * fps))
+        play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
+        self.live_fps = max(1.0, min(fps / self.settings.frame_stride, float(play_fps)))
+        self.tracker = sv.ByteTrack(
+            track_activation_threshold=self.settings.conf_thres,
+            lost_track_buffer=round(30 * LOST_SECONDS),
+            minimum_matching_threshold=0.90,
+            frame_rate=max(1, round(fps / self.settings.frame_stride)),
+        )
+
+        self.preview = str(self.settings.work_dir / f"preview_{self.tag}.mp4")
+        Path(self.preview).unlink(missing_ok=True)
+        self.wq = None
+        if self.settings.preview_min != 0:
+            writer = PreviewWriter(
+                self.preview,
+                (self.w, self.h),
+                fps / self.settings.frame_stride,
+                self.job["gpu"],
+                self.hub.nvenc_ok,
+            )
+            self.wq = queue.Queue(maxsize=16)
+            self.wt = threading.Thread(target=write_frames, args=(writer, self.wq), daemon=True)
+            self.wt.start()
+
+        self.hls, self.hq = None, None
+        self.log = open(self.settings.work_dir / f"events_{self.tag}.csv", "w", newline="", encoding="utf-8")
+        self.events = csv.DictWriter(
+            self.log,
+            [
+                "date",
+                "playback_s",
+                "time_s",
+                "clock",
+                "dir_key",
+                "direction",
+                "category",
+                "co2_kg",
+                "track_id",
+                "model_category",
+                "freight_prob",
+            ],
+        )
+        self.events.writeheader()
+
+        self.tracks, self.rows, self.live, self.co2 = {}, [], Counter(), Counter()
+        self.pos = self.done = self.first - 1
+        self.saved_at = self.first
+        step_sec = self.settings.interval_min * 60
+        self.next_report = int(self.first // int(step_sec * fps))
+        self.start_decoder(self.job["gpu"])
+        self.frames: "queue.Queue[Optional[Tuple[int, np.ndarray]]]" = queue.Queue(maxsize=BATCH)
+        self.quit = threading.Event()
+        self.reader = threading.Thread(target=self.read_loop, daemon=True)
+        self.reader.start()
+
+    def start_decoder(self, gpu: Optional[int]) -> None:
+        self.decode_gpu = gpu
+        self.dec_log = tempfile.TemporaryFile()
+        cmd = decode_cmd(
+            self.job["path"],
+            (self.w, self.h),
+            self.job["codec"],
+            gpu=gpu,
+            start=self.first / self.fps,
+            stride=self.settings.frame_stride,
+        )
+        self.cap = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.dec_log, bufsize=4 * self.w * self.h * 3)
+
+    def put(self, item: Optional[Tuple[int, np.ndarray]]) -> None:
+        while not self.quit.is_set():
+            try:
+                self.frames.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                pass
+
+    def read_loop(self) -> None:
+        n, size = 0, self.w * self.h * 3
+        try:
+            while not self.quit.is_set():
+                if self.state in ("paused", "throttled"):
+                    time.sleep(0.05)
+                    continue
+                pos = self.first + n * self.settings.frame_stride
+                if self.last is not None and pos >= self.last:
+                    break
+                buf = bytearray(size)
+                assert self.cap is not None and self.cap.stdout is not None
+                if self.cap.stdout.readinto(buf) < size:
+                    if self.quit.is_set():
+                        break
+                    failed = self.cap.wait() != 0
+                    if failed:
+                        self.dec_log.seek(0)
+                        err_tail = self.dec_log.read().decode(errors="ignore")[-300:]
+                        LOG.warn("DECODER", f"Video {self.job['no']} decoder note: {err_tail}")
+                    if n == 0 and self.decode_gpu is not None:
+                        LOG.warn("DECODER", f"Video {self.job['no']}: NVDEC yielded 0 frames, falling back to CPU FFmpeg decode")
+                        self.start_decoder(None)
+                        continue
+                    break
+                self.pos = pos
+                n += 1
+                self.put((pos, np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)))
+        except Exception:
+            if not self.quit.is_set():
+                LOG.error("DECODER", traceback.format_exc())
+        finally:
+            self.put(None)
+
+    def take(self) -> List[Tuple[int, np.ndarray]]:
+        got: List[Tuple[int, np.ndarray]] = []
+        want = max(self.speed or 4, 2) * CHUNK
+        if self.speed:
+            now = time.time()
+            per_s = self.fps * self.speed / self.settings.frame_stride
+            self.credit = min(self.credit + (now - self.credit_at) * per_s, max(CHUNK, 4 * per_s))
+            self.credit_at = now
+            want = min(want, int(self.credit))
+        while not self.eof and len(got) < want:
+            try:
+                item = self.frames.get(timeout=0.03 if not got else 0.004)
+            except queue.Empty:
+                break
+            if item is None:
+                self.eof = True
+            else:
+                got.append(item)
+        if self.speed:
+            self.credit -= len(got)
+        return got
+
+    def finish_track(self, tid: int, t: Dict[str, Any]) -> None:
+        category = best_category(t, None)
+        model_category, p_freight = category, ""
+        verifier = self.hub.verifier
+        if category == "Van" and verifier is not None and verifier.enabled and t.get("views"):
+            try:
+                prob = round(verifier.freight_probability([v[2] for v in t["views"]]), 3)
+                p_freight = prob
+                if prob >= self.settings.freight_switch:
+                    category = "Freight"
+            except Exception as exc:
+                LOG.warn("CLIP", f"Van/Freight check failed for track #{tid}: {exc}")
+
+        t["model_final"] = model_category
+        if self.settings.save_review and model_category in ("Van", "Freight"):
+            try:
+                self.save_review(tid, t, model_category, category or model_category, p_freight)
+            except Exception as exc:
+                LOG.warn("REVIEW", f"Could not save review image for track #{tid}: {exc}")
+
+        if t.get("shown"):
+            self.live[t["shown"]] -= 1
+        t["done"], t["final"] = True, category
+        if category not in COLUMNS:
+            return
+
+        _, _, _, dir_label, _ = self.settings.direction_Info()
+        step_sec = self.settings.interval_min * 60
+        row = {
+            "date": self.job.get("date", ""),
+            "playback_s": t.get("playback_s", 0.0),
+            "time_s": t["time_s"],
+            "clock": clock(t["time_s"], self.job.get("start_time")),
+            "dir_key": t["dir"],
+            "direction": dir_label[t["dir"]],
+            "category": category,
+            "track_id": tid,
+            "co2_kg": EF_CO2[category] * self.settings.road_km,
+            "model_category": model_category,
+            "freight_prob": p_freight,
+        }
+        self.rows.append(row)
+        self.events.writerow(row)
+        self.log.flush()
+        k = int(t["time_s"] // step_sec)
+        self.live[(k, t["dir"], category)] += 1
+        self.co2[k] += row["co2_kg"]
+
+    def keep_view(self, t: Dict[str, Any], i: int, frame: np.ndarray, box: np.ndarray, found: sv.Detections) -> None:
+        H, W = frame.shape[:2]
+        x1, y1, x2, y2 = (int(v) for v in box)
+        x1, y1 = max(x1, 0), max(y1, 0)
+        if min(x2 - x1, y2 - y1) < 32:
+            return
+        edge = x1 <= 2 or y1 <= 2 or x2 >= W - 3 or y2 >= H - 3
+        score = (x2 - x1) * (y2 - y1) * (0.4 if edge else 1.0)
+        views = t.setdefault("views", [])
+        near = next((v for v in views if abs(i - v[1]) < 0.5 * self.fps), None)
+        if near is not None:
+            if score <= 1.15 * near[0]:
+                return
+            views.remove(near)
+        elif len(views) == 3 and score <= views[-1][0]:
+            return
+        px, py = int(0.08 * (x2 - x1)), int(0.08 * (y2 - y1))
+        views.append((score, i, frame[max(0, y1 - py) : y2 + py, max(0, x1 - px) : x2 + px].copy()))
+        views.sort(key=lambda v: -v[0])
+        del views[3:]
+        if self.settings.save_review and views[0][1] == i:
+            ok = found.confidence >= self.settings.conf_thres
+            jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
+            t["sample"] = (jpg, found.xyxy[ok], found.class_id[ok], np.array([x1, y1, x2, y2], dtype=float), (W, H))
+
+    def save_review(self, tid: int, t: Dict[str, Any], before: str, after: str, p_freight: Any) -> None:
+        if not t.get("views") or self.hub.pool is None:
+            return
+        cat_to_id = self.hub.pool.cat_to_id
+        folder = self.review_dir / "check" / (f"{before}_changed_to_{after}" if before != after else f"kept_{after}")
+        folder.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(folder / f"{self.tag}_id{tid}_clip{p_freight}.jpg"), t["views"][0][2])
+        if "sample" not in t:
+            return
+        jpg, boxes, classes, target, (W, H) = t["sample"]
+        others = [(b, COLUMNS[int(c)]) for b, c in zip(boxes, classes) if box_iou(b, target) < 0.6]
+        lines = [
+            f"{cat_to_id[c]} {(b[0] + b[2]) / 2 / W:.6f} {(b[1] + b[3]) / 2 / H:.6f} "
+            f"{(b[2] - b[0]) / W:.6f} {(b[3] - b[1]) / H:.6f}"
+            for b, c in others + [(target, after)]
+            if c in cat_to_id
+        ]
+        for sub_dir in ("images", "labels"):
+            (self.review_dir / "retrain" / sub_dir).mkdir(parents=True, exist_ok=True)
+        (self.review_dir / "retrain" / "images" / f"{self.tag}_id{tid}.jpg").write_bytes(jpg.tobytes())
+        (self.review_dir / "retrain" / "labels" / f"{self.tag}_id{tid}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def table(self, end_frame: int) -> pd.DataFrame:
+        return interval_table(self.rows, self.job, self.first / self.fps, end_frame / self.fps, self.settings)
+
+    def step(self, i: int, frame: np.ndarray, det: sv.Detections) -> None:
+        fps, H, W = self.fps, frame.shape[0], frame.shape[1]
+        step_sec = self.settings.interval_min * 60
+        mode = self.count_mode
+        self.done = i
+        if (
+            self.wq is not None
+            and self.settings.preview_min is not None
+            and (i - self.first) >= self.settings.preview_min * 60 * fps
+        ):
+            self.close_writer()
+
+        found = det
+        det = self.tracker.update_with_detections(det)
+        due = (time.time() - self.shown_at) >= TILE_SECONDS
+        play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
+        live = bool(play_fps and (i / fps) >= (self.next_live_t - 1e-6))
+        canvas = frame.copy() if (self.wq is not None or live) else None
+
+        verifier_on = bool(self.hub.verifier and self.hub.verifier.enabled)
+        if det.tracker_id is not None:
+            for j in range(len(det)):
+                raw_box = det.xyxy[j]
+                x1, y1, x2, y2 = raw_box
+                tid = int(det.tracker_id[j])
+                conf = float(det.confidence[j])
+                det_cat = COLUMNS[int(det.class_id[j])]
+                t = self.tracks.setdefault(
+                    tid,
+                    {
+                        "votes": Counter(),
+                        "start": None,
+                        "before": None,
+                        "past": None,
+                        "was_past": None,
+                        "seen": 0,
+                        "counted": False,
+                        "dir": None,
+                        "shown": None,
+                        "done": False,
+                        "final": None,
+                        "last": i,
+                        "box": None,
+                        "late_in": None,
+                        "late_out": None,
+                    },
+                )
+                t["last"] = i
+                t["box"] = np.array(raw_box, dtype=float)
+                sbox = smooth_track_box(t, raw_box, i, self.max_gap)
+
+                if not t["done"]:
+                    area = max((x2 - x1) * (y2 - y1), 1.0) / max(W * H, 1)
+                    edge = x1 <= 2 or y1 <= 2 or x2 >= W - 3 or y2 >= H - 3
+                    t["votes"][det_cat] += conf * (0.002 + area) * (0.3 if edge else 1.0)
+                    if (verifier_on or self.settings.save_review) and det_cat in ("Van", "Freight"):
+                        self.keep_view(t, i, frame, raw_box, found)
+
+                pt = np.array([(sbox[0] + sbox[2]) * 0.5, sbox[3]], dtype=float)
+                cat = best_category(t, det_cat) or det_cat
+
+                if not t["counted"]:
+                    move = update_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
+                    if move is None:
+                        move = late_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
+                        if move and same_vehicle_already_counted(t, self.tracks, i, fps, move):
+                            t["counted"] = t["done"] = True
+                            move = None
+
+                    # Enforce per-video direction filter (inbound only / outbound only / both)
+                    if move == "in" and mode == "outbound":
+                        move = None
+                    elif move == "out" and mode == "inbound":
+                        move = None
+
+                    if move:
+                        t["counted"], t["dir"] = True, move
+                        t["time_s"] = round(i / fps, 2)
+                        t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
+                        t["shown"] = (int(t["time_s"] // step_sec), move, cat)
+                        self.live[t["shown"]] += 1
+                        self.last_crossing_event = {
+                            "cat": cat,
+                            "dir": move,
+                            "clock": clock(t["time_s"], self.job.get("start_time")),
+                            "video_sec": t["time_s"],
+                            "tid": tid,
+                        }
+
+                if canvas is not None:
+                    draw_vehicle_box(canvas, sbox, cat, self.settings, direction=t["dir"], tid=tid)
+
+        for tid, t in list(self.tracks.items()):
+            gone = (i - t["last"]) > 3 * fps
+            if t["counted"] and not t["done"] and (gone or (i / fps - t["time_s"]) >= 3):
+                self.finish_track(tid, t)
+            if gone:
+                del self.tracks[tid]
+
+        video_sec = (i + 1) / fps
+        if canvas is not None:
+            draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
+            draw_panel(
+                canvas,
+                self.live,
+                self.co2,
+                int((i / fps) // step_sec),
+                self.settings,
+                video_sec=video_sec,
+                count_mode=mode,
+            )
+            if self.wq is not None:
+                self.wq.put(canvas)
+            self.last_img = canvas
+            self.frame_ver += 1
+
+        if live:
+            if canvas is not None:
+                self._publish_ws_packet(canvas, video_sec=video_sec)
+            speed = self.speed or self.rate
+            if self.rate > 0 and self.speed == 0:
+                speed = self.rate
+            elif self.rate > 0 and self.speed > 0:
+                speed = min(float(self.speed), max(self.rate, 0.5))
+            step_s = max(float(speed or 1.0), 0.5) / self.live_fps
+            self.next_live_t = max(self.next_live_t + step_s, i / fps)
+
+        if due:
+            self.update_rate()
+            self.shown_at = time.time()
+            if time.time() - self.cache_at >= 3.0:
+                self.intervals_cache = self.table(i + 1).to_dict("records")
+                self.cache_at = time.time()
+
+        if (i / fps) >= ((self.next_report + 1) * step_sec + 4):
+            done_tbl = self.table(i + 1)
+            self.intervals_cache = done_tbl.to_dict("records")
+            start_clk = clock(max(self.next_report * step_sec, self.first / fps), self.job.get("start_time"))
+            completed_slice = done_tbl[done_tbl["from"] == start_clk]
+            if not completed_slice.empty:
+                LOG.interval(
+                    f"Completed {self.settings.interval_min}-min interval on Video {self.job['no']} ({self.job['name']}):\n"
+                    + as_text(completed_slice, self.settings)
+                )
+            self.next_report += 1
+
+        if (i - self.saved_at) >= 60 * fps:
+            tbl = self.table(i + 1)
+            self.intervals_cache = tbl.to_dict("records")
+            save_counts(tbl, self.tag, self.settings)
+            self.saved_at = i
+
+    def close_writer(self) -> None:
+        if self.wq is not None:
+            self.wq.put(None)
+            self.wt.join()
+            self.wq = None
+
+    def close_live(self) -> None:
+        if self.hq is not None:
+            self.hq.put(None)
+            self.ht.join(timeout=15.0)
+            self.hls, self.hq = None, None
+
+    def release(self) -> None:
+        if self.cap is not None:
+            self.quit.set()
+            try:
+                self.cap.kill()
+            except Exception:
+                pass
+            self.reader.join(timeout=3.0)
+            try:
+                self.cap.kill()
+                self.cap.wait()
+            except Exception:
+                pass
+            try:
+                self.log.close()
+            except Exception:
+                pass
+            self.close_writer()
+            self.close_live()
+
+    def close(self, state: str) -> None:
+        if self.cap is not None and state == "done":
+            self.done = max(self.done, self.pos)
+        if self.cap is None or self.done < self.first:
+            self.release()
+            self.set_state("failed" if state == "done" else state)
+            return
+
+        for tid, t in list(self.tracks.items()):
+            if t["counted"] and not t["done"]:
+                self.finish_track(tid, t)
+        self.tracks.clear()
+
+        table = self.table(self.done + 1)
+        self.intervals_cache = table.to_dict("records")
+        save_counts(table, self.tag, self.settings)
+        self.release()
+
+        preview = self.preview if os.path.exists(self.preview) else None
+        self.hub.results[:] = [r for r in self.hub.results if r[0]["no"] != self.job["no"]]
+        self.hub.results.append((self.job, self.rows, table, preview, self.tag))
+        per_video_counts(self.hub.results).to_csv(self.settings.work_dir / "counts_per_video.csv")
+
+        # Archive completed or user-finalized run into persistent History
+        if not self._archived_current_run and state in ("done", "stopped"):
+            self._archived_current_run = True
+            try:
+                txt_path = self.settings.work_dir / f"counts_{self.tag}.txt"
+                csv_path = self.settings.work_dir / f"counts_{self.tag}.csv"
+                ev_path = self.settings.work_dir / f"events_{self.tag}.csv"
+                summary_txt = txt_path.read_text(encoding="utf-8") if txt_path.is_file() else ""
+                thumb_bytes = encode_jpg(self.last_img, 640, 82) if self.last_img is not None else None
+                meta = self.hub.history.save_run(
+                    job=self.job,
+                    rows=self.rows,
+                    table=table,
+                    summary_text=summary_txt,
+                    preview_mp4=preview,
+                    thumb_jpg=thumb_bytes,
+                    counts_csv_path=csv_path,
+                    counts_txt_path=txt_path,
+                    events_csv_path=ev_path,
+                    processed_start_s=self.first / self.fps,
+                    processed_end_s=(self.done + 1) / self.fps,
+                    settings=self.settings,
+                )
+                self.last_history_id = meta["id"]
+            except Exception as exc:
+                LOG.error("HISTORY", f"Failed to archive Video {self.job['no']} to history: {exc}")
+
+        if self.hub.num_gpus > 0:
+            torch.cuda.empty_cache()
+        if state == "done" and self.expected > 0 and (self.done + 1) < 0.98 * self.expected:
+            LOG.warn("STREAM", f"Video {self.job['no']} ended earlier than expected ({self.done + 1}/{self.expected} frames).")
+        self.set_state(state)
+        if self.last_img is not None:
+            self.frame_ver += 1
+            self._publish_ws_packet(self.last_img, video_sec=(self.done + 1) / self.fps)
+
+        # Rebuild global reports whenever a stream finishes
+        try:
+            self.hub.final_report = build_final_reports(self.hub)
+        except Exception:
+            pass
+
+    def fail(self) -> None:
+        LOG.error("STREAM", f"Video {self.job['no']} FAILED:\n{traceback.format_exc()}")
+        self.release()
+        self.set_state("failed")
+
+
+def per_video_counts(results: List[Tuple[Dict[str, Any], List[Dict[str, Any]], pd.DataFrame, Optional[str], str]]) -> pd.DataFrame:
+    t = pd.concat([table.assign(video=job["no"]) for job, _, table, _, _ in results])
+    return t.groupby(["video", "direction"], sort=False)[COLUMNS + ["Total"]].sum()
+
+
+def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
+    """Generates final CSVs, survey summary, and structured report + logs full tables to CI/CD stdout."""
+    settings = hub.settings
+    results = sorted(hub.results, key=lambda r: r[0]["no"])
+    if not results:
+        return {}
+
+    to_in, to_out, _, _, _ = settings.direction_Info()
+    per_video_blocks: List[Dict[str, Any]] = []
+
+    for job, rows, table, preview, tag in results:
+        txt_file = settings.work_dir / f"counts_{tag}.txt"
+        txt = txt_file.read_text(encoding="utf-8") if txt_file.is_file() else ""
+        LOG.ok("RESULTS", f"{'=' * 58}\nVideo {job['no']}: {job['name']} (mode={job.get('count_mode', 'both').upper()})\n{txt.strip()}")
+        per_video_blocks.append(
+            {
+                "no": job["no"],
+                "name": job["name"],
+                "count_mode": job.get("count_mode", "both"),
+                "tag": tag,
+                "text": txt,
+                "intervals": table.to_dict("records"),
+                "preview": Path(preview).name if preview else None,
+            }
+        )
+
+    everything = pd.concat([t.assign(file=job["name"], video=job["no"]) for job, _, t, _, _ in results])
+    everything.to_csv(settings.work_dir / "counts_all_videos.csv", index=False)
+
+    pv_df = per_video_counts(results).reset_index()
+    pv_df.to_csv(settings.work_dir / "counts_per_video.csv", index=False)
+
+    cols_sum = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else [])
+    by_date_dir = everything.groupby(["date", "direction"], sort=False)[cols_sum].sum().reset_index()
+
+    summary = everything.groupby("direction")[COLUMNS + ["Total"]].sum().T
+    summary = summary.reindex(columns=[to_in, to_out], fill_value=0)
+    summary["Both directions"] = summary.sum(axis=1)
+    summary.to_csv(settings.work_dir / "survey_summary.csv", index_label="Category")
+
+    LOG.ok("SUMMARY", "PER-VIDEO CLASSIFIED TOTALS:\n" + pv_df.to_string(index=False))
+    LOG.ok("SUMMARY", "SURVEY SUMMARY ACROSS ALL VIDEOS:\n" + summary.to_string())
+
+    summary_records = []
+    for cat in summary.index:
+        summary_records.append(
+            {
+                "category": cat,
+                "label": settings.display_label.get(cat, cat),
+                "inbound": int(summary.at[cat, to_in]),
+                "outbound": int(summary.at[cat, to_out]),
+                "both": int(summary.at[cat, "Both directions"]),
+            }
+        )
+
+    report = {
+        "inbound_header": to_in,
+        "outbound_header": to_out,
+        "per_video": per_video_blocks,
+        "per_video_totals": pv_df.to_dict("records"),
+        "by_date_direction": by_date_dir.to_dict("records"),
+        "survey_summary": summary_records,
+        "files": sorted([p.name for p in settings.work_dir.iterdir() if p.is_file()]),
+    }
+    (settings.work_dir / "final_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def run_pipeline(hub: PipelineHub) -> None:
+    """Executes the continuous GPU vehicle counting service supporting dynamic frontend video additions."""
+    settings = hub.settings
+    cv2.setNumThreads(1)
+    if torch.cuda.is_available():
+        torch.backends.cudnn.benchmark = True
+
+    try:
+        # 1. Hardware & Environment Inspection
+        if hub.device == "cpu":
+            LOG.warn("HARDWARE", f"No CUDA GPU detected! Running on CPU ({hub.vcpus} vCPUs).")
+        else:
+            gpu_desc = [
+                f"cuda:{g} = {torch.cuda.get_device_name(g)} ({torch.cuda.get_device_properties(g).total_memory / 1e9:.1f} GB VRAM)"
+                for g in range(hub.num_gpus)
+            ]
+            LOG.ok("HARDWARE", f"Detected {hub.num_gpus} GPU(s): " + " | ".join(gpu_desc))
+        LOG.info(
+            "HARDWARE",
+            f"System CPUs: {hub.vcpus} vCPUs | RAM: {psutil.virtual_memory().total / 1e9:.1f} GB | "
+            f"Parallel Plan: start={hub.start_parallel}, ceiling={hub.ceil_parallel}",
+        )
+
+        # 2. Download & Initialize Custom YOLO26n 6-Category Model + CLIP Verifier
+        hub.phase = "downloading_model"
+        hub.governor_note = "Downloading & initializing custom 6-class YOLO26n model..."
+        model_path = fetch_model(settings)
+        hub.pool = DetectorPool(model_path, settings, hub.num_gpus, hub.device)
+        hub.verifier = ClipVanFreightVerifier(settings, hub.num_gpus)
+        reset_live_dir(settings.live_dir)
+        shutil.rmtree(hub.review_dir, ignore_errors=True)
+
+        # 3. Optional initial videos (if VIDEO_LINKS was supplied; otherwise empty & ready for frontend URLs!)
+        initial_jobs = prepare_video_jobs(settings)
+        if initial_jobs:
+            hub.phase = "detecting_lines"
+            hub.governor_note = "Probing GPU codecs & auto-detecting yellow counting lines..."
+            hub.nvenc_ok = probe_gpu_video(initial_jobs, settings, hub.num_gpus)
+            resolve_counting_lines(initial_jobs, hub.pool, settings)
+            hub.jobs = initial_jobs
+            hub.next_video_no = max(j["no"] for j in initial_jobs) + 1
+            hub.streams = [
+                Stream(job, hub, hub.review_dir)
+                for job in initial_jobs
+                if not settings.run_videos or job["no"] in settings.run_videos
+            ]
+        else:
+            # Probe NVENC once even with empty initial video list
+            hub.nvenc_ok = probe_gpu_video([], settings, hub.num_gpus)
+
+        rm = ResourceManager(hub)
+
+        def apply_control(cmd: Dict[str, Any]) -> None:
+            act = cmd.get("action")
+            streams = hub.streams
+            if act == "start_all":
+                for s in streams:
+                    if s.state in ("waiting", "paused", "throttled"):
+                        s.set_state("queued")
+            elif act == "pause_all":
+                for s in streams:
+                    if s.state in ("running", "queued", "throttled"):
+                        s.set_state("paused")
+            elif act in ("set_line", "video_reset"):
+                target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
+                if target:
+                    target.reset(auto_queue=cmd.get("auto_start"))
+            elif act == "stop_all":
+                LOG.warn("CONTROL", "Finalizing all active video streams & saving to History...")
+                for s in streams:
+                    if s.state not in FINISHED:
+                        if s.cap is not None and s.done >= s.first:
+                            s.close("stopped")
+                        else:
+                            s.release()
+                            s.set_state("stopped")
+            elif act == "finish_session":
+                LOG.ok("SESSION", "Session finish requested from UI / CI — finalizing active streams & shutting down...")
+                for s in streams:
+                    if s.state not in FINISHED and s.cap is not None and s.done >= s.first:
+                        s.close("stopped")
+                hub.session_stop.set()
+            elif act == "add_parallel":
+                rm.adjust_slots(int(cmd.get("delta", 0)))
+            elif act == "toggle_governor":
+                rm.auto_governor = not rm.auto_governor
+                if not rm.auto_governor:
+                    rm.effective = rm.max_parallel
+                rm._sync_hub()
+                LOG.info("GOVERNOR", f"Auto-Governor toggled {'ON' if rm.auto_governor else 'OFF'}")
+            elif act == "video_start":
+                target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
+                if target:
+                    if target.state in FINISHED:
+                        target.reset(auto_queue=True)
+                    elif target.state != "running":
+                        running = [s for s in streams if s.state == "running"]
+                        if len(running) >= rm.effective and running:
+                            running[-1].set_state("throttled")
+                        target.set_state("running")
+            elif act == "video_pause":
+                target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
+                if target and target.state in ("running", "queued", "throttled"):
+                    target.set_state("paused")
+            elif act == "video_stop":
+                target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
+                if target and target.state not in FINISHED:
+                    if target.cap is not None and target.done >= target.first:
+                        target.close("stopped")
+                    else:
+                        target.reset(auto_queue=False)
+            elif act == "video_speed":
+                target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
+                if target:
+                    if "speed" in cmd and cmd["speed"] is not None:
+                        target.set_speed_value(int(cmd["speed"]))
+                    else:
+                        target.next_speed()
+
+        if hub.streams and settings.auto_start:
+            LOG.info("ENGINE", f"AUTO_START enabled — queueing {len(hub.streams)} initial video stream(s).")
+            apply_control({"action": "start_all"})
+        else:
+            LOG.ok("READY", "GPU Engine is ONLINE and READY! Add video URLs in the Next.js frontend to begin.")
+
+        n_workers = len(hub.pool.models)
+        gpu_executors = [ThreadPoolExecutor(1) for _ in range(n_workers)]
+        pending: Optional[Tuple[List[Tuple[Stream, Tuple[int, np.ndarray]]], List[Any], List[Stream]]] = None
+        since = time.time()
+        last_log_tick = time.time()
+        frame_count = 0
+
+        def handle_batch(
+            work: List[Tuple[Stream, Tuple[int, np.ndarray]]],
+            futures: List[Any],
+            ending: List[Stream],
+        ) -> None:
+            nonlocal frame_count
+            dets: List[Optional[sv.Detections]] = [None] * len(work)
+            for g, fut in enumerate(futures):
+                dets[g::n_workers] = fut.result()
+            for (s, (i, frame)), det in zip(work, dets):
+                if s.state not in FINISHED and det is not None:
+                    try:
+                        s.step(i, frame, det)
+                        frame_count += 1
+                    except Exception:
+                        s.fail()
+            for s in ending:
+                if s.state not in FINISHED:
+                    s.close("done")
+
+        try:
+            while not hub.session_stop.is_set():
+                while not hub.control_q.empty():
+                    cmd = hub.control_q.get_nowait()
+                    if cmd.get("action") in ("set_line", "video_reset", "video_stop", "stop_all") and pending:
+                        handle_batch(*pending)
+                        pending = None
+                    apply_control(cmd)
+
+                streams_snapshot = list(hub.streams)
+                rm.schedule(streams_snapshot)
+
+                any_active_or_queued = any(s.state in ("running", "queued", "throttled") for s in streams_snapshot)
+                hub.phase = "running" if any_active_or_queued else "ready"
+
+                for s in streams_snapshot:
+                    if s.state == "running" and s.cap is None:
+                        try:
+                            s.open()
+                        except Exception:
+                            s.fail()
+
+                active = [s for s in streams_snapshot if s.state == "running" and not s.eof]
+                work = [(s, item) for s in active for item in s.take()]
+                ending = [s for s in active if s.eof]
+                futures = (
+                    [
+                        gpu_executors[g].submit(hub.pool.detect_many, [w[1] for w in work[g::n_workers]], g, BATCH)
+                        for g in range(n_workers)
+                    ]
+                    if work
+                    else []
+                )
+                if pending:
+                    handle_batch(*pending)
+                pending = (work, futures, ending) if (work or ending) else None
+
+                # In pure batch mode (when initial videos were supplied and BATCH_EXIT_ON_FINISH=true), exit once all done
+                if (
+                    settings.batch_exit_on_finish
+                    and streams_snapshot
+                    and pending is None
+                    and all(s.state in FINISHED for s in streams_snapshot)
+                ):
+                    break
+
+                if pending is None:
+                    time.sleep(0.03)
+
+                now = time.time()
+                if now - since >= 2.0:
+                    hub.fps = frame_count / max(now - since, 1e-6)
+                    since, frame_count = now, 0
+
+                if any_active_or_queued and (now - last_log_tick >= 6.0):
+                    last_log_tick = now
+                    n_run = sum(1 for s in streams_snapshot if s.state == "running")
+                    n_q = sum(1 for s in streams_snapshot if s.state in ("queued", "throttled"))
+                    n_d = sum(1 for s in streams_snapshot if s.state == "done")
+                    vid_parts = []
+                    for s in streams_snapshot:
+                        snap = s.public_snapshot()
+                        in_tot = snap["counts_in"].get("Total", 0)
+                        out_tot = snap["counts_out"].get("Total", 0)
+                        vid_parts.append(
+                            f"V{snap['no']}[{snap['count_mode'].upper()} {snap['state']} {snap['pct']:.1f}% {snap['rate']:.2f}x IN:{in_tot} OUT:{out_tot}]"
+                        )
+                    gpu_parts = [
+                        f"GPU{g['id']}:{g['used_gb']}/{g['total_gb']}GB util={g.get('util', '?')}%"
+                        for g in query_gpu_stats(hub.num_gpus)
+                    ]
+                    LOG.progress(
+                        f"{hub.fps:.1f} det/s | {n_run} run, {n_q} queue, {n_d}/{len(streams_snapshot)} done | "
+                        + " ".join(vid_parts)
+                        + (" | " + " ".join(gpu_parts) if gpu_parts else "")
+                    )
+        finally:
+            if pending:
+                try:
+                    handle_batch(*pending)
+                except Exception:
+                    LOG.error("ENGINE", traceback.format_exc())
+            for s in list(hub.streams):
+                if s.state not in FINISHED and s.cap is not None and s.done >= s.first:
+                    s.close("stopped")
+                elif s.state not in FINISHED:
+                    s.release()
+            for pool_ex in gpu_executors:
+                pool_ex.shutdown()
+
+            if settings.save_review and hub.review_dir.is_dir():
+                zip_path = shutil.make_archive(str(settings.work_dir / "review_van_freight"), "zip", hub.review_dir)
+                LOG.ok("REVIEW", f"Saved Van/Freight CLIP review & YOLO retraining samples: {zip_path}")
+
+            hub.fps = 0.0
+            hub.final_report = build_final_reports(hub)
+            hub.finished_all = True
+            hub.finished_at = time.time()
+            hub.phase = "completed"
+            elapsed_min = (hub.finished_at - hub.started_at) / 60.0
+            hub.governor_note = f"Session completed in {elapsed_min:.1f} min — outputs & history saved to {settings.work_dir}"
+            LOG.ok("COMPLETE", hub.governor_note)
+
+    except Exception as exc:
+        hub.phase = "failed"
+        hub.error = str(exc)
+        hub.finished_all = True
+        hub.finished_at = time.time()
+        hub.governor_note = f"Pipeline failed: {exc}"
+        LOG.error("FATAL", f"Pipeline terminated with error: {exc}\n{traceback.format_exc()}")

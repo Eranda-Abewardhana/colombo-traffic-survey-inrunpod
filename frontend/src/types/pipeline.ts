@@ -1,0 +1,247 @@
+export type PipelinePhase =
+  | "initializing"
+  | "downloading_model"
+  | "downloading_videos"
+  | "detecting_lines"
+  | "ready"
+  | "running"
+  | "completed"
+  | "failed";
+
+export type CountMode = "both" | "inbound" | "outbound";
+
+export type VehicleCategory =
+  | "Car"
+  | "Van"
+  | "Motorbike"
+  | "Three-wheel"
+  | "Bus"
+  | "Freight";
+
+export interface GpuStat {
+  id: number;
+  name: string;
+  used_gb: number;
+  free_gb: number;
+  total_gb: number;
+  util?: number;
+  dec?: number;
+  enc?: number;
+}
+
+export interface VideoFileLink {
+  label: string;
+  file: string;
+}
+
+export interface IntervalRow {
+  date: string;
+  from: string;
+  to: string;
+  direction: string;
+  Total: number;
+  CO2_kg?: number;
+  [category: string]: string | number | undefined;
+}
+
+export interface CrossingFlashEvent {
+  cat: string;
+  dir: "in" | "out" | string;
+  clock: string;
+  video_sec: number;
+  tid: number;
+}
+
+export interface VideoSnapshot {
+  no: number;
+  name: string;
+  url?: string;
+  state: "waiting" | "queued" | "throttled" | "running" | "paused" | "done" | "stopped" | "failed";
+  speed: number;
+  rate: number;
+  pct: number;
+  clock: string;
+  total_min: number;
+  width: number;
+  height: number;
+  fps: number;
+  count_mode: CountMode;
+  line: [number, number][];
+  line_source: string;
+  inbound: string;
+  counts_in: Record<string, number>;
+  counts_out: Record<string, number>;
+  intervals: IntervalRow[];
+  frame_ver: number;
+  live: string | null;
+  last_history_id?: string | null;
+  recent_event?: CrossingFlashEvent | null;
+  files: VideoFileLink[];
+}
+
+export interface IngestTask {
+  task_id: string;
+  urls: string[];
+  count_mode: CountMode;
+  status: "downloading" | "detecting_line" | "ready" | "failed";
+  message: string;
+  added_videos: number[];
+  created_at: number;
+}
+
+export interface PipelineStatus {
+  phase: PipelinePhase;
+  model_ready?: boolean;
+  error: string | null;
+  finished_all: boolean;
+  started_at: number;
+  finished_at: number | null;
+  uptime_s: number;
+  fps: number;
+  max_parallel: number;
+  effective_parallel: number;
+  auto_governor: boolean;
+  governor_note: string;
+  needs_pin: boolean;
+  cpu_pct: number;
+  vcpus: number;
+  ram_used_gb: number;
+  ram_total_gb: number;
+  gpus: GpuStat[];
+  ui_title: string;
+  ui_subtitle: string;
+  interval_min: number;
+  show_co2: boolean;
+  show_track_id: boolean;
+  verify_van_freight: boolean;
+  hud_order: string[];
+  columns: string[];
+  colors: Record<string, string>;
+  labels: Record<string, string>;
+  dir_labels: { in: string; out: string };
+  dir_short: { in: string; out: string };
+  totals_in: Record<string, number>;
+  totals_out: Record<string, number>;
+  n_running: number;
+  n_queued: number;
+  n_done: number;
+  videos: VideoSnapshot[];
+  ingest_tasks?: IngestTask[];
+  history_count?: number;
+  output_files: string[];
+}
+
+export interface LogEntry {
+  seq: number;
+  ts: number;
+  iso: string;
+  level: "INFO" | "OK" | "WARN" | "ERROR" | string;
+  tag: string;
+  message: string;
+  formatted: string;
+}
+
+export interface LogsResponse {
+  entries: LogEntry[];
+  next_seq: number;
+  latest_seq: number;
+  phase: PipelinePhase;
+  finished_all: boolean;
+  error: string | null;
+}
+
+export interface LineInfo {
+  line: [number, number][];
+  inbound: "left" | "right" | "up" | "down";
+  count_mode: CountMode;
+  source: string;
+  auto: [number, number][] | null;
+  auto_inbound: "left" | "right" | "up" | "down" | null;
+}
+
+export interface HistoryTimelineEvent {
+  id: number;
+  p_s: number; // Exact playback timestamp in video.mp4 (seconds)
+  t_s: number; // Timestamp in original source video (seconds)
+  clock: string;
+  dir: "in" | "out";
+  cat: string;
+  tid: number;
+}
+
+export interface HistoryRecord {
+  id: string;
+  created_at: number;
+  created_iso: string;
+  video_no: number;
+  name: string;
+  source_url: string;
+  count_mode: CountMode;
+  line: [number, number][];
+  inbound: string;
+  line_source: string;
+  duration_s: number;
+  source_minutes: number;
+  width: number;
+  height: number;
+  fps: number;
+  dir_labels: { in: string; out: string };
+  dir_short: { in: string; out: string };
+  colors: Record<string, string>;
+  labels: Record<string, string>;
+  hud_order: string[];
+  event_count: number;
+  final_counts: {
+    in: Record<string, number>;
+    out: Record<string, number>;
+    both: Record<string, number>;
+  };
+  intervals: IntervalRow[];
+  summary_text: string;
+  has_video: boolean;
+  has_thumb: boolean;
+  files: string[];
+  events?: HistoryTimelineEvent[];
+}
+
+export type ThemePresetId = "carbon_yellow" | "oled_yellow" | "white_yellow";
+export type StreamMode = "live_sync" | "snapshot" | "metrics";
+export type CardDensity = "compact" | "comfortable" | "spacious";
+
+export interface UICustomizationConfig {
+  backendUrl: string;
+  authPinOrToken: string;
+
+  title: string;
+  subtitle: string;
+  projectBadge: string;
+  overrideDirections: boolean;
+  inboundLabel: string;
+  outboundLabel: string;
+  inboundShort: string;
+  outboundShort: string;
+
+  theme: ThemePresetId;
+  accentColor: string;
+  gridColumns: "auto" | 1 | 2 | 3;
+  density: CardDensity;
+  glassmorphism: boolean;
+  pollIntervalMs: number;
+  streamMode: StreamMode;
+
+  categoryOrder: string[];
+  categoryColors: Record<string, string>;
+  categoryLabels: Record<string, string>;
+  hiddenCategories: string[];
+  showCo2: boolean;
+  showTrackId: boolean;
+
+  widgets: {
+    pipelineStepper: boolean;
+    gpuTelemetry: boolean;
+    fleetKpis: boolean;
+    analyticsCharts: boolean;
+    cameraGrid: boolean;
+    processLogs: boolean;
+  };
+}
