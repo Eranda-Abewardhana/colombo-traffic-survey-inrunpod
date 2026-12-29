@@ -762,7 +762,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_06-00_to_07-00.mp4",
       "time_slot": "06:00 – 07:00",
-      "url": "https://drive.google.com/file/d/1MwcwzyAF7hR71gpEF3tuLPk-FEqTcKsq/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1MwcwzyAF7hR71gpEF3tuLPk-FEqTcKsq/view",
       "count_mode": "both",
       "line": [
         [
@@ -862,7 +862,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_07-00_to_08-00.mp4",
       "time_slot": "07:00 – 08:00",
-      "url": "https://drive.google.com/file/d/147jTNt5ZY4rGkfPx78f7pDYgeH7FdzXa/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/147jTNt5ZY4rGkfPx78f7pDYgeH7FdzXa/view",
       "count_mode": "both",
       "line": [
         [
@@ -962,7 +962,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/1y2Zk8NQ56v2pQ8lEgM0RQV_wg72GPvfO/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1y2Zk8NQ56v2pQ8lEgM0RQV_wg72GPvfO/view",
       "count_mode": "both",
       "line": [
         [
@@ -1062,7 +1062,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/1VxmoCdcv3WyVp-7vtykGDZ97CayNYhMk/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1VxmoCdcv3WyVp-7vtykGDZ97CayNYhMk/view",
       "count_mode": "both",
       "line": [
         [
@@ -1162,7 +1162,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/1ki22EnMmYohfppA8V1i8CktPvRa6Fazg/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ki22EnMmYohfppA8V1i8CktPvRa6Fazg/view",
       "count_mode": "both",
       "line": [
         [
@@ -1262,7 +1262,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/1igbEisb3vaFzCEA6DPu6Y6lZpgLjiCA6/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1igbEisb3vaFzCEA6DPu6Y6lZpgLjiCA6/view",
       "count_mode": "both",
       "line": [
         [
@@ -1362,7 +1362,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1LKaEhK1QqYCwbyuY0a_9yDiM-AhdQ41X/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1LKaEhK1QqYCwbyuY0a_9yDiM-AhdQ41X/view",
       "count_mode": "both",
       "line": [
         [
@@ -1462,7 +1462,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/1DD0Rq_XpY0UydX8y1qnObCnRMDaNSxLv/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1DD0Rq_XpY0UydX8y1qnObCnRMDaNSxLv/view",
       "count_mode": "both",
       "line": [
         [
@@ -1562,7 +1562,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/14oEukbXPEXuOr7U6tzjvgGFeoDFuSQHa/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/14oEukbXPEXuOr7U6tzjvgGFeoDFuSQHa/view",
       "count_mode": "both",
       "line": [
         [
@@ -1662,7 +1662,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1HRscF2NVmxn_Y-CdWaxhfiziXImE4qAO/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1HRscF2NVmxn_Y-CdWaxhfiziXImE4qAO/view",
       "count_mode": "both",
       "line": [
         [
@@ -1762,7 +1762,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1CLj0ev0tEZ3s0sEFeq4_YH5VW4FMaTHQ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1CLj0ev0tEZ3s0sEFeq4_YH5VW4FMaTHQ/view",
       "count_mode": "both",
       "line": [
         [
@@ -1862,7 +1862,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/1oDnxDYMdR8TeKWGJr6bNwDJoWAqtF3o8/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1oDnxDYMdR8TeKWGJr6bNwDJoWAqtF3o8/view",
       "count_mode": "both",
       "line": [
         [
@@ -1962,7 +1962,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/1WW7X64ySozkniLz_JzU7I-7xZl8j5xfh/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1WW7X64ySozkniLz_JzU7I-7xZl8j5xfh/view",
       "count_mode": "both",
       "line": [
         [
@@ -2062,7 +2062,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C1_Lens1_2026-12-17_19-00_to_20-00.mp4",
       "time_slot": "19:00 – 20:00",
-      "url": "https://drive.google.com/file/d/1i9q310IsXT_RNLf_ZUmoytLKDMGdoEit/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1i9q310IsXT_RNLf_ZUmoytLKDMGdoEit/view",
       "count_mode": "both",
       "line": [
         [
@@ -2162,7 +2162,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_06-00_to_07-00.mp4",
       "time_slot": "06:00 – 07:00",
-      "url": "https://drive.google.com/file/d/13ZyacBfHxmkdjZ9DU1HAuqoYc2IAvFNr/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/13ZyacBfHxmkdjZ9DU1HAuqoYc2IAvFNr/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2178,7 +2178,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_07-00_to_08-00.mp4",
       "time_slot": "07:00 – 08:00",
-      "url": "https://drive.google.com/file/d/1cMRQo0aX-v1fAvILktDxyqEf7iso1HTF/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1cMRQo0aX-v1fAvILktDxyqEf7iso1HTF/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2194,7 +2194,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/1nwvKbhRqoKlQAtTtkMlfwMr-_xTSNXZu/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1nwvKbhRqoKlQAtTtkMlfwMr-_xTSNXZu/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2210,7 +2210,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/1wlz18Eon_CVe89YJBYsuA3wwm-nlTyW2/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1wlz18Eon_CVe89YJBYsuA3wwm-nlTyW2/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2226,7 +2226,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/18hsEZdfxoJELdQtCLVrY1DOIWPz1pXCY/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/18hsEZdfxoJELdQtCLVrY1DOIWPz1pXCY/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2242,7 +2242,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/1GOk6HA2TrPu3Vz7f1CE5LjKnBj6b61N2/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1GOk6HA2TrPu3Vz7f1CE5LjKnBj6b61N2/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2258,7 +2258,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1apxXpWAEOzG2L_6p0sj3yoTuQBCSSMGz/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1apxXpWAEOzG2L_6p0sj3yoTuQBCSSMGz/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2274,7 +2274,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/1HPTs2y5MvHTGPsO1bN5ZYa0m-inx84nE/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1HPTs2y5MvHTGPsO1bN5ZYa0m-inx84nE/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2290,7 +2290,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/1SiSeuqSh0wqYl6kypwYSYzgtAt4jbShy/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1SiSeuqSh0wqYl6kypwYSYzgtAt4jbShy/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2306,7 +2306,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1FArEdt70QXLXVjSedjZfyYulk5ygQkb3/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1FArEdt70QXLXVjSedjZfyYulk5ygQkb3/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2322,7 +2322,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1xg6iI3F7-Y7p0tpf2-ZASFryj_oxbgAZ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1xg6iI3F7-Y7p0tpf2-ZASFryj_oxbgAZ/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2338,7 +2338,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/1mAyLpMZwCacNCg1JhO5qJ4wiBz36-K5Y/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1mAyLpMZwCacNCg1JhO5qJ4wiBz36-K5Y/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2354,7 +2354,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C11_Lens1_2026-12-17_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/1lbSWsyRtnut63N7wgvxx6ktRpihPZmyy/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1lbSWsyRtnut63N7wgvxx6ktRpihPZmyy/view",
       "count_mode": "both",
       "line": null,
       "inbound": "down",
@@ -2370,7 +2370,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_06-00_to_07-00.mp4",
       "time_slot": "06:00 – 07:00",
-      "url": "https://drive.google.com/file/d/1d-x1HjDgy5mTbq7HHLvNvQ_VDDkIXue9/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1d-x1HjDgy5mTbq7HHLvNvQ_VDDkIXue9/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2438,7 +2438,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_07-00_to_08-00.mp4",
       "time_slot": "07:00 – 08:00",
-      "url": "https://drive.google.com/file/d/1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2506,7 +2506,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2574,7 +2574,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/14CN3yV-mgYDb1R8yhC7ZP_7cRqfzm1q_/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/14CN3yV-mgYDb1R8yhC7ZP_7cRqfzm1q_/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2642,7 +2642,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/1eJKtO8eRDCDoAl5y9SbSBe1sYKOujDtR/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1eJKtO8eRDCDoAl5y9SbSBe1sYKOujDtR/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2710,7 +2710,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/1bPJTmjiSNFDN1FBPxDSud6BXeu1rjuvG/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1bPJTmjiSNFDN1FBPxDSud6BXeu1rjuvG/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2778,7 +2778,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1XYKuNpwBEmSOQMaAYjlEuyQ-ZSNm84Lz/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1XYKuNpwBEmSOQMaAYjlEuyQ-ZSNm84Lz/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2846,7 +2846,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/103dSmjO1O2xrcwpQaHDWT8Q71J47W3WJ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/103dSmjO1O2xrcwpQaHDWT8Q71J47W3WJ/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2914,7 +2914,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/1yidq0P7ZXdvCLZ7z4WDkluaOyDAR3H60/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1yidq0P7ZXdvCLZ7z4WDkluaOyDAR3H60/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -2982,7 +2982,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1hwLfw337j8YXEpOrrjGtWIsAF_PiTXwQ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1hwLfw337j8YXEpOrrjGtWIsAF_PiTXwQ/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -3050,7 +3050,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1DxmtIVrKElVAky9BbGX9OBW_q_qmYrQu/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1DxmtIVrKElVAky9BbGX9OBW_q_qmYrQu/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -3118,7 +3118,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/16jHEdE33nrAy3ENPESihnHmZHMYV2A9b/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/16jHEdE33nrAy3ENPESihnHmZHMYV2A9b/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -3186,7 +3186,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/18GY7HlzQ_07duzR8J5u7C58QOFAzYVbJ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/18GY7HlzQ_07duzR8J5u7C58QOFAzYVbJ/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -3254,7 +3254,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C18_Lens2_2026-12-17_19-00_to_20-00.mp4",
       "time_slot": "19:00 – 20:00",
-      "url": "https://drive.google.com/file/d/1pKEdinJqq4rbQw844ERj97g-vFBzLi5_/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1pKEdinJqq4rbQw844ERj97g-vFBzLi5_/view",
       "count_mode": "inbound",
       "line": [
         [
@@ -3322,7 +3322,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_07-00_to_08-00.mp4",
       "time_slot": "07:00 – 08:00",
-      "url": "https://drive.google.com/file/d/14AL1qKgHlaCKp0Vl403cNIDMf6ije70m/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/14AL1qKgHlaCKp0Vl403cNIDMf6ije70m/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3390,7 +3390,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/1FA_eilkXVpQdefjxABbq9Tcy-9FJ9wEa/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1FA_eilkXVpQdefjxABbq9Tcy-9FJ9wEa/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3458,7 +3458,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/1vw9b0ho9976YY5oIzASZIOpkIWWSTd03/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1vw9b0ho9976YY5oIzASZIOpkIWWSTd03/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3526,7 +3526,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/1foTBmw6AIEw5HHgfw7U_K7nNWGOn4fJu/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1foTBmw6AIEw5HHgfw7U_K7nNWGOn4fJu/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3594,7 +3594,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/1DQisZ7DQVyIJdFox3TKaiqgnt49W1DNT/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1DQisZ7DQVyIJdFox3TKaiqgnt49W1DNT/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3662,7 +3662,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1nZy8Uw1Ll7ptkgyQmSwASKSC29zohYiG/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1nZy8Uw1Ll7ptkgyQmSwASKSC29zohYiG/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3730,7 +3730,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/1Awfr3AIj-QAzX-BJhbPCQ4UKu0BsNGJD/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1Awfr3AIj-QAzX-BJhbPCQ4UKu0BsNGJD/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3798,7 +3798,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/13Dz24QAo2aiMwCYWnkQOw3YbRJUxSwFt/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/13Dz24QAo2aiMwCYWnkQOw3YbRJUxSwFt/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3866,7 +3866,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1MlMVIRvgdZ5QQUttUtQFy6D7or3cpLt-/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1MlMVIRvgdZ5QQUttUtQFy6D7or3cpLt-/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -3934,7 +3934,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1ByWIJfcL5UoPsCZp4OQOtyp-YD_cQbWZ/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ByWIJfcL5UoPsCZp4OQOtyp-YD_cQbWZ/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4002,7 +4002,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/1HQWP5OexydzXqA6ne73tueiaQnjGuRSA/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1HQWP5OexydzXqA6ne73tueiaQnjGuRSA/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4070,7 +4070,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C36_Lens2_2026-12-17_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/1lqs_7giOH5RBzC8E-ZT-DpeoEW2gwtlr/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1lqs_7giOH5RBzC8E-ZT-DpeoEW2gwtlr/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4138,7 +4138,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/12j5di6ldgeIM_Qjdq8OEoIGS5n6Uw6OD/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/12j5di6ldgeIM_Qjdq8OEoIGS5n6Uw6OD/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4154,7 +4154,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/1lOhH8WCwQWFM66z84UAYE0siBnsdzUGn/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1lOhH8WCwQWFM66z84UAYE0siBnsdzUGn/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4170,7 +4170,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/18-UtxC9wUr5JJNQn-QbXWBSgATisuB2s/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/18-UtxC9wUr5JJNQn-QbXWBSgATisuB2s/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4186,7 +4186,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/1TRh3GbHsgDtpn_b05nEONq8Pvp3KRLoR/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1TRh3GbHsgDtpn_b05nEONq8Pvp3KRLoR/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4202,7 +4202,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1ng1w4FKD-h1wJFSXPyVXhsBaOGJPcvUA/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ng1w4FKD-h1wJFSXPyVXhsBaOGJPcvUA/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4218,7 +4218,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/1vTjXiOG28m4NsA5Z9qpIY8tgbTG31CHi/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1vTjXiOG28m4NsA5Z9qpIY8tgbTG31CHi/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4234,7 +4234,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/1nRUZZ74PQuKeCxrFmNm6K443BPkLhKP4/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1nRUZZ74PQuKeCxrFmNm6K443BPkLhKP4/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4250,7 +4250,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1U9ci0Hv9aeEeuRjip5ngET77kDd8fu3P/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1U9ci0Hv9aeEeuRjip5ngET77kDd8fu3P/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4266,7 +4266,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1Fi1-bXjh-2lXlTbaF1d0qC36kN23nVMb/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1Fi1-bXjh-2lXlTbaF1d0qC36kN23nVMb/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4282,7 +4282,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/1ZkP5ai-bjwkXbSzQXwq9xoTbyGeS8rai/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ZkP5ai-bjwkXbSzQXwq9xoTbyGeS8rai/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4298,7 +4298,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/11mwLKtf78u4BleEqxgFhKWeWxFDkwxfh/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/11mwLKtf78u4BleEqxgFhKWeWxFDkwxfh/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4314,7 +4314,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-12",
       "name": "C2_Lens2_2026-12-12_19-00_to_20-00.mp4",
       "time_slot": "19:00 – 20:00",
-      "url": "https://drive.google.com/file/d/16vBozRTvqe2roQScexKTscZzFh6WpDXS/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/16vBozRTvqe2roQScexKTscZzFh6WpDXS/view",
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
@@ -4330,7 +4330,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_07-00_to_08-00.mp4",
       "time_slot": "07:00 – 08:00",
-      "url": "https://drive.google.com/file/d/1l3Cu3shy6kvORf62TNCORfowh82wipn4/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1l3Cu3shy6kvORf62TNCORfowh82wipn4/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4398,7 +4398,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_08-00_to_09-00.mp4",
       "time_slot": "08:00 – 09:00",
-      "url": "https://drive.google.com/file/d/1bQj8QY82xxh_hpSxjxS2PhivfcPHHIid/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1bQj8QY82xxh_hpSxjxS2PhivfcPHHIid/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4466,7 +4466,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_09-00_to_10-00.mp4",
       "time_slot": "09:00 – 10:00",
-      "url": "https://drive.google.com/file/d/1TRX_YmGDgHGK_ugzp5SrIa7LECy53D5b/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1TRX_YmGDgHGK_ugzp5SrIa7LECy53D5b/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4534,7 +4534,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_10-00_to_11-00.mp4",
       "time_slot": "10:00 – 11:00",
-      "url": "https://drive.google.com/file/d/1bcuVw-l8g50mS1tDUTNr_MvSfaLcxcXy/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1bcuVw-l8g50mS1tDUTNr_MvSfaLcxcXy/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4602,7 +4602,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_11-00_to_12-00.mp4",
       "time_slot": "11:00 – 12:00",
-      "url": "https://drive.google.com/file/d/19zrxiBWW-DsRJuMxBrQmnb5UtoEHHh1w/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/19zrxiBWW-DsRJuMxBrQmnb5UtoEHHh1w/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4670,7 +4670,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_12-00_to_13-00.mp4",
       "time_slot": "12:00 – 13:00",
-      "url": "https://drive.google.com/file/d/1ywYdi0N4w2MFfed_X-EbjktI8LvRzB6R/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ywYdi0N4w2MFfed_X-EbjktI8LvRzB6R/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4738,7 +4738,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_13-00_to_14-00.mp4",
       "time_slot": "13:00 – 14:00",
-      "url": "https://drive.google.com/file/d/1ogJuxK9IZWF5P15C_F2mvlAavf_AUPRw/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1ogJuxK9IZWF5P15C_F2mvlAavf_AUPRw/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4806,7 +4806,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_14-00_to_15-00.mp4",
       "time_slot": "14:00 – 15:00",
-      "url": "https://drive.google.com/file/d/1vGtcoxko4J5BOQkwuJGegt-PygK2X7OY/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1vGtcoxko4J5BOQkwuJGegt-PygK2X7OY/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4874,7 +4874,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_15-00_to_16-00.mp4",
       "time_slot": "15:00 – 16:00",
-      "url": "https://drive.google.com/file/d/1aPw7vmSJQ_67sGk2GmbQ6FLgtFhj8qIB/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1aPw7vmSJQ_67sGk2GmbQ6FLgtFhj8qIB/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -4942,7 +4942,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_16-00_to_17-00.mp4",
       "time_slot": "16:00 – 17:00",
-      "url": "https://drive.google.com/file/d/1GD49KbWulLeqAW-brxy7g8RDwWu32lKR/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1GD49KbWulLeqAW-brxy7g8RDwWu32lKR/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -5010,7 +5010,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_17-00_to_18-00.mp4",
       "time_slot": "17:00 – 18:00",
-      "url": "https://drive.google.com/file/d/1Ro2v9e6I30v6KGeWmB7m6Sdn_2d0Qy3m/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1Ro2v9e6I30v6KGeWmB7m6Sdn_2d0Qy3m/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -5078,7 +5078,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_18-00_to_19-00.mp4",
       "time_slot": "18:00 – 19:00",
-      "url": "https://drive.google.com/file/d/1SN9bUd2IIfr-ViKBgb4jzx4wERVNxVD_/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1SN9bUd2IIfr-ViKBgb4jzx4wERVNxVD_/view",
       "count_mode": "outbound",
       "line": [
         [
@@ -5146,7 +5146,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "date": "2026-12-17",
       "name": "C2_Lens2_2026-12-17_19-00_to_20-00.mp4",
       "time_slot": "19:00 – 20:00",
-      "url": "https://drive.google.com/file/d/1TxphLQUWrLkqQ-Dr5oHaSU3bXgzXW7-i/view?usp=drivesdk",
+      "url": "https://drive.google.com/file/d/1TxphLQUWrLkqQ-Dr5oHaSU3bXgzXW7-i/view",
       "count_mode": "outbound",
       "line": [
         [

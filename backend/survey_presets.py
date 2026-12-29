@@ -469,7 +469,7 @@ def _make_video(
         "date": date,
         "name": f"{camera_id}_{lens}_{date}_{h1}-00_to_{h2}-00.mp4",
         "time_slot": f"{h1}:00 – {h2}:00",
-        "url": f"https://drive.google.com/file/d/{file_id}/view?usp=drivesdk",
+        "url": f"https://drive.google.com/file/d/{file_id}/view",
         "count_mode": place["default_count_mode"],
         "line": cam_line["line"] if cam_line else None,
         "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
