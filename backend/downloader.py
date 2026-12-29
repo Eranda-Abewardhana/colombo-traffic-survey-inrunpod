@@ -248,7 +248,7 @@ def _resolve_rclone_remote() -> Tuple[Optional[str], Optional[str]]:
         try:
             conf_path = Path.home() / ".config" / "rclone" / "rclone.conf"
             conf_path.parent.mkdir(parents=True, exist_ok=True)
-            decoded = base64.b64decode(conf_b64)
+            decoded = base64.b64decode(conf_b64).lstrip(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
             if decoded.strip():
                 conf_path.write_bytes(decoded)
                 try:
@@ -294,7 +294,10 @@ class VideoDownloader:
             return None
         try:
             ck_path = self.settings.work_dir / ".gdrive_cookies.txt"
-            ck_path.write_bytes(base64.b64decode(raw_b64))
+            text = base64.b64decode(raw_b64).decode("utf-8-sig", errors="replace").replace("\r\n", "\n").lstrip()
+            if not text.startswith("# Netscape HTTP Cookie File"):
+                text = "# Netscape HTTP Cookie File\n\n" + text
+            ck_path.write_text(text, encoding="utf-8", newline="\n")
             try:
                 os.chmod(ck_path, 0o600)
             except Exception:
