@@ -454,10 +454,15 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
     printed_boot_stream = False
     api_cursor = 0
     header_shown = False
+    start_wait = time.time()
+    last_wait_note = 0.0
 
     while time.time() < deadline:
         try:
             hr = requests.get(f"{backend_url}/api/health", timeout=10)
+            if hr.status_code != 200 and not header_shown and (time.time() - last_wait_note >= 15.0):
+                last_wait_note = time.time()
+                log("WAIT", f"RunPod container pulling image / booting HTTP proxy ({int(time.time() - start_wait)}s elapsed, HTTP {hr.status_code})...")
             if hr.status_code == 200:
                 hdata = hr.json()
                 if not header_shown:
