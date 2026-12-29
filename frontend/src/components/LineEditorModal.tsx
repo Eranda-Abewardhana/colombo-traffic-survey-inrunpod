@@ -143,10 +143,41 @@ export default function LineEditorModal({
     }
   };
 
+  const fitAxisToLine = (
+    pts: [number, number][],
+    want: "left" | "right" | "up" | "down"
+  ): "left" | "right" | "up" | "down" => {
+    if (pts.length < 2) return want;
+    const dx = (pts[pts.length - 1][0] - pts[0][0]) * imgDim.w;
+    const dy = (pts[pts.length - 1][1] - pts[0][1]) * imgDim.h;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return want;
+    // Normal vector to line chord
+    const nx = -dy / len;
+    const ny = dx / len;
+    const vecs: Record<"left" | "right" | "up" | "down", [number, number]> = {
+      left: [-1, 0],
+      right: [1, 0],
+      up: [0, -1],
+      down: [0, 1],
+    };
+    const [wx, wy] = vecs[want];
+    if (Math.abs(nx * wx + ny * wy) >= 0.25) return want;
+    // Pick the axis closest to the perpendicular normal (preserving general side)
+    if (Math.abs(ny) >= Math.abs(nx)) {
+      return want === "left" || want === "up" ? "up" : "down";
+    }
+    return want === "up" || want === "left" ? "left" : "right";
+  };
+
   const handleSave = async (autoStart: boolean) => {
     if (points.length < 2) {
       setMsg("Place at least 2 yellow anchor points across the road.");
       return;
+    }
+    const safeInbound = fitAxisToLine(points, inbound);
+    if (safeInbound !== inbound) {
+      setInbound(safeInbound);
     }
     setSaving(true);
     try {
@@ -155,7 +186,7 @@ export default function LineEditorModal({
         config.authPinOrToken,
         videoNo,
         points,
-        inbound,
+        safeInbound,
         countMode,
         autoStart
       );

@@ -696,12 +696,7 @@ def wait_for_frontend_ready(nextjs_url: str, timeout_s: int = 180) -> None:
     log("FRONTEND", f"Verifying Next.js Frontend UI health at {nextjs_url} ...")
     deadline = time.time() + timeout_s
     last_code = None
-    boot_timeout_s = 240
     while time.time() < deadline:
-        if not header_shown and (time.time() - start_wait > boot_timeout_s):
-            raise TimeoutError(
-                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
-            )
         try:
             r = requests.get(nextjs_url, timeout=10)
             last_code = r.status_code
@@ -723,12 +718,7 @@ def stream_runtime_logs_until_done(backend_url: str, start_cursor: int = 0, max_
     print(" LIVE RUNTIME VEHICLE COUNTING LOG STREAM", flush=True)
     print("=" * 78, flush=True)
 
-    boot_timeout_s = 240
     while time.time() < deadline:
-        if not header_shown and (time.time() - start_wait > boot_timeout_s):
-            raise TimeoutError(
-                f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
-            )
         try:
             r = requests.get(f"{backend_url}/api/logs", params={"since": cursor, "limit": 500}, timeout=20)
             if r.status_code == 200:
