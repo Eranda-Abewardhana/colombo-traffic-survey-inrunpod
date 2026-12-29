@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """
-RunPod CI/CD Pipeline Orchestrator for 6-Category Vehicle Counter + Next.js Live UI.
+RunPod CI/CD Deployment & Live Build-Log Orchestrator for 6-Category Vehicle Counter + Next.js UI.
 
-Responsibilities:
-1. Provisions an on-demand RunPod GPU Pod (via RunPod REST API v2 with GraphQL fallback)
-   across preferred GPU types, OR attaches to an existing RUNPOD_POD_ID.
-2. Passes all GitHub Secrets (MODEL_LINK, VIDEO_LINKS, PER_VIDEO_CONFIG, HF_TOKEN, etc.)
-   securely into the Pod runtime environment — never logging raw secrets.
-3. Bootstraps the repository at exact commit SHA (supports private & public GitHub repos,
-   pre-built Docker images, or local SSH tar upload) and launches BOTH:
-     - Customizable Next.js Frontend UI  -> https://<pod_id>-3000.proxy.runpod.net
-     - FastAPI GPU Engine & Log Streamer -> https://<pod_id>-8000.proxy.runpod.net
-4. Streams 100% of real-time process logs (hardware, model/video download, CLIP check,
-   per-video progress, completed 15-min interval tables, final survey summary) to CI/CD stdout.
-5. Downloads all generated results (CSVs, TXTs, events, survey_summary.csv, preview MP4s,
-   review_van_freight.zip, process.log) into ./cicd_artifacts/ for GitHub Actions upload.
-6. Writes rich Markdown links & summary tables to $GITHUB_STEP_SUMMARY.
-7. Reliably terminates or stops the RunPod Pod on completion, failure, or cancellation.
+Modes (DEPLOYMENT_MODE env / --mode):
+1. deploy_live (DEFAULT):
+   - Provisions an on-demand RunPod GPU Pod (or updates/restarts existing RUNPOD_POD_ID).
+   - Streams 100% of live container building logs (git clone, GPU check, apt, Node.js,
+     pip install, npm install, next build) in real time from port 8000.
+   - Streams FastAPI startup, YOLO26n .pt model download & class verification, and CLIP warmup
+     until the GPU engine reaches phase='ready' (model_ready=True).
+   - Verifies BOTH Backend API (:8000) and Next.js Frontend UI (:3000) return HTTP 200 OK.
+   - FINALLY prints the live Backend URL & Frontend URL at the end of the CI/CD log +
+     GitHub Actions Step Summary, leaving the deployed RunPod services running!
+   - If the build or startup FAILS, automatically terminates the failed Pod so zero credits leak.
+
+2. deploy_and_attach:
+   - Performs full deployment + build log streaming above, then stays attached streaming live
+     vehicle-counting logs until 'Finish CI' is clicked in the Next.js UI (or session timeout),
+     downloads all History CSV/MP4/ZIP artifacts to GitHub Actions, and cleans up the Pod.
+
+3. terminate_pod:
+   - Terminates or stops a specified RUNPOD_POD_ID (or active state file).
 """
 
 from __future__ import annotations
@@ -53,7 +57,6 @@ DEFAULT_GPU_FALLBACKS = [
     "NVIDIA GeForce RTX 3090",
 ]
 
-# Environment keys forwarded from GitHub Secrets / CI env into the RunPod GPU container
 FORWARDED_ENV_KEYS = [
     "MODEL_LINK",
     "MODEL_FILE",
@@ -62,6 +65,7 @@ FORWARDED_ENV_KEYS = [
     "PER_VIDEO_CONFIG",
     "DEFAULT_LINE",
     "DEFAULT_INBOUND",
+    "DEFAULT_COUNT_MODE",
     "ARROW_GOES_TO",
     "CUSTOM_INBOUND_LABEL",
     "CUSTOM_OUTBOUND_LABEL",
@@ -115,6 +119,13 @@ def gh_notice(title: str, msg: str) -> None:
         print(f"::notice title={title}::{clean}", flush=True)
 
 
+def set_gh_output(key: str, val: str) -> None:
+    out_file = os.environ.get("GITHUB_OUTPUT")
+    if out_file:
+        with open(out_file, "a", encoding="utf-8") as fp:
+            fp.write(f"{key}={val}\n")
+
+
 def append_step_summary(markdown: str) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
@@ -160,13 +171,12 @@ class RunPodClient:
         env: Dict[str, str],
         docker_start_cmd: Optional[str] = None,
     ) -> Tuple[str, str]:
-        """Tries each preferred GPU SKU until RunPod allocates a Pod. Returns (pod_id, allocated_gpu)."""
         last_err = "No GPU types provided"
         clouds = ["SECURE", "COMMUNITY"] if cloud_type.upper() == "ALL" else [cloud_type.upper()]
 
         for gpu_id in gpu_types:
             for cloud in clouds:
-                # 1. Try RunPod REST API v2
+                # 1. RunPod REST API v2
                 try:
                     v2_payload: Dict[str, Any] = {
                         "name": name,
@@ -192,7 +202,7 @@ class RunPodClient:
                 except Exception as exc:
                     last_err = str(exc)
 
-                # 2. Fallback to GraphQL podFindAndDeployOnDemand
+                # 2. Fallback GraphQL podFindAndDeployOnDemand
                 try:
                     gql_query = """
                     mutation DeployPod($input: PodFindAndDeployOnDemandInput!) {
@@ -228,7 +238,6 @@ class RunPodClient:
         raise RuntimeError(f"Could not allocate any RunPod GPU Pod from {gpu_types}. Last error: {last_err}")
 
     def get_pod(self, pod_id: str) -> Dict[str, Any]:
-        # Try REST v2 first
         try:
             r = self.session.get(f"{REST_V2_BASE}/pods/{pod_id}", timeout=30)
             if r.status_code == 200:
@@ -237,7 +246,6 @@ class RunPodClient:
         except Exception:
             pass
 
-        # Fallback GraphQL
         gql = """
         query GetPod($podId: String!) {
           pod(input: { podId: $podId }) {
@@ -259,6 +267,20 @@ class RunPodClient:
         """
         data = self._graphql(gql, {"podId": pod_id})
         return data.get("pod") or {}
+
+    def restart_or_start_pod(self, pod_id: str) -> None:
+        info = self.get_pod(pod_id)
+        status = str(info.get("status") or info.get("desiredStatus") or "").upper()
+        if status == "RUNNING":
+            try:
+                r = self.session.post(f"{REST_V2_BASE}/pods/{pod_id}/action", json={"action": "restart"}, timeout=30)
+                if r.status_code in (200, 202):
+                    return
+            except Exception:
+                pass
+            self.stop_pod(pod_id)
+            time.sleep(4)
+        self.start_pod(pod_id)
 
     def start_pod(self, pod_id: str) -> None:
         try:
@@ -294,16 +316,16 @@ class RunPodClient:
         self._graphql("mutation Term($podId: String!) { podTerminate(input: { podId: $podId }) }", {"podId": pod_id})
 
 
-def build_pod_env() -> Dict[str, str]:
+def build_pod_env(mode: str) -> Dict[str, str]:
     has_initial_videos = bool(os.environ.get("VIDEO_LINKS", "").strip())
-    batch_auto_exit = os.environ.get("BATCH_EXIT_ON_FINISH", "true" if has_initial_videos else "false")
+    batch_auto_exit = "true" if (mode == "deploy_and_attach" and has_initial_videos) else "false"
     env: Dict[str, str] = {
         "PYTHONUNBUFFERED": "1",
         "BACKEND_PORT": "8000",
         "FRONTEND_PORT": "3000",
         "ENABLE_NEXTJS_UI": "true",
         "AUTO_START": os.environ.get("AUTO_START", "true" if has_initial_videos else "false"),
-        "BATCH_EXIT_ON_FINISH": batch_auto_exit,
+        "BATCH_EXIT_ON_FINISH": os.environ.get("BATCH_EXIT_ON_FINISH", batch_auto_exit),
     }
     for k in FORWARDED_ENV_KEYS:
         val = os.environ.get(k)
@@ -313,10 +335,8 @@ def build_pod_env() -> Dict[str, str]:
 
 
 def build_git_bootstrap_cmd() -> Optional[str]:
-    """Builds a self-contained container startup command when running from a GitHub repo."""
     custom_image = os.environ.get("RUNPOD_IMAGE", "").strip()
     if custom_image:
-        # Custom Dockerfile already has /app/scripts/runpod_bootstrap.sh as CMD
         return None
 
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
@@ -343,7 +363,7 @@ def build_git_bootstrap_cmd() -> Optional[str]:
         f"git clone {shlex.quote(git_url)} /workspace/app && "
         "cd /workspace/app && "
         f"{checkout_part}"
-        "chmod +x scripts/runpod_bootstrap.sh && "
+        "chmod +x scripts/runpod_bootstrap.sh scripts/bootstrap_log_server.py && "
         "WORK_DIR=/workspace/outputs exec ./scripts/runpod_bootstrap.sh"
         "'"
     )
@@ -352,10 +372,7 @@ def build_git_bootstrap_cmd() -> Optional[str]:
 
 def generate_ephemeral_ssh_key(tmp_dir: Path) -> Tuple[Path, str]:
     key_path = tmp_dir / "id_ed25519"
-    subprocess.run(
-        ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_path), "-q"],
-        check=True,
-    )
+    subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_path), "-q"], check=True)
     pub_key = (tmp_dir / "id_ed25519.pub").read_text(encoding="utf-8").strip()
     return key_path, pub_key
 
@@ -369,7 +386,6 @@ def extract_direct_ssh(pod_info: Dict[str, Any]) -> Optional[Tuple[str, int]]:
 
 
 def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env: Dict[str, str]) -> None:
-    """Used when running scripts/runpod_cicd.py locally without a GitHub repository URL."""
     repo_root = Path(__file__).resolve().parent.parent
     buf = io.BytesIO()
     exclude = {".git", "node_modules", ".next", "outputs", "tmp", "cicd_artifacts", "__pycache__"}
@@ -399,7 +415,7 @@ def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env:
         "UserKnownHostsFile=/dev/null",
         f"root@{ip}",
     ]
-    log("SSH", f"Uploading local workspace ({len(archive_bytes) / 1024:.1f} KB) to root@{ip}:{port}...")
+    log("SSH", f"Uploading workspace ({len(archive_bytes) / 1024:.1f} KB) to root@{ip}:{port}...")
     subprocess.run(
         ssh_base + ["mkdir -p /workspace/app /workspace/outputs && tar -xzf - -C /workspace/app"],
         input=archive_bytes,
@@ -413,34 +429,103 @@ def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env:
     subprocess.run(ssh_base + [launch_cmd], check=True)
 
 
-def wait_for_backend_ready(backend_url: str, timeout_s: int = 900) -> None:
-    log("WAIT", f"Waiting for RunPod GPU Backend & Next.js UI boot on {backend_url} ...")
+def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> int:
+    """
+    Streams 100% of live RunPod building logs (pip install, npm install, next build) from
+    bootstrap_log_server.py AND FastAPI GPU model initialization logs until phase='ready'/'running'.
+    Returns the FastAPI log cursor seq reached.
+    """
+    log("BUILD", f"Connecting to RunPod build stream on {backend_url} ...")
     deadline = time.time() + timeout_s
-    last_status_code = None
+    boot_offset = 0
+    printed_boot_stream = False
+    api_cursor = 0
+    header_shown = False
+
     while time.time() < deadline:
         try:
-            r = requests.get(f"{backend_url}/api/health", timeout=10)
-            last_status_code = r.status_code
+            hr = requests.get(f"{backend_url}/api/health", timeout=10)
+            if hr.status_code == 200:
+                hdata = hr.json()
+                if not header_shown:
+                    print("\n" + "=" * 78, flush=True)
+                    print(" LIVE RUNPOD CONTAINER BUILD & MODEL INITIALIZATION LOGS", flush=True)
+                    print("=" * 78, flush=True)
+                    header_shown = True
+
+                # Phase 1: Early Bootstrap Build Server (apt, Node.js, pip install, npm install, next build)
+                if hdata.get("bootstrap_only"):
+                    br = requests.get(
+                        f"{backend_url}/api/bootstrap-logs",
+                        params={"offset": boot_offset},
+                        timeout=15,
+                    )
+                    if br.status_code == 200:
+                        bdata = br.json()
+                        chunk = bdata.get("chunk") or ""
+                        if chunk:
+                            sys.stdout.write(chunk)
+                            if not chunk.endswith("\n"):
+                                sys.stdout.write("\n")
+                            sys.stdout.flush()
+                            printed_boot_stream = True
+                        boot_offset = int(bdata.get("offset", boot_offset))
+                    time.sleep(1.5)
+                    continue
+
+                # Phase 2: FastAPI GPU Engine is now online on port 8000!
+                lr = requests.get(
+                    f"{backend_url}/api/logs",
+                    params={"since": api_cursor, "limit": 500},
+                    timeout=15,
+                )
+                if lr.status_code == 200:
+                    ldata = lr.json()
+                    for entry in ldata.get("entries") or []:
+                        api_cursor = max(api_cursor, int(entry.get("seq", api_cursor)))
+                        # Avoid re-printing early bootstrap lines that were already streamed live
+                        if printed_boot_stream and entry.get("tag") == "BOOTSTRAP":
+                            continue
+                        print(entry.get("formatted") or entry.get("message", ""), flush=True)
+
+                phase = hdata.get("phase")
+                if phase == "failed":
+                    raise RuntimeError(f"Backend startup failed: {hdata.get('error')}")
+                if hdata.get("model_ready") and phase in ("ready", "running", "completed"):
+                    print("=" * 78 + "\n", flush=True)
+                    log("READY", f"FastAPI GPU Engine & YOLO26n Model are ONLINE (phase={phase}, GPUs={hdata.get('num_gpus')})!")
+                    return api_cursor
+        except requests.RequestException:
+            pass
+        time.sleep(2.5)
+
+    raise TimeoutError(f"Timed out after {timeout_s}s waiting for RunPod build & GPU model initialization.")
+
+
+def wait_for_frontend_ready(nextjs_url: str, timeout_s: int = 180) -> None:
+    log("FRONTEND", f"Verifying Next.js Frontend UI health at {nextjs_url} ...")
+    deadline = time.time() + timeout_s
+    last_code = None
+    while time.time() < deadline:
+        try:
+            r = requests.get(nextjs_url, timeout=10)
+            last_code = r.status_code
             if r.status_code == 200:
-                data = r.json()
-                log("READY", f"Backend API is ONLINE! Phase={data.get('phase')} | GPUs={data.get('num_gpus')}")
+                log("FRONTEND", "Next.js Yellow/Black/White Frontend UI is LIVE (HTTP 200 OK)!")
                 return
         except requests.RequestException:
             pass
-        time.sleep(5)
-    raise TimeoutError(
-        f"Timed out after {timeout_s}s waiting for {backend_url}/api/health (last HTTP status: {last_status_code})."
-    )
+        time.sleep(3)
+    raise TimeoutError(f"Next.js Frontend at {nextjs_url} did not return HTTP 200 within {timeout_s}s (last={last_code}).")
 
 
-def stream_pipeline_logs_until_done(backend_url: str, max_runtime_min: int = 360) -> Dict[str, Any]:
-    """Polls /api/logs incrementally and prints every single log line in real time to CI/CD console."""
-    cursor = 0
+def stream_runtime_logs_until_done(backend_url: str, start_cursor: int = 0, max_runtime_min: int = 180) -> Dict[str, Any]:
+    cursor = start_cursor
     deadline = time.time() + max_runtime_min * 60
     consecutive_errors = 0
 
     print("\n" + "=" * 78, flush=True)
-    print(" LIVE RUNPOD GPU PROCESS LOG STREAM", flush=True)
+    print(" LIVE RUNTIME VEHICLE COUNTING LOG STREAM", flush=True)
     print("=" * 78, flush=True)
 
     while time.time() < deadline:
@@ -449,13 +534,11 @@ def stream_pipeline_logs_until_done(backend_url: str, max_runtime_min: int = 360
             if r.status_code == 200:
                 consecutive_errors = 0
                 payload = r.json()
-                entries = payload.get("entries") or []
-                for entry in entries:
+                for entry in payload.get("entries") or []:
                     print(entry.get("formatted") or entry.get("message", ""), flush=True)
                     cursor = max(cursor, int(entry.get("seq", cursor)))
 
                 if payload.get("finished_all"):
-                    # Drain any trailing lines once more
                     r_tail = requests.get(f"{backend_url}/api/logs", params={"since": cursor, "limit": 500}, timeout=15)
                     if r_tail.status_code == 200:
                         for entry in r_tail.json().get("entries") or []:
@@ -473,95 +556,61 @@ def stream_pipeline_logs_until_done(backend_url: str, max_runtime_min: int = 360
             raise RuntimeError("Lost connection to RunPod Backend API for more than 3 minutes.")
         time.sleep(2.5)
 
-    raise TimeoutError(f"Pipeline exceeded maximum runtime of {max_runtime_min} minutes.")
+    raise TimeoutError(f"Interactive session exceeded maximum runtime of {max_runtime_min} minutes.")
 
 
-def download_results_and_write_summary(
-    backend_url: str,
-    nextjs_url: str,
+def print_final_deployment_urls(pod_id: str, gpu_used: str, nextjs_url: str, backend_url: str, kept_live: bool) -> None:
+    status_line = "LIVE & RUNNING ON RUNPOD" if kept_live else "SESSION COMPLETED"
+    print("\n" + "=" * 78, flush=True)
+    print(f"  RUNPOD DEPLOYMENT SUMMARY — {status_line}", flush=True)
+    print("-" * 78, flush=True)
+    print(f"  RUNPOD POD ID        : {pod_id} ({gpu_used})", flush=True)
+    print(f"  FRONTEND URL (UI)    : {nextjs_url}", flush=True)
+    print(f"  BACKEND URL (API)    : {backend_url}", flush=True)
+    print(f"  BACKEND SWAGGER DOCS : {backend_url}/docs", flush=True)
+    print("=" * 78 + "\n", flush=True)
+
+    set_gh_output("pod_id", pod_id)
+    set_gh_output("frontend_url", nextjs_url)
+    set_gh_output("backend_url", backend_url)
+
+    gh_notice(
+        "RunPod Deployment Ready — Frontend & Backend URLs",
+        f"Frontend UI: {nextjs_url} | Backend API: {backend_url} | Pod ID: {pod_id} ({gpu_used})",
+    )
+
+
+def write_deployment_step_summary(
     pod_id: str,
     gpu_used: str,
-    include_previews: bool = True,
+    nextjs_url: str,
+    backend_url: str,
+    kept_live: bool,
+    extracted_files: Optional[List[str]] = None,
+    report_data: Optional[Dict[str, Any]] = None,
+    history_items: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
-    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    zip_url = f"{backend_url}/api/download_all.zip"
-    params = {
-        "include_previews": "true" if include_previews else "false",
-        "include_review": "true",
-    }
-    log("ARTIFACT", f"Downloading all CSVs, summaries, logs, and previews from {zip_url} ...")
-    with requests.get(zip_url, params=params, stream=True, timeout=300) as r:
-        r.raise_for_status()
-        zip_dest = ARTIFACTS_DIR / "vehicle_counts_results.zip"
-        with open(zip_dest, "wb") as fp:
-            for chunk in r.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    fp.write(chunk)
-
-    with zipfile.ZipFile(zip_dest, "r") as zf:
-        zf.extractall(ARTIFACTS_DIR)
-        extracted = sorted(zf.namelist())
-    log("ARTIFACT", f"Downloaded & extracted {len(extracted)} output file(s) to {ARTIFACTS_DIR}: {', '.join(extracted)}")
-
-    # Build GitHub Actions Step Summary Markdown
-    report_data: Dict[str, Any] = {}
-    history_items: List[Dict[str, Any]] = []
-    try:
-        res_r = requests.get(f"{backend_url}/api/results", timeout=20)
-        if res_r.status_code == 200:
-            res_json = res_r.json()
-            report_data = res_json.get("report") or {}
-            history_items = res_json.get("history") or []
-    except Exception:
-        pass
-
+    state_badge = "LIVE & ONLINE" if kept_live else "COMPLETED"
     md_lines = [
-        "## RunPod GPU 6-Category Vehicle Counter — Run Summary",
+        f"## RunPod GPU Deployment Summary ({state_badge})",
         "",
-        "| Resource | Value |",
+        "| Service / Resource | Live URL / Value |",
         "| :--- | :--- |",
+        f"| **Frontend URL (Next.js Yellow/Black/White UI)** | **[{nextjs_url}]({nextjs_url})** |",
+        f"| **Backend URL (FastAPI GPU Engine)** | **[{backend_url}]({backend_url})** |",
+        f"| **Backend Interactive API Docs** | [{backend_url}/docs]({backend_url}/docs) |",
         f"| **RunPod Pod ID** | `{pod_id}` |",
         f"| **Allocated GPU** | `{gpu_used}` |",
-        f"| **Customizable Next.js Frontend UI** | [{nextjs_url}]({nextjs_url}) |",
-        f"| **FastAPI Telemetry & Docs** | [{backend_url}/docs]({backend_url}/docs) |",
         "",
     ]
 
-    survey_rows = report_data.get("survey_summary") or []
-    if survey_rows:
-        in_hdr = report_data.get("inbound_header", "INBOUND")
-        out_hdr = report_data.get("outbound_header", "OUTBOUND")
+    if kept_live:
         md_lines.extend(
             [
-                "### Classified Survey Summary (All Videos)",
+                "> **Next Step:** Open the **Frontend URL** above to paste your traffic video URLs, choose **Inbound Only / Outbound Only / Both**, inspect or drag the auto-detected **Yellow Counting Line**, and watch zero-delay live counting & replay history.",
                 "",
-                f"| Vehicle Category | {in_hdr} | {out_hdr} | Both Directions |",
-                "| :--- | ---: | ---: | ---: |",
             ]
         )
-        for row in survey_rows:
-            bold = "**" if row["category"] == "Total" else ""
-            md_lines.append(
-                f"| {bold}{row['label']}{bold} | {bold}{row['inbound']}{bold} | {bold}{row['outbound']}{bold} | {bold}{row['both']}{bold} |"
-            )
-        md_lines.append("")
-
-    pv_rows = report_data.get("per_video_totals") or []
-    if pv_rows:
-        md_lines.extend(
-            [
-                "### Per-Video Directional Totals",
-                "",
-                "| Video # | Direction | Car | Van | Motorbike | Three-wheel | Bus | Freight | Total |",
-                "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-            ]
-        )
-        for r in pv_rows:
-            md_lines.append(
-                f"| Video {r.get('video')} | {r.get('direction')} | {r.get('Car', 0)} | {r.get('Van', 0)} | "
-                f"{r.get('Motorbike', 0)} | {r.get('Three-wheel', 0)} | {r.get('Bus', 0)} | {r.get('Freight', 0)} | **{r.get('Total', 0)}** |"
-            )
-        md_lines.append("")
 
     if history_items:
         md_lines.extend(
@@ -582,20 +631,74 @@ def download_results_and_write_summary(
             )
         md_lines.append("")
 
-    md_lines.append("### Saved Output Artifacts")
-    for fname in extracted:
-        md_lines.append(f"- `{fname}`")
+    survey_rows = (report_data or {}).get("survey_summary") or []
+    if survey_rows:
+        in_hdr = (report_data or {}).get("inbound_header", "INBOUND")
+        out_hdr = (report_data or {}).get("outbound_header", "OUTBOUND")
+        md_lines.extend(
+            [
+                "### Classified Survey Summary",
+                "",
+                f"| Vehicle Category | {in_hdr} | {out_hdr} | Both Directions |",
+                "| :--- | ---: | ---: | ---: |",
+            ]
+        )
+        for row in survey_rows:
+            bold = "**" if row["category"] == "Total" else ""
+            md_lines.append(
+                f"| {bold}{row['label']}{bold} | {bold}{row['inbound']}{bold} | {bold}{row['outbound']}{bold} | {bold}{row['both']}{bold} |"
+            )
+        md_lines.append("")
+
+    if extracted_files:
+        md_lines.append("### Exported Artifacts")
+        for fname in extracted_files:
+            md_lines.append(f"- `{fname}`")
 
     append_step_summary("\n".join(md_lines))
 
 
-def save_active_pod_state(pod_id: str, created_by_ci: bool, cleanup_action: str) -> None:
+def download_results(backend_url: str, include_previews: bool = True) -> Tuple[List[str], Dict[str, Any], List[Dict[str, Any]]]:
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    zip_url = f"{backend_url}/api/download_all.zip"
+    params = {
+        "include_previews": "true" if include_previews else "false",
+        "include_review": "true",
+    }
+    log("ARTIFACT", f"Downloading outputs, logs, and history archives from {zip_url} ...")
+    with requests.get(zip_url, params=params, stream=True, timeout=300) as r:
+        r.raise_for_status()
+        zip_dest = ARTIFACTS_DIR / "vehicle_counts_results.zip"
+        with open(zip_dest, "wb") as fp:
+            for chunk in r.iter_content(chunk_size=1024 * 256):
+                if chunk:
+                    fp.write(chunk)
+
+    with zipfile.ZipFile(zip_dest, "r") as zf:
+        zf.extractall(ARTIFACTS_DIR)
+        extracted = sorted(zf.namelist())
+
+    report_data: Dict[str, Any] = {}
+    history_items: List[Dict[str, Any]] = []
+    try:
+        res_r = requests.get(f"{backend_url}/api/results", timeout=20)
+        if res_r.status_code == 200:
+            rj = res_r.json()
+            report_data = rj.get("report") or {}
+            history_items = rj.get("history") or []
+    except Exception:
+        pass
+    return extracted, report_data, history_items
+
+
+def save_active_pod_state(pod_id: str, created_by_ci: bool, cleanup_action: str, deployed_keep_live: bool = False) -> None:
     STATE_FILE.write_text(
         json.dumps(
             {
                 "pod_id": pod_id,
                 "created_by_ci": created_by_ci,
                 "cleanup_action": cleanup_action,
+                "deployed_keep_live": deployed_keep_live,
             },
             indent=2,
         ),
@@ -611,6 +714,11 @@ def perform_cleanup_from_state(client: RunPodClient) -> None:
     except Exception:
         return
 
+    if state.get("deployed_keep_live"):
+        log("LIVE", f"RunPod Pod {state.get('pod_id')} is deployed & active — leaving online as requested.")
+        STATE_FILE.unlink(missing_ok=True)
+        return
+
     pod_id = state.get("pod_id")
     created_by_ci = bool(state.get("created_by_ci"))
     action = str(state.get("cleanup_action") or "terminate").lower()
@@ -618,12 +726,11 @@ def perform_cleanup_from_state(client: RunPodClient) -> None:
         return
 
     if not created_by_ci and action == "terminate":
-        # Protect pre-existing user pods from accidental deletion unless explicitly requested
         action = os.environ.get("EXISTING_POD_CLEANUP_ACTION", "keep").lower()
 
     try:
         if action == "terminate":
-            log("CLEANUP", f"Terminating on-demand RunPod Pod {pod_id} so zero GPU credits are wasted...")
+            log("CLEANUP", f"Terminating RunPod Pod {pod_id}...")
             client.terminate_pod(pod_id)
             log("CLEANUP", f"Pod {pod_id} terminated.")
         elif action == "stop":
@@ -631,14 +738,14 @@ def perform_cleanup_from_state(client: RunPodClient) -> None:
             client.stop_pod(pod_id)
             log("CLEANUP", f"Pod {pod_id} stopped.")
         else:
-            log("CLEANUP", f"Leaving RunPod Pod {pod_id} running (cleanup_action='{action}').")
+            log("CLEANUP", f"Leaving RunPod Pod {pod_id} running (action='{action}').")
     except Exception as exc:
-        log("WARN", f"Cleanup API warning for Pod {pod_id}: {exc}")
+        log("WARN", f"Cleanup warning for Pod {pod_id}: {exc}")
     finally:
         STATE_FILE.unlink(missing_ok=True)
 
 
-def run_orchestrator(cleanup_only: bool = False) -> int:
+def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None) -> int:
     api_key = os.environ.get("RUNPOD_API_KEY", "").strip()
     client = RunPodClient(api_key)
 
@@ -646,23 +753,31 @@ def run_orchestrator(cleanup_only: bool = False) -> int:
         perform_cleanup_from_state(client)
         return 0
 
-    # Validate required secrets early before spending GPU credits (VIDEO_LINKS is added via Next.js Frontend, NOT required as secret!)
+    mode = (cli_mode or os.environ.get("DEPLOYMENT_MODE", "deploy_live")).strip().lower() or "deploy_live"
+    existing_pod_id = os.environ.get("RUNPOD_POD_ID", "").strip()
+
+    if mode == "terminate_pod":
+        if not existing_pod_id:
+            raise ValueError("Set RUNPOD_POD_ID (via input or secret) to terminate a specific Pod.")
+        log("TEARDOWN", f"Terminating RunPod Pod {existing_pod_id}...")
+        client.terminate_pod(existing_pod_id)
+        log("TEARDOWN", f"Pod {existing_pod_id} terminated successfully.")
+        return 0
+
     if not os.environ.get("MODEL_LINK", "").strip():
         raise ValueError("MODEL_LINK secret is empty! Add MODEL_LINK to GitHub Secrets.")
 
     session_max_min = int(float(os.environ.get("SESSION_MAX_MIN", "180") or "180"))
     cleanup_action = os.environ.get("RUNPOD_CLEANUP_ACTION", "terminate").strip().lower() or "terminate"
-    keep_alive_min = float(os.environ.get("KEEP_ALIVE_MIN", "0") or "0")
     include_previews = os.environ.get("DOWNLOAD_PREVIEWS", "true").strip().lower() in ("1", "true", "yes")
 
-    existing_pod_id = os.environ.get("RUNPOD_POD_ID", "").strip()
     gpu_types_raw = os.environ.get("RUNPOD_GPU_TYPES", "") or os.environ.get("RUNPOD_GPU_TYPE", "")
     gpu_types = [g.strip() for g in gpu_types_raw.split(",") if g.strip()] or list(DEFAULT_GPU_FALLBACKS)
     cloud_type = os.environ.get("RUNPOD_CLOUD_TYPE", "ALL").strip() or "ALL"
     disk_gb = int(os.environ.get("RUNPOD_DISK_GB", "60") or "60")
     image = os.environ.get("RUNPOD_IMAGE", "").strip() or DEFAULT_PYTORCH_IMAGE
 
-    pod_env = build_pod_env()
+    pod_env = build_pod_env(mode)
     docker_cmd = build_git_bootstrap_cmd()
 
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -677,7 +792,7 @@ def run_orchestrator(cleanup_only: bool = False) -> int:
                 ssh_key_path = None
 
         def _handle_sig(signum: int, _frame: Any) -> None:
-            log("SIGNAL", f"Received signal {signum} — cleaning up RunPod Pod...")
+            log("SIGNAL", f"Received signal {signum} — running Pod cleanup check...")
             perform_cleanup_from_state(client)
             sys.exit(130)
 
@@ -688,13 +803,13 @@ def run_orchestrator(cleanup_only: bool = False) -> int:
         allocated_gpu = "Existing Pod"
         if existing_pod_id:
             pod_id = existing_pod_id
-            log("POD", f"Using existing RunPod Pod: {pod_id}")
-            client.start_pod(pod_id)
-            save_active_pod_state(pod_id, created_by_ci=False, cleanup_action=cleanup_action)
+            log("DEPLOY", f"Deploying latest commit onto existing RunPod Pod: {pod_id}")
+            client.restart_or_start_pod(pod_id)
+            save_active_pod_state(pod_id, created_by_ci=False, cleanup_action="keep", deployed_keep_live=True)
         else:
             run_num = os.environ.get("GITHUB_RUN_NUMBER", str(int(time.time()) % 10000))
-            pod_name = f"vehicle-counter-ci-{run_num}"
-            log("PROVISION", f"Requesting on-demand RunPod GPU Pod (candidates: {gpu_types}, disk: {disk_gb}GB)...")
+            pod_name = f"colombo-traffic-survey-{run_num}"
+            log("DEPLOY", f"Provisioning RunPod GPU Pod '{pod_name}' (candidates: {gpu_types}, disk: {disk_gb}GB)...")
             pod_id, allocated_gpu = client.create_on_demand_pod(
                 name=pod_name,
                 image=image,
@@ -706,27 +821,14 @@ def run_orchestrator(cleanup_only: bool = False) -> int:
                 docker_start_cmd=docker_cmd,
             )
             created_by_ci = True
-            save_active_pod_state(pod_id, created_by_ci=True, cleanup_action=cleanup_action)
-            log("PROVISION", f"Allocated RunPod Pod ID: {pod_id} on {allocated_gpu}")
+            # Until build & health checks succeed, mark deployed_keep_live=False so failed deploys auto-clean!
+            save_active_pod_state(pod_id, created_by_ci=True, cleanup_action="terminate", deployed_keep_live=False)
+            log("DEPLOY", f"Allocated RunPod Pod ID: {pod_id} on {allocated_gpu}")
 
         nextjs_url = f"https://{pod_id}-3000.proxy.runpod.net"
         backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
 
-        print("\n" + "*" * 78, flush=True)
-        print(f"  RUNPOD POD ID              : {pod_id} ({allocated_gpu})", flush=True)
-        print(f"  NEXT.JS FRONTEND UI        : {nextjs_url}", flush=True)
-        print(f"  ADD VIDEO URLS IN UI       : Open {nextjs_url} -> Paste Video URLs & Select Direction Mode", flush=True)
-        print(f"  FINISH & EXPORT TO CI/CD   : Click 'Finish Session' in Next.js UI when done (max {session_max_min}m)", flush=True)
-        print(f"  FASTAPI TELEMETRY & DOCS   : {backend_url}/docs", flush=True)
-        print("*" * 78 + "\n", flush=True)
-
-        gh_notice(
-            "Live Customizable Next.js Dashboard Ready",
-            f"Open Next.js Live UI: {nextjs_url} | Pod ID: {pod_id} ({allocated_gpu})",
-        )
-
         try:
-            # If running locally without GitHub repo URL or custom Docker image, upload workspace via SSH
             if need_local_ssh and ssh_key_path is not None:
                 log("SSH", "Waiting for direct SSH port allocation on Pod...")
                 ssh_target = None
@@ -740,47 +842,98 @@ def run_orchestrator(cleanup_only: bool = False) -> int:
                     raise RuntimeError("Direct SSH port was not exposed; push to GitHub or set GIT_REPO_URL / RUNPOD_IMAGE.")
                 upload_local_workspace_over_ssh(ssh_target[0], ssh_target[1], ssh_key_path, pod_env)
 
-            # Wait for FastAPI + Next.js bootstrap & stream full real-time process logs
-            wait_for_backend_ready(backend_url, timeout_s=900)
-            final_state = stream_pipeline_logs_until_done(backend_url, max_runtime_min=session_max_min)
+            # 1. Stream ALL live container building logs + YOLO26n/CLIP startup logs
+            api_cursor = stream_build_and_startup_logs(backend_url, timeout_s=1200)
 
-            # Always download outputs & write Step Summary even if partial
-            download_results_and_write_summary(
-                backend_url=backend_url,
-                nextjs_url=nextjs_url,
+            # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
+            wait_for_frontend_ready(nextjs_url, timeout_s=180)
+
+            # 3A. DEFAULT MODE (deploy_live): Keep deployed services running & finally print Backend + Frontend URLs!
+            if mode == "deploy_live":
+                save_active_pod_state(
+                    pod_id,
+                    created_by_ci=created_by_ci,
+                    cleanup_action="keep",
+                    deployed_keep_live=True,
+                )
+                # Save build log artifact for GitHub Actions history
+                ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+                try:
+                    raw_log = requests.get(f"{backend_url}/api/logs/raw", timeout=20).text
+                    (ARTIFACTS_DIR / "deployment_build.log").write_text(raw_log, encoding="utf-8")
+                except Exception:
+                    pass
+
+                write_deployment_step_summary(
+                    pod_id=pod_id,
+                    gpu_used=allocated_gpu,
+                    nextjs_url=nextjs_url,
+                    backend_url=backend_url,
+                    kept_live=True,
+                )
+                print_final_deployment_urls(
+                    pod_id=pod_id,
+                    gpu_used=allocated_gpu,
+                    nextjs_url=nextjs_url,
+                    backend_url=backend_url,
+                    kept_live=True,
+                )
+                return 0
+
+            # 3B. ATTACHED SESSION MODE (deploy_and_attach): Stream runtime logs until Finish CI, export artifacts & cleanup
+            save_active_pod_state(
+                pod_id,
+                created_by_ci=created_by_ci,
+                cleanup_action=cleanup_action,
+                deployed_keep_live=False,
+            )
+            print_final_deployment_urls(
                 pod_id=pod_id,
                 gpu_used=allocated_gpu,
+                nextjs_url=nextjs_url,
+                backend_url=backend_url,
+                kept_live=True,
+            )
+            final_state = stream_runtime_logs_until_done(
+                backend_url,
+                start_cursor=api_cursor,
+                max_runtime_min=session_max_min,
+            )
+            extracted, report_data, history_items = download_results(
+                backend_url,
                 include_previews=include_previews,
             )
-
+            write_deployment_step_summary(
+                pod_id=pod_id,
+                gpu_used=allocated_gpu,
+                nextjs_url=nextjs_url,
+                backend_url=backend_url,
+                kept_live=(cleanup_action == "keep"),
+                extracted_files=extracted,
+                report_data=report_data,
+                history_items=history_items,
+            )
+            print_final_deployment_urls(
+                pod_id=pod_id,
+                gpu_used=allocated_gpu,
+                nextjs_url=nextjs_url,
+                backend_url=backend_url,
+                kept_live=(cleanup_action == "keep"),
+            )
             if final_state.get("phase") == "failed" or final_state.get("error"):
-                log("ERROR", f"Pipeline reported error: {final_state.get('error')}")
                 return 1
-
-            if keep_alive_min > 0:
-                log(
-                    "KEEPALIVE",
-                    f"Keeping Next.js Live UI ({nextjs_url}) online for {keep_alive_min:.1f} minutes as requested...",
-                )
-                time.sleep(keep_alive_min * 60.0)
-
-            log("SUCCESS", "Vehicle counting CI/CD pipeline completed successfully!")
             return 0
         finally:
-            if created_by_ci or existing_pod_id:
-                perform_cleanup_from_state(client)
+            perform_cleanup_from_state(client)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="RunPod CI/CD GPU Pipeline Orchestrator")
-    parser.add_argument(
-        "--cleanup-only",
-        action="store_true",
-        help="Emergency post-step cleanup: stops/terminates active Pod recorded in .runpod_active_pod.json",
-    )
+    parser = argparse.ArgumentParser(description="RunPod CI/CD Deployment & Live Build-Log Orchestrator")
+    parser.add_argument("--cleanup-only", action="store_true", help="Cleanup failed/finished Pod from state file")
+    parser.add_argument("--mode", default=None, help="deploy_live | deploy_and_attach | terminate_pod")
     args = parser.parse_args()
     try:
-        return run_orchestrator(cleanup_only=args.cleanup_only)
+        return run_orchestrator(cleanup_only=args.cleanup_only, cli_mode=args.mode)
     except Exception as exc:
         log("FATAL", str(exc))
         return 1

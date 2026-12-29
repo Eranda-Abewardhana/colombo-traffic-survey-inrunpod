@@ -11,30 +11,53 @@ BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 WORK_DIR="${WORK_DIR:-$APP_ROOT/outputs}"
 mkdir -p "$WORK_DIR"
+: > "$WORK_DIR/bootstrap.log"
 exec > >(tee -a "$WORK_DIR/bootstrap.log") 2>&1
 
+# Start early stdlib HTTP log server on BACKEND_PORT so CI/CD streams 100% of live build logs immediately!
+BOOT_SRV_PID=""
+if [ -f "$APP_ROOT/scripts/bootstrap_log_server.py" ]; then
+  python3 -u "$APP_ROOT/scripts/bootstrap_log_server.py" \
+    --host 0.0.0.0 \
+    --port "${BACKEND_PORT}" \
+    --log-file "$WORK_DIR/bootstrap.log" >/dev/null 2>&1 &
+  BOOT_SRV_PID="$!"
+fi
+
+stop_boot_server() {
+  if [ -n "$BOOT_SRV_PID" ] && kill -0 "$BOOT_SRV_PID" 2>/dev/null; then
+    kill "$BOOT_SRV_PID" 2>/dev/null || true
+    wait "$BOOT_SRV_PID" 2>/dev/null || true
+    BOOT_SRV_PID=""
+    sleep 0.4
+  fi
+}
+
 echo "======================================================================"
-echo " RunPod GPU 6-Category Vehicle Counter — Bootstrap Starting"
+echo " RunPod GPU 6-Category Vehicle Counter — Deployment & Build Starting"
 echo " Workspace : $APP_ROOT"
 echo " Outputs   : $WORK_DIR"
 echo " API Port  : $BACKEND_PORT  |  Next.js UI Port : $FRONTEND_PORT"
 echo "======================================================================"
 
 # 1. Log NVIDIA GPU hardware
+echo "[BUILD 1/6] Inspecting NVIDIA GPU hardware & CUDA drivers..."
 if command -v nvidia-smi >/dev/null 2>&1; then
-  echo "[BOOTSTRAP] NVIDIA GPU Inventory:"
   nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader || true
 else
-  echo "[BOOTSTRAP] WARNING: nvidia-smi not found (CPU mode)"
+  echo "[BUILD 1/6] WARNING: nvidia-smi not found (CPU mode)"
 fi
 
 # 2. Ensure FFmpeg & curl exist
+echo "[BUILD 2/6] Verifying system dependencies (ffmpeg, curl, ca-certificates)..."
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-  echo "[BOOTSTRAP] Installing system packages (ffmpeg, curl, ca-certificates)..."
-  apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg curl ca-certificates xz-utils >/dev/null
+  apt-get update && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates xz-utils
+else
+  echo "[BUILD 2/6] ffmpeg and curl already present."
 fi
 
 # 3. Ensure Node.js >= 20 is installed for Next.js 15
+echo "[BUILD 3/6] Verifying Node.js 20+ runtime for Next.js 15..."
 NEED_NODE=0
 if ! command -v node >/dev/null 2>&1; then
   NEED_NODE=1
@@ -47,18 +70,20 @@ fi
 
 if [ "$NEED_NODE" -eq 1 ]; then
   NODE_VER="v20.18.3"
-  echo "[BOOTSTRAP] Installing Node.js ${NODE_VER} binary into /usr/local..."
+  echo "[BUILD 3/6] Downloading & installing Node.js ${NODE_VER}..."
   curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-x64.tar.xz" \
     | tar -xJ -C /usr/local --strip-components=1
 fi
-echo "[BOOTSTRAP] Node.js $(node -v) | npm $(npm -v) | Python $(python3 --version)"
+echo "[BUILD 3/6] Runtime versions: Node $(node -v) | npm $(npm -v) | $(python3 --version)"
 
-# 4. Install Python dependencies (fast no-op if pre-installed in Docker image)
+# 4. Install Python dependencies (shows full pip build & wheel installation logs)
+echo "[BUILD 4/6] Installing Python GPU backend packages..."
 if [ ! -f "$APP_ROOT/.deps_installed" ] || [ "${FORCE_PIP_INSTALL:-false}" = "true" ]; then
-  echo "[BOOTSTRAP] Verifying Python GPU backend dependencies..."
-  python3 -m pip install --no-cache-dir -q --upgrade pip
-  python3 -m pip install --no-cache-dir -r "$APP_ROOT/backend/requirements.txt"
+  python3 -m pip install --no-cache-dir --upgrade pip
+  python3 -m pip install --no-cache-dir --progress-bar off -r "$APP_ROOT/backend/requirements.txt"
   touch "$APP_ROOT/.deps_installed"
+else
+  echo "[BUILD 4/6] Python GPU packages pre-installed in container image."
 fi
 
 # 5. Build & launch customizable Next.js Frontend UI on port 3000
@@ -66,14 +91,14 @@ FRONTEND_PID=""
 if [ "${ENABLE_NEXTJS_UI:-true}" = "true" ]; then
   pushd "$APP_ROOT/frontend" >/dev/null
   if [ ! -d "node_modules" ]; then
-    echo "[BOOTSTRAP] Installing Next.js frontend dependencies..."
-    npm install --no-audit --no-fund --loglevel=error
+    echo "[BUILD 5/6] Installing Next.js frontend npm packages..."
+    npm install --no-audit --no-fund
   fi
   if [ ! -d ".next" ] || [ "${FORCE_NEXT_BUILD:-false}" = "true" ]; then
-    echo "[BOOTSTRAP] Building production Next.js customizable UI..."
+    echo "[BUILD 5/6] Running production Next.js build (next build)..."
     INTERNAL_BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}" npm run build
   fi
-  echo "[BOOTSTRAP] Starting Next.js UI server on 0.0.0.0:${FRONTEND_PORT}..."
+  echo "[BUILD 6/6] Starting Next.js UI server on 0.0.0.0:${FRONTEND_PORT}..."
   INTERNAL_BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}" \
     nohup npm run start -- -p "${FRONTEND_PORT}" -H 0.0.0.0 >"$WORK_DIR/nextjs_ui.log" 2>&1 &
   FRONTEND_PID="$!"
@@ -81,25 +106,21 @@ if [ "${ENABLE_NEXTJS_UI:-true}" = "true" ]; then
 fi
 
 cleanup() {
+  stop_boot_server
   if [ -n "$FRONTEND_PID" ] && kill -0 "$FRONTEND_PID" 2>/dev/null; then
-    echo "[BOOTSTRAP] Stopping Next.js UI server (PID $FRONTEND_PID)..."
+    echo "[SHUTDOWN] Stopping Next.js UI server (PID $FRONTEND_PID)..."
     kill "$FRONTEND_PID" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT INT TERM
 
-if [ -n "${RUNPOD_POD_ID:-}" ]; then
-  echo "======================================================================"
-  echo " LIVE CUSTOMIZABLE NEXT.JS UI : https://${RUNPOD_POD_ID}-${FRONTEND_PORT}.proxy.runpod.net"
-  echo " LIVE FASTAPI BACKEND / DOCS  : https://${RUNPOD_POD_ID}-${BACKEND_PORT}.proxy.runpod.net/docs"
-  echo "======================================================================"
-fi
+# Hand over port 8000 from early build-log server to FastAPI/Uvicorn
+echo "[BUILD 6/6] Handing port ${BACKEND_PORT} over to FastAPI GPU Vehicle Counter Engine..."
+stop_boot_server
 
-# 6. Run GPU Vehicle Counting Backend
 EXTRA_ARGS=()
 if [ "${BATCH_EXIT_ON_FINISH:-false}" = "true" ]; then
   EXTRA_ARGS+=("--exit-when-done")
 fi
 
-echo "[BOOTSTRAP] Launching Python GPU Vehicle Counter Engine..."
 python3 -u -m backend.main --host 0.0.0.0 --port "${BACKEND_PORT}" "${EXTRA_ARGS[@]}"

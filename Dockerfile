@@ -36,7 +36,7 @@ RUN cd /app/frontend && INTERNAL_BACKEND_URL="http://127.0.0.1:8000" npm run bui
 # Copy backend & runtime scripts
 COPY backend /app/backend
 COPY scripts /app/scripts
-RUN chmod +x /app/scripts/runpod_bootstrap.sh
+RUN chmod +x /app/scripts/runpod_bootstrap.sh /app/scripts/bootstrap_log_server.py
 
 EXPOSE 8000 3000 22
 
