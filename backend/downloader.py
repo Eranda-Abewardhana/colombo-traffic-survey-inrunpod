@@ -8,20 +8,33 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 
 import cv2
 import gdown
+import requests
 
 from .config import Settings
 from .log_manager import LOG
 
 VIDEO_EXT = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".mpg", ".mpeg"}
 DOWNLOAD_TRIES = 4
+_URL_LOCKS_GUARD = threading.Lock()
+_URL_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _get_url_lock(key: str) -> threading.Lock:
+    with _URL_LOCKS_GUARD:
+        lock = _URL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _URL_LOCKS[key] = lock
+        return lock
 
 
 def _gdown_download(**kwargs: Any) -> Any:
@@ -192,35 +205,110 @@ def fix_name(path_str: str, file_id: str) -> str:
 
 
 class VideoDownloader:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, progress_cb: Optional[Callable[[str], None]] = None) -> None:
         self.settings = settings
+        self.progress_cb = progress_cb
         self.drive_blocked = False
+
+    def _report(self, msg: str, log_it: bool = False) -> None:
+        if self.progress_cb:
+            try:
+                self.progress_cb(msg)
+            except Exception:
+                pass
+        if log_it:
+            LOG.info("DOWNLOAD", msg)
+
+    def _stream_drive_direct(self, file_id: str, folder: Path) -> Optional[str]:
+        """Streams a Google Drive file via requests with live MB/%/speed progress reporting."""
+        sess = requests.Session()
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+        url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+        try:
+            with sess.get(url, headers=headers, stream=True, timeout=(20, 60), allow_redirects=True) as r:
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if r.status_code != 200 or "text/html" in ctype:
+                    return None
+
+                cd = r.headers.get("Content-Disposition", "")
+                m = re.search(r"filename\*=UTF-8''([^;]+)", cd) or re.search(r'filename="([^"]+)"', cd)
+                fname = Path(unquote(m.group(1))).name if m else f"gdrive_{file_id}.mp4"
+                total = int(r.headers.get("Content-Length") or 0)
+                dest = folder / fname
+                part = folder / f"{fname}.part"
+
+                downloaded = 0
+                t0 = time.time()
+                last_ui = 0.0
+                last_pct_logged = -10
+
+                self._report(f"Downloading {fname} ({total / 1e6:.1f} MB)..." if total else f"Downloading {fname}...", log_it=True)
+                with open(part, "wb") as fp:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        if not chunk:
+                            continue
+                        fp.write(chunk)
+                        downloaded += len(chunk)
+                        now = time.time()
+                        elapsed = max(now - t0, 1e-3)
+                        mb_s = (downloaded / 1e6) / elapsed
+                        if now - last_ui >= 0.75:
+                            last_ui = now
+                            if total > 0:
+                                pct = min(100, int(downloaded * 100 / total))
+                                self._report(
+                                    f"Downloading {fname}: {downloaded / 1e6:.1f} / {total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)"
+                                )
+                                if pct >= last_pct_logged + 15:
+                                    last_pct_logged = pct
+                                    LOG.info("DOWNLOAD", f"{fname}: {downloaded / 1e6:.1f}/{total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)")
+                            else:
+                                self._report(f"Downloading {fname}: {downloaded / 1e6:.1f} MB ({mb_s:.1f} MB/s)")
+
+                if downloaded < 10_000:
+                    part.unlink(missing_ok=True)
+                    return None
+                os.replace(part, dest)
+                LOG.ok("DOWNLOAD", f"Downloaded {fname} ({downloaded / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
+                return str(dest)
+        except Exception as exc:
+            LOG.warn("DOWNLOAD", f"Direct Drive stream fallback to gdown ({file_id}): {str(exc)[:160]}")
+            return None
 
     def fetch_drive_file(self, src: str, file_id: str) -> str:
         folder = self.settings.video_dir / hashlib.md5(src.encode()).hexdigest()[:8]
         folder.mkdir(parents=True, exist_ok=True)
-        ready = lambda: [p for p in folder.iterdir() if p.is_file() and p.suffix != ".part"]
-        if ready():
+        lock = _get_url_lock(f"gdrive:{file_id}")
+        with lock:
+            ready = lambda: [p for p in folder.iterdir() if p.is_file() and p.suffix != ".part" and p.stat().st_size > 10_000]
+            if ready():
+                existing = fix_name(str(ready()[0]), file_id)
+                self._report(f"Using cached video: {Path(existing).name}", log_it=True)
+                return existing
+
+            direct = self._stream_drive_direct(file_id, folder)
+            if direct:
+                return direct
+
+            tries = 1 if self.drive_blocked else DOWNLOAD_TRIES
+            for attempt in range(1, tries + 1):
+                try:
+                    self._report(f"Downloading Google Drive video via gdown (id={file_id}, attempt {attempt}/{tries})...", log_it=True)
+                    _gdown_download(id=file_id, output=f"{folder}/", resume=True, quiet=False)
+                    self.drive_blocked = False
+                    break
+                except Exception as exc:
+                    if attempt == tries:
+                        self.drive_blocked = True
+                        raise
+                    wait = 20 * (2 ** (attempt - 1))
+                    LOG.warn("DOWNLOAD", f"Attempt {attempt}/{tries} failed, retrying in {wait}s: {' '.join(str(exc).split())[:200]}")
+                    self._report(f"Download retry {attempt}/{tries} in {wait}s...")
+                    time.sleep(wait)
+
+            if not ready():
+                raise RuntimeError(f"Download produced no file for Drive ID: {file_id}. Verify sharing is 'Anyone with the link'.")
             return fix_name(str(ready()[0]), file_id)
-
-        tries = 1 if self.drive_blocked else DOWNLOAD_TRIES
-        for attempt in range(1, tries + 1):
-            try:
-                LOG.info("DOWNLOAD", f"Downloading Google Drive video (file_id={file_id}, attempt {attempt}/{tries})...")
-                _gdown_download(id=file_id, output=f"{folder}/", resume=True, quiet=False)
-                self.drive_blocked = False
-                break
-            except Exception as exc:
-                if attempt == tries:
-                    self.drive_blocked = True
-                    raise
-                wait = 30 * (2 ** (attempt - 1))
-                LOG.warn("DOWNLOAD", f"Attempt {attempt}/{tries} failed, retrying in {wait}s: {' '.join(str(exc).split())[:200]}")
-                time.sleep(wait)
-
-        if not ready():
-            raise RuntimeError(f"Download produced no file for Drive ID: {file_id}")
-        return fix_name(str(ready()[0]), file_id)
 
     def fetch_single_video(self, src: str) -> str:
         if Path(src).is_file():
@@ -287,22 +375,23 @@ def download_video_specs(
     videos_spec: List[Dict[str, Any]],
     settings: Settings,
     starting_no: int = 1,
+    progress_cb: Optional[Callable[[str], None]] = None,
 ) -> List[Dict[str, Any]]:
     """Downloads one or more video specs and returns prepared job dicts (can be called at startup or live from UI)."""
     if not videos_spec:
         return []
 
-    downloader = VideoDownloader(settings)
+    downloader = VideoDownloader(settings, progress_cb=progress_cb)
     jobs: List[Dict[str, Any]] = []
     number = starting_no - 1
-    failed: List[int] = []
+    failed: List[str] = []
 
     for idx, v in enumerate(videos_spec, start=1):
         try:
             paths = downloader.fetch_all(v["url"])
         except Exception as exc:
             number += 1
-            failed.append(number)
+            failed.append(str(exc))
             LOG.error("DOWNLOAD", f"Video source #{idx} download failed, skipping: {exc}")
             continue
 
@@ -348,7 +437,9 @@ def download_video_specs(
         total_min = sum(j["minutes"] for j in jobs)
         LOG.info("VIDEO", f"Prepared {len(jobs)} video(s): {total_min:.1f} min ({total_min / 60.0:.2f} hours)")
     if failed:
-        LOG.warn("VIDEO", f"Failed video link index(es) not loaded: {failed}")
+        LOG.warn("VIDEO", f"Failed video link(s) not loaded: {failed}")
+    if not jobs and failed:
+        raise RuntimeError(f"Video download failed: {failed[0]}")
     return jobs
 
 

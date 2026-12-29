@@ -190,6 +190,14 @@ class PipelineHub:
 
         urls = [it["url"] for it in normalized_items]
         modes_summary = "/".join(sorted({it["count_mode"] for it in normalized_items}))
+
+        # Deduplicate double-clicks: if an identical URL set is already downloading/detecting, return that task!
+        with self.lock:
+            for existing in self.ingest_tasks.values():
+                if existing["status"] in ("downloading", "detecting_line") and existing["urls"] == urls:
+                    LOG.info("INGEST", f"[{existing['task_id']}] Skipping duplicate submit — already processing same URL(s).")
+                    return existing
+
         task_id = f"add_{uuid.uuid4().hex[:8]}"
         task_state = {
             "task_id": task_id,
@@ -202,6 +210,9 @@ class PipelineHub:
         }
         with self.lock:
             self.ingest_tasks[task_id] = task_state
+
+        def _on_progress(msg: str) -> None:
+            task_state["message"] = msg
 
         def _worker() -> None:
             try:
@@ -226,7 +237,12 @@ class PipelineHub:
 
                 base_no = self.allocate_video_no(len(specs) * 4)
                 LOG.info("INGEST", f"[{task_id}] Downloading {len(specs)} video URL(s) submitted from Next.js UI...")
-                new_jobs = download_video_specs(specs, self.settings, starting_no=base_no)
+                new_jobs = download_video_specs(
+                    specs,
+                    self.settings,
+                    starting_no=base_no,
+                    progress_cb=_on_progress,
+                )
                 if not new_jobs:
                     raise RuntimeError("Video download failed or produced no readable video files. Check URL sharing permissions.")
 
@@ -1207,14 +1223,19 @@ def run_pipeline(hub: PipelineHub) -> None:
             f"Parallel Plan: start={hub.start_parallel}, ceiling={hub.ceil_parallel}",
         )
 
-        # 2. Download & Initialize Custom YOLO26n 6-Category Model + CLIP Verifier
+        # 2. Download & Initialize Custom YOLO26n 6-Category Model
         hub.phase = "downloading_model"
         hub.governor_note = "Downloading & initializing custom 6-class YOLO26n model..."
         model_path = fetch_model(settings)
         hub.pool = DetectorPool(model_path, settings, hub.num_gpus, hub.device)
-        hub.verifier = ClipVanFreightVerifier(settings, hub.num_gpus)
         reset_live_dir(settings.live_dir)
         shutil.rmtree(hub.review_dir, ignore_errors=True)
+
+        # Load CLIP Van/Freight verifier in the background so the API & UI become READY immediately!
+        def _load_clip_bg() -> None:
+            hub.verifier = ClipVanFreightVerifier(settings, hub.num_gpus)
+
+        threading.Thread(target=_load_clip_bg, name="clip-loader", daemon=True).start()
 
         # 3. Optional initial videos (if VIDEO_LINKS was supplied; otherwise empty & ready for frontend URLs!)
         initial_jobs = prepare_video_jobs(settings)

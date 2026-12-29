@@ -1056,8 +1056,8 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                     raise RuntimeError("Direct SSH port was not exposed; push to GitHub or set GIT_REPO_URL / RUNPOD_IMAGE.")
                 upload_local_workspace_over_ssh(ssh_target[0], ssh_target[1], ssh_key_path, pod_env)
 
-            # 1. Stream ALL live container building logs + YOLO26n/CLIP startup logs
-            api_cursor = stream_build_and_startup_logs(backend_url, timeout_s=1200)
+            # 1. Stream ALL live container building logs + YOLO26n startup logs
+            api_cursor = stream_build_and_startup_logs(backend_url, timeout_s=2400)
 
             # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
             wait_for_frontend_ready(nextjs_url, timeout_s=180)
@@ -1138,6 +1138,14 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                 return 1
             return 0
         finally:
+            # Always persist latest build/process log as artifact when possible
+            try:
+                ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+                rl = requests.get(f"{backend_url}/api/logs/raw", timeout=10)
+                if rl.status_code == 200 and rl.text:
+                    (ARTIFACTS_DIR / "deployment_build.log").write_text(rl.text, encoding="utf-8")
+            except Exception:
+                pass
             perform_cleanup_from_state(client)
 
 

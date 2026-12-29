@@ -10,7 +10,7 @@ interface LiveProcessLogPanelProps {
   config: UICustomizationConfig;
 }
 
-const FILTER_TAGS = ["ALL", "PROGRESS", "INTERVAL", "HISTORY", "INGEST", "LINE", "MODEL", "WARN/ERR"] as const;
+const FILTER_TAGS = ["ALL", "PROGRESS", "DOWNLOAD", "CLIP", "INTERVAL", "HISTORY", "INGEST", "LINE", "MODEL", "WARN/ERR"] as const;
 
 export default function LiveProcessLogPanel({ logs, config }: LiveProcessLogPanelProps) {
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
