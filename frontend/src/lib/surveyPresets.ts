@@ -639,9 +639,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       ],
       "external_movements": [],
       "note": "There is no inbound movement at this point. M2 goes into St Paul's Mawatha (LK067).",
-      "default_line": null,
-      "default_inbound": "up",
-      "default_line_source": "",
+      "default_line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "default_inbound": "right",
+      "default_line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "default_gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ],
       "arms": [
         "A",
         "B",
@@ -4088,7 +4141,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/12j5di6ldgeIM_Qjdq8OEoIGS5n6Uw6OD/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4104,7 +4157,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1lOhH8WCwQWFM66z84UAYE0siBnsdzUGn/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4120,7 +4173,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/18-UtxC9wUr5JJNQn-QbXWBSgATisuB2s/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4136,7 +4189,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1TRh3GbHsgDtpn_b05nEONq8Pvp3KRLoR/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4152,7 +4205,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1ng1w4FKD-h1wJFSXPyVXhsBaOGJPcvUA/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4168,7 +4221,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1vTjXiOG28m4NsA5Z9qpIY8tgbTG31CHi/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4184,7 +4237,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1nRUZZ74PQuKeCxrFmNm6K443BPkLhKP4/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4200,7 +4253,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1U9ci0Hv9aeEeuRjip5ngET77kDd8fu3P/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4216,7 +4269,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1Fi1-bXjh-2lXlTbaF1d0qC36kN23nVMb/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4232,7 +4285,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/1ZkP5ai-bjwkXbSzQXwq9xoTbyGeS8rai/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4248,7 +4301,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/11mwLKtf78u4BleEqxgFhKWeWxFDkwxfh/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4264,7 +4317,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "url": "https://drive.google.com/file/d/16vBozRTvqe2roQScexKTscZzFh6WpDXS/view?usp=drivesdk",
       "count_mode": "outbound",
       "line": null,
-      "inbound": "up",
+      "inbound": "right",
       "line_source": "",
       "gates": []
     },
@@ -4279,10 +4332,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "07:00 – 08:00",
       "url": "https://drive.google.com/file/d/1l3Cu3shy6kvORf62TNCORfowh82wipn4/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_08_09",
@@ -4295,10 +4400,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "08:00 – 09:00",
       "url": "https://drive.google.com/file/d/1bQj8QY82xxh_hpSxjxS2PhivfcPHHIid/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_09_10",
@@ -4311,10 +4468,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "09:00 – 10:00",
       "url": "https://drive.google.com/file/d/1TRX_YmGDgHGK_ugzp5SrIa7LECy53D5b/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_10_11",
@@ -4327,10 +4536,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "10:00 – 11:00",
       "url": "https://drive.google.com/file/d/1bcuVw-l8g50mS1tDUTNr_MvSfaLcxcXy/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_11_12",
@@ -4343,10 +4604,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "11:00 – 12:00",
       "url": "https://drive.google.com/file/d/19zrxiBWW-DsRJuMxBrQmnb5UtoEHHh1w/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_12_13",
@@ -4359,10 +4672,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "12:00 – 13:00",
       "url": "https://drive.google.com/file/d/1ywYdi0N4w2MFfed_X-EbjktI8LvRzB6R/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_13_14",
@@ -4375,10 +4740,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "13:00 – 14:00",
       "url": "https://drive.google.com/file/d/1ogJuxK9IZWF5P15C_F2mvlAavf_AUPRw/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_14_15",
@@ -4391,10 +4808,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "14:00 – 15:00",
       "url": "https://drive.google.com/file/d/1vGtcoxko4J5BOQkwuJGegt-PygK2X7OY/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_15_16",
@@ -4407,10 +4876,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "15:00 – 16:00",
       "url": "https://drive.google.com/file/d/1aPw7vmSJQ_67sGk2GmbQ6FLgtFhj8qIB/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_16_17",
@@ -4423,10 +4944,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "16:00 – 17:00",
       "url": "https://drive.google.com/file/d/1GD49KbWulLeqAW-brxy7g8RDwWu32lKR/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_17_18",
@@ -4439,10 +5012,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "17:00 – 18:00",
       "url": "https://drive.google.com/file/d/1Ro2v9e6I30v6KGeWmB7m6Sdn_2d0Qy3m/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_18_19",
@@ -4455,10 +5080,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "18:00 – 19:00",
       "url": "https://drive.google.com/file/d/1SN9bUd2IIfr-ViKBgb4jzx4wERVNxVD_/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_19_20",
@@ -4471,10 +5148,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "19:00 – 20:00",
       "url": "https://drive.google.com/file/d/1TxphLQUWrLkqQ-Dr5oHaSU3bXgzXW7-i/view?usp=drivesdk",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "up",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.105,
+          0.565
+        ],
+        [
+          0.145,
+          0.985
+        ]
+      ],
+      "inbound": "right",
+      "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.725,
+              0.67
+            ],
+            [
+              0.775,
+              0.985
+            ]
+          ],
+          "label": "Sea St south (LK066)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.105,
+              0.565
+            ],
+            [
+              0.145,
+              0.985
+            ]
+          ],
+          "label": "Sea St north (LK069)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.14,
+              0.545
+            ],
+            [
+              0.685,
+              0.65
+            ]
+          ],
+          "label": "St Paul's Mw (LK067)"
+        }
+      ]
     }
   ]
 };

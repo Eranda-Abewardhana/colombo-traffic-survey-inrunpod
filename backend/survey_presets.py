@@ -16,6 +16,9 @@ _C18_INBOUND = "down"
 _C36_LINE = [[0.025, 0.720], [0.555, 0.895]]
 _C36_INBOUND = "up"
 
+_C2_LINE = [[0.105, 0.565], [0.145, 0.985]]
+_C2_INBOUND = "right"
+
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
     "inbound": "#22C55E",   # Green (outside -> inside)
@@ -187,12 +190,18 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "inbound": _C36_INBOUND,
         "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
     },
+    "C2": {
+        "line": _C2_LINE,
+        "inbound": _C2_INBOUND,
+        "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+    },
 }
 
 # Default Multi-Arm O-D Gates per camera frame (normalized 0..1 frame coordinates).
 _C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
 _C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
 _C9_ARM_LABELS = PLACE_OD_SPECS["C9"]["arm_labels"]
+_C11_ARM_LABELS = PLACE_OD_SPECS["C11"]["arm_labels"]
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
     "C1": [
         {"arm": "A", "line": [[0.065, 0.572], [0.265, 0.592]], "label": _C5_ARM_LABELS["A"]},
@@ -210,6 +219,11 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.755, 0.375], [0.655, 0.685]], "label": _C9_ARM_LABELS["B"]},
         {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
+    ],
+    "C2": [
+        {"arm": "A", "line": [[0.725, 0.670], [0.775, 0.985]], "label": _C11_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.105, 0.565], [0.145, 0.985]], "label": _C11_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.140, 0.545], [0.685, 0.650]], "label": _C11_ARM_LABELS["C"]},
     ],
 }
 
@@ -352,9 +366,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "internal_movements": ["M2 (A->C)"],
         "external_movements": [],
         "note": "There is no inbound movement at this point. M2 goes into St Paul's Mawatha (LK067).",
-        "default_line": None,
-        "default_inbound": "up",
-        "default_line_source": "",
+        "default_line": _C2_LINE,
+        "default_inbound": _C2_INBOUND,
+        "default_line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+        "default_gates": CAMERA_DEFAULT_GATES["C2"],
     },
 ]
 
@@ -441,8 +456,10 @@ def _make_video(
     place = PLACE_BY_CODE[place_code]
     h1 = f"{hour_start:02d}"
     h2 = f"{hour_start + 1:02d}"
-    cam_line = CAMERA_DEFAULT_LINES.get(camera_id.upper())
-    cam_gates = CAMERA_DEFAULT_GATES.get(camera_id.upper())
+    # Note: On 2026-12-12 DVR C2 recorded Colombo Fort; on 2026-12-17 DVR C2 recorded Place C11 (Sea St / St Paul's Mw).
+    is_c2_fort_dec12 = camera_id.upper() == "C2" and date == "2026-12-12"
+    cam_line = None if is_c2_fort_dec12 else CAMERA_DEFAULT_LINES.get(camera_id.upper())
+    cam_gates = None if is_c2_fort_dec12 else CAMERA_DEFAULT_GATES.get(camera_id.upper())
     return {
         "id": f"{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
         "place_code": place_code,
@@ -576,16 +593,48 @@ def detect_camera_id(name_or_url: str) -> Optional[str]:
     return None
 
 
+def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
+    if not name_or_url:
+        return None
+    if name_or_url in _DEFAULT_BY_URL:
+        return _DEFAULT_BY_URL[name_or_url]
+    m_id = re.search(r"/d/([a-zA-Z0-9_\-]+)", name_or_url)
+    if m_id and m_id.group(1) in _DEFAULT_BY_ID:
+        return _DEFAULT_BY_ID[m_id.group(1)]
+    low = name_or_url.lower()
+    for v in DEFAULT_VIDEOS:
+        if v["name"].lower() == low:
+            return v
+    return None
+
+
 def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]:
+    matched_vid = _lookup_default_video(name_or_url)
+    if matched_vid is not None:
+        if matched_vid.get("line"):
+            return {
+                "line": matched_vid["line"],
+                "inbound": matched_vid["inbound"],
+                "line_source": matched_vid.get("line_source", "preset yellow boundary"),
+            }
+        return None
     cam_id = detect_camera_id(name_or_url)
+    if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
+        return None
     if cam_id and cam_id in CAMERA_DEFAULT_LINES:
         return CAMERA_DEFAULT_LINES[cam_id]
     return None
 
 
 def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
-    """Returns a deep copy of the default A/B/C/D/E O-D arm gates for the camera (e.g. C1 -> C5), else []."""
+    """Returns a deep copy of the default O-D arm gates for the camera/video, else []."""
+    matched_vid = _lookup_default_video(name_or_url)
+    if matched_vid is not None:
+        raw_g = matched_vid.get("gates") or []
+        return [dict(g, line=[list(p) for p in g["line"]]) for g in raw_g]
     cam_id = detect_camera_id(name_or_url)
+    if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
+        return []
     if cam_id and cam_id in CAMERA_DEFAULT_GATES:
         return [dict(g, line=[list(p) for p in g["line"]]) for g in CAMERA_DEFAULT_GATES[cam_id]]
     return []
