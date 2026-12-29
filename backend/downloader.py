@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import re
 import subprocess
@@ -21,6 +22,22 @@ from .log_manager import LOG
 
 VIDEO_EXT = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".mpg", ".mpeg"}
 DOWNLOAD_TRIES = 4
+
+
+def _gdown_download(**kwargs: Any) -> Any:
+    """Version-safe wrapper around gdown.download across gdown 5.x, 6.x, and 7.x+."""
+    sig = inspect.signature(gdown.download)
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    filtered = kwargs if has_var_kw else {k: v for k, v in kwargs.items() if k in sig.parameters}
+    return gdown.download(**filtered)
+
+
+def _gdown_download_folder(**kwargs: Any) -> Any:
+    """Version-safe wrapper around gdown.download_folder across gdown 5.x, 6.x, and 7.x+."""
+    sig = inspect.signature(gdown.download_folder)
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    filtered = kwargs if has_var_kw else {k: v for k, v in kwargs.items() if k in sig.parameters}
+    return gdown.download_folder(**filtered)
 
 
 def is_valid_pt(path: Path) -> bool:
@@ -95,7 +112,7 @@ def fetch_model(settings: Settings) -> str:
                     fid, fname = pt_entries[0]
                     dest = target_dir / Path(fname).name
                     LOG.info("MODEL", f"Downloading {fname} (Drive ID: {fid})...")
-                    gdown.download(id=fid, output=str(dest), quiet=False)
+                    _gdown_download(id=fid, output=str(dest), quiet=False)
             except Exception as exc:
                 LOG.warn("MODEL", f"Direct folder .pt lookup note: {exc}")
 
@@ -106,7 +123,7 @@ def fetch_model(settings: Settings) -> str:
                 )
             if not chosen:
                 LOG.info("MODEL", "Falling back to full Google Drive folder download via gdown...")
-                gdown.download_folder(id=folder_id, output=str(target_dir), quiet=False)
+                _gdown_download_folder(id=folder_id, output=str(target_dir), quiet=False)
                 chosen = pick_best_pt(target_dir, model_file)
 
         if not chosen:
@@ -125,7 +142,11 @@ def fetch_model(settings: Settings) -> str:
         part.unlink(missing_ok=True)
         LOG.info("MODEL", "Downloading custom trained YOLO checkpoint from configured MODEL_LINK...")
         if "drive.google.com" in src or "docs.google.com" in src:
-            gdown.download(url=src, output=str(part), quiet=False, fuzzy=True)
+            fid = drive_file_id(src)
+            if fid:
+                _gdown_download(id=fid, output=str(part), quiet=False)
+            else:
+                _gdown_download(url=src, output=str(part), quiet=False, fuzzy=True)
         else:
             subprocess.run(["curl", "-L", "--fail", "--retry", "3", "-o", str(part), src], check=True)
         if not is_valid_pt(part):
@@ -186,7 +207,7 @@ class VideoDownloader:
         for attempt in range(1, tries + 1):
             try:
                 LOG.info("DOWNLOAD", f"Downloading Google Drive video (file_id={file_id}, attempt {attempt}/{tries})...")
-                gdown.download(id=file_id, output=f"{folder}/", resume=True, quiet=False)
+                _gdown_download(id=file_id, output=f"{folder}/", resume=True, quiet=False)
                 self.drive_blocked = False
                 break
             except Exception as exc:
@@ -238,7 +259,7 @@ class VideoDownloader:
             folder_id = drive_folder.group(1)
             folder = self.settings.video_dir / folder_id
             LOG.info("DOWNLOAD", f"Downloading Google Drive video folder ({folder_id})...")
-            gdown.download_folder(id=folder_id, output=str(folder), resume=True, quiet=False)
+            _gdown_download_folder(id=folder_id, output=str(folder), resume=True, quiet=False)
         elif Path(src).is_dir():
             folder = Path(src)
         else:
