@@ -58,6 +58,17 @@ else
   echo "[BUILD 2/6] ffmpeg and curl already present."
 fi
 
+# 2b. Optional authenticated rclone setup (750 GB/day Google Drive API quota — bypasses anonymous gdown limits!)
+if [ -n "${RCLONE_CONF_B64:-}" ]; then
+  echo "[BUILD 2/6] Configuring authenticated rclone from RCLONE_CONF_B64..."
+  mkdir -p "$HOME/.config/rclone"
+  python3 -c 'import base64, os, pathlib; p=pathlib.Path.home()/".config"/"rclone"/"rclone.conf"; p.write_bytes(base64.b64decode(os.environ["RCLONE_CONF_B64"])); os.chmod(p, 0o600)' || echo "[BUILD 2/6] WARNING: Could not decode RCLONE_CONF_B64"
+  if ! command -v rclone >/dev/null 2>&1; then
+    echo "[BUILD 2/6] Installing rclone binary..."
+    curl -fsSL https://rclone.org/install.sh | bash || echo "[BUILD 2/6] WARNING: rclone install failed"
+  fi
+fi
+
 # 3. Ensure Node.js >= 20 is installed for Next.js 15
 echo "[BUILD 3/6] Verifying Node.js 20+ runtime for Next.js 15..."
 NEED_NODE=0

@@ -141,6 +141,8 @@ jobs:
           # Optional credentials & tokens from GitHub Secrets
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RCLONE_REMOTE: ${{ secrets.RCLONE_REMOTE || 'gdrive' }}
           DASHBOARD_PIN: ${{ secrets.DASHBOARD_PIN }}
           API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
 

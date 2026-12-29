@@ -211,6 +211,7 @@ class PipelineHub:
                     normalized_items.append(
                         {
                             "url": u,
+                            "name": str(entry.get("name") or ""),
                             "count_mode": cm,
                             "inbound": ib,
                             "line": use_line,
@@ -301,6 +302,7 @@ class PipelineHub:
                 specs = [
                     {
                         "url": it["url"],
+                        "name": it.get("name", ""),
                         "line": it.get("line"),  # Uses C5 preset boundary line when mapped, else auto-detects!
                         "inbound": it["inbound"],
                         "count_mode": it["count_mode"],

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import http.cookiejar
 import inspect
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -204,11 +207,105 @@ def fix_name(path_str: str, file_id: str) -> str:
     return str(path)
 
 
+def _is_quota_error(text: str) -> bool:
+    low = (text or "").lower()
+    return (
+        "too many users have viewed or downloaded" in low
+        or "download quota" in low
+        or "exceeded the sharing quota" in low
+        or "quota exceeded" in low
+    )
+
+
+def _find_local_video(name_hint: str, file_id: str, settings: Settings) -> Optional[str]:
+    """Reuses already-downloaded videos from /workspace/videos or settings.video_dir (zero Drive quota!)."""
+    search_roots: List[Path] = []
+    for cand in (Path("/workspace/videos"), Path(settings.video_dir)):
+        if cand.is_dir() and cand not in search_roots:
+            search_roots.append(cand)
+    hint_low = Path(name_hint).name.lower() if name_hint else ""
+    id_low = (file_id or "").lower()
+    for root in search_roots:
+        try:
+            for p in root.rglob("*"):
+                if not p.is_file() or p.suffix.lower() not in VIDEO_EXT or p.stat().st_size < 10_000:
+                    continue
+                pl = p.name.lower()
+                if (hint_low and pl == hint_low) or (id_low and id_low in pl):
+                    return str(p.resolve())
+        except Exception:
+            continue
+    return None
+
+
+def _resolve_rclone_remote() -> Tuple[Optional[str], Optional[str]]:
+    """
+    Returns (rclone_binary, remote_name) when rclone is installed and has an authenticated Drive remote.
+    Supports both RCLONE_CONF_B64 env var (GitHub Secret) and a manual `rclone config` remote on the pod.
+    """
+    conf_b64 = os.environ.get("RCLONE_CONF_B64", "").strip()
+    if conf_b64:
+        try:
+            conf_path = Path.home() / ".config" / "rclone" / "rclone.conf"
+            conf_path.parent.mkdir(parents=True, exist_ok=True)
+            decoded = base64.b64decode(conf_b64)
+            if decoded.strip():
+                conf_path.write_bytes(decoded)
+                try:
+                    os.chmod(conf_path, 0o600)
+                except Exception:
+                    pass
+        except Exception as exc:
+            LOG.warn("DOWNLOAD", f"Failed to decode RCLONE_CONF_B64: {exc}")
+
+    rclone_bin = shutil.which("rclone")
+    if not rclone_bin:
+        return None, None
+
+    want = os.environ.get("RCLONE_REMOTE", "gdrive").strip().rstrip(":") or "gdrive"
+    try:
+        res = subprocess.run([rclone_bin, "listremotes"], capture_output=True, text=True, timeout=10)
+        if res.returncode != 0:
+            return None, None
+        remotes = [line.strip().rstrip(":") for line in res.stdout.splitlines() if line.strip()]
+        if want in remotes:
+            return rclone_bin, want
+        for rem in remotes:
+            if "drive" in rem.lower():
+                return rclone_bin, rem
+    except Exception:
+        return None, None
+    return None, None
+
+
 class VideoDownloader:
     def __init__(self, settings: Settings, progress_cb: Optional[Callable[[str], None]] = None) -> None:
         self.settings = settings
         self.progress_cb = progress_cb
         self.drive_blocked = False
+        self.rclone_bin, self.rclone_remote = _resolve_rclone_remote()
+        self.cookie_jar = self._load_cookie_jar()
+        if self.rclone_bin and self.rclone_remote:
+            LOG.ok("DOWNLOAD", f"Authenticated rclone remote ready: '{self.rclone_remote}:' (750 GB/day Drive API quota)")
+
+    def _load_cookie_jar(self) -> Optional[http.cookiejar.MozillaCookieJar]:
+        raw_b64 = os.environ.get("GDRIVE_COOKIES_B64", "").strip()
+        if not raw_b64:
+            return None
+        try:
+            ck_path = self.settings.work_dir / ".gdrive_cookies.txt"
+            ck_path.write_bytes(base64.b64decode(raw_b64))
+            try:
+                os.chmod(ck_path, 0o600)
+            except Exception:
+                pass
+            jar = http.cookiejar.MozillaCookieJar(str(ck_path))
+            jar.load(ignore_discard=True, ignore_expires=True)
+            LOG.ok("DOWNLOAD", f"Loaded authenticated Google Drive cookies ({len(jar)} cookie entries)")
+            return jar
+        except Exception as exc:
+            LOG.warn("DOWNLOAD", f"Could not load GDRIVE_COOKIES_B64: {exc}")
+            return None
 
     def _report(self, msg: str, log_it: bool = False) -> None:
         if self.progress_cb:
@@ -219,9 +316,45 @@ class VideoDownloader:
         if log_it:
             LOG.info("DOWNLOAD", msg)
 
+    def _rclone_download_file(self, file_id: str, folder: Path, name_hint: str = "") -> Optional[str]:
+        if not self.rclone_bin or not self.rclone_remote:
+            return None
+        target_name = Path(name_hint).name if name_hint else f"gdrive_{file_id}.mp4"
+        dest = folder / target_name
+        self._report(f"Downloading {target_name} via authenticated rclone ({self.rclone_remote}:)...", log_it=True)
+        t0 = time.time()
+        try:
+            res = subprocess.run(
+                [self.rclone_bin, "backend", "copyid", f"{self.rclone_remote}:", file_id, str(dest)],
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            if res.returncode == 0 and dest.is_file() and dest.stat().st_size > 10_000:
+                LOG.ok("DOWNLOAD", f"Downloaded {dest.name} via rclone ({dest.stat().st_size / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
+                return str(dest)
+            # Some rclone versions expect a directory destination for copyid
+            res2 = subprocess.run(
+                [self.rclone_bin, "backend", "copyid", f"{self.rclone_remote}:", file_id, f"{folder}/"],
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            if res2.returncode == 0:
+                found = [p for p in folder.iterdir() if p.is_file() and p.suffix != ".part" and p.stat().st_size > 10_000]
+                if found:
+                    LOG.ok("DOWNLOAD", f"Downloaded {found[0].name} via rclone ({found[0].stat().st_size / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
+                    return str(found[0])
+            LOG.warn("DOWNLOAD", f"rclone copyid failed for {file_id}: {(res.stderr or res2.stderr or '').strip()[:200]}")
+        except Exception as exc:
+            LOG.warn("DOWNLOAD", f"rclone download error for {file_id}: {exc}")
+        return None
+
     def _stream_drive_direct(self, file_id: str, folder: Path) -> Optional[str]:
-        """Streams a Google Drive file via requests with live MB/%/speed progress reporting."""
+        """Streams a Google Drive file via requests (with optional GDRIVE_COOKIES_B64 auth) and live progress."""
         sess = requests.Session()
+        if self.cookie_jar is not None:
+            sess.cookies.update(self.cookie_jar)
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
         url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
         try:
@@ -231,7 +364,17 @@ class VideoDownloader:
                     raise FileNotFoundError(
                         f"Google Drive file not found (HTTP 404) for ID '{file_id}'. Check the link for typos or deletion."
                     )
-                if r.status_code != 200 or "text/html" in ctype:
+                if "text/html" in ctype:
+                    body_preview = r.text[:4000]
+                    if _is_quota_error(body_preview):
+                        self.drive_blocked = True
+                        raise RuntimeError(
+                            f"Google Drive download quota exceeded for ID '{file_id}'. "
+                            "Configure authenticated rclone (RCLONE_CONF_B64 or `rclone config` on pod), "
+                            "GDRIVE_COOKIES_B64, or place files in /workspace/videos/."
+                        )
+                    return None
+                if r.status_code != 200:
                     return None
 
                 cd = r.headers.get("Content-Disposition", "")
@@ -275,13 +418,18 @@ class VideoDownloader:
                 os.replace(part, dest)
                 LOG.ok("DOWNLOAD", f"Downloaded {fname} ({downloaded / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
                 return str(dest)
-        except FileNotFoundError:
+        except (FileNotFoundError, RuntimeError):
             raise
         except Exception as exc:
             LOG.warn("DOWNLOAD", f"Direct Drive stream fallback to gdown ({file_id}): {str(exc)[:160]}")
             return None
 
-    def fetch_drive_file(self, src: str, file_id: str) -> str:
+    def fetch_drive_file(self, src: str, file_id: str, name_hint: str = "") -> str:
+        local_hit = _find_local_video(name_hint, file_id, self.settings)
+        if local_hit:
+            self._report(f"Using local video on pod: {local_hit}", log_it=True)
+            return local_hit
+
         folder = self.settings.video_dir / hashlib.md5(src.encode()).hexdigest()[:8]
         folder.mkdir(parents=True, exist_ok=True)
         lock = _get_url_lock(f"gdrive:{file_id}")
@@ -292,10 +440,17 @@ class VideoDownloader:
                 self._report(f"Using cached video: {Path(existing).name}", log_it=True)
                 return existing
 
+            # 1) Authenticated rclone (750 GB/day Google Drive API quota — immune to anonymous IP blocks)
+            rc_path = self._rclone_download_file(file_id, folder, name_hint=name_hint)
+            if rc_path:
+                return rc_path
+
+            # 2) Direct HTTP stream (with optional GDRIVE_COOKIES_B64 auth) — detects 404 & quota immediately
             direct = self._stream_drive_direct(file_id, folder)
             if direct:
                 return direct
 
+            # 3) gdown fallback (anonymous or cookie-backed if configured)
             tries = 1 if self.drive_blocked else DOWNLOAD_TRIES
             for attempt in range(1, tries + 1):
                 try:
@@ -304,6 +459,12 @@ class VideoDownloader:
                     self.drive_blocked = False
                     break
                 except Exception as exc:
+                    if _is_quota_error(str(exc)):
+                        self.drive_blocked = True
+                        raise RuntimeError(
+                            f"Google Drive anonymous download quota exceeded for ID '{file_id}'. "
+                            "Use authenticated rclone (`rclone config` or RCLONE_CONF_B64), GDRIVE_COOKIES_B64, or /workspace/videos/."
+                        ) from exc
                     if attempt == tries:
                         self.drive_blocked = True
                         raise
@@ -316,14 +477,17 @@ class VideoDownloader:
                 raise RuntimeError(f"Download produced no file for Drive ID: {file_id}. Verify sharing is 'Anyone with the link'.")
             return fix_name(str(ready()[0]), file_id)
 
-    def fetch_single_video(self, src: str) -> str:
+    def fetch_single_video(self, src: str, name_hint: str = "") -> str:
         if Path(src).is_file():
             return str(Path(src).resolve())
         if not src.startswith("http"):
+            local_hit = _find_local_video(src, "", self.settings)
+            if local_hit:
+                return local_hit
             raise ValueError(f"Invalid video URL or missing local file path: {src}")
         fid = drive_file_id(src)
         if fid:
-            return self.fetch_drive_file(src, fid)
+            return self.fetch_drive_file(src, fid, name_hint=name_hint)
 
         key = hashlib.md5(src.encode()).hexdigest()[:8]
         ready = lambda: [p for p in self.settings.video_dir.glob(f"{key}.*") if p.suffix not in (".part", ".ytdl")]
@@ -347,17 +511,33 @@ class VideoDownloader:
             raise RuntimeError(f"Video download failed for key {key}")
         return str(ready()[0])
 
-    def fetch_all(self, src: str) -> List[str]:
+    def fetch_all(self, src: str, name_hint: str = "") -> List[str]:
         drive_folder = re.search(r"drive\.google\.com/.*folders/([\w-]+)", src)
         if drive_folder:
             folder_id = drive_folder.group(1)
             folder = self.settings.video_dir / folder_id
-            LOG.info("DOWNLOAD", f"Downloading Google Drive video folder ({folder_id})...")
-            _gdown_download_folder(id=folder_id, output=str(folder), resume=True, quiet=False)
+            folder.mkdir(parents=True, exist_ok=True)
+            if self.rclone_bin and self.rclone_remote:
+                LOG.info("DOWNLOAD", f"Downloading Google Drive folder ({folder_id}) via authenticated rclone ({self.rclone_remote}:)...")
+                subprocess.run(
+                    [
+                        self.rclone_bin,
+                        "copy",
+                        f"{self.rclone_remote}:",
+                        str(folder),
+                        "--drive-root-folder-id",
+                        folder_id,
+                        "--transfers=6",
+                    ],
+                    check=True,
+                )
+            else:
+                LOG.info("DOWNLOAD", f"Downloading Google Drive video folder ({folder_id})...")
+                _gdown_download_folder(id=folder_id, output=str(folder), resume=True, quiet=False)
         elif Path(src).is_dir():
             folder = Path(src)
         else:
-            return [self.fetch_single_video(src)]
+            return [self.fetch_single_video(src, name_hint=name_hint)]
 
         files = sorted(str(p) for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXT)
         if not files:
@@ -394,7 +574,7 @@ def download_video_specs(
 
     for idx, v in enumerate(videos_spec, start=1):
         try:
-            paths = downloader.fetch_all(v["url"])
+            paths = downloader.fetch_all(v["url"], name_hint=str(v.get("name") or ""))
         except Exception as exc:
             number += 1
             failed.append(str(exc))
