@@ -34,6 +34,7 @@ from .survey_presets import (
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
     classify_od_movement,
+    detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
 )
@@ -201,12 +202,19 @@ class PipelineHub:
                         ib = inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound
 
                     use_line = preset_line or (cam_line["line"] if cam_line else None)
+                    raw_gates = entry.get("gates")
+                    use_gates = (
+                        raw_gates
+                        if isinstance(raw_gates, list) and len(raw_gates) >= 2
+                        else detect_default_gates_for_camera(str(entry.get("name") or u))
+                    )
                     normalized_items.append(
                         {
                             "url": u,
                             "count_mode": cm,
                             "inbound": ib,
                             "line": use_line,
+                            "gates": use_gates,
                             "place_code": matched_place["place_code"] if matched_place else "",
                             "place_name": matched_place["name"] if matched_place else "",
                             "line_source": (
@@ -246,6 +254,7 @@ class PipelineHub:
                         "count_mode": cm,
                         "inbound": ib,
                         "line": cam_line["line"] if cam_line else None,
+                        "gates": detect_default_gates_for_camera(u),
                         "place_code": matched_place["place_code"] if matched_place else "",
                         "place_name": matched_place["name"] if matched_place else "",
                         "line_source": cam_line["line_source"] if cam_line else "",
@@ -298,6 +307,7 @@ class PipelineHub:
                         "place_code": it.get("place_code", ""),
                         "place_name": it.get("place_name", ""),
                         "line_source": it.get("line_source", ""),
+                        "gates": it.get("gates") or [],
                         "start_min": start_min,
                         "end_min": end_min,
                         "start_time": None,
@@ -338,6 +348,8 @@ class PipelineHub:
                         job["line"] = cam_line["line"]
                         job["inbound"] = cam_line["inbound"]
                         job["line_source"] = cam_line["line_source"]
+                    if not job.get("gates"):
+                        job["gates"] = detect_default_gates_for_camera(job["name"]) or detect_default_gates_for_camera(job.get("url", ""))
                     task_state["message"] = (
                         f"Preparing {job.get('place_code') or 'Video'} {job['no']} ({job['name']})..."
                     )
@@ -521,6 +533,7 @@ class Stream:
         self.od_movement_counts: Counter = Counter()
         self.od_rows: List[Dict[str, Any]] = []
         self.gate_polys: List[Tuple[str, np.ndarray, str]] = []
+        self.gate_center: np.ndarray = np.array([0.0, 0.0])
         self._load_saved_gates()
 
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 20
@@ -542,8 +555,7 @@ class Stream:
         return m if m in ("both", "inbound", "outbound") else "both"
 
     def _load_saved_gates(self) -> None:
-        if self.job.get("gates"):
-            return
+        # Gates saved from the Next.js editor (gates.json) always override camera defaults
         gates_file = self.settings.work_dir / "gates.json"
         if gates_file.is_file():
             try:
@@ -562,10 +574,25 @@ class Stream:
                 continue
             pts = np.array([[float(x) * w, float(y) * h] for x, y in raw_line], dtype=float)
             polys.append((arm, pts, str(g.get("label", ""))))
+        # Junction centre = mean of gate midpoints; used to tell ENTRY (toward centre) from EXIT (away)
+        self.gate_center = (
+            np.mean([p.mean(axis=0) for _, p, _ in polys], axis=0) if polys else np.array([w / 2.0, h / 2.0])
+        )
         return polys
 
+    def _gate_side(self, g_poly: np.ndarray, p: np.ndarray) -> float:
+        a, b = g_poly[0], g_poly[-1]
+        d = b - a
+        return float(d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0]))
+
     def _od_snapshot(self) -> Dict[str, Dict[str, int]]:
-        return {m: dict(self.od_counts.get(m, Counter())) for m in MOVEMENT_TYPES}
+        totals = self.direction_totals()
+        return {
+            "inbound": dict(totals["in"]),
+            "outbound": dict(totals["out"]),
+            "internal": dict(totals["internal"]),
+            "external": dict(totals["external"]),
+        }
 
     def render_initial_preview(self) -> None:
         cap = cv2.VideoCapture(self.job["path"])
@@ -578,8 +605,8 @@ class Stream:
         if ok:
             g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
             if g_polys:
-                draw_gates(frame, g_polys)
-                draw_od_panel(frame, self.od_counts, self.job.get("place_code", ""))
+                draw_gates(frame, g_polys, gate_center=self.gate_center)
+                draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
             else:
                 draw_line(
                     frame,
@@ -587,7 +614,16 @@ class Stream:
                     self.settings,
                     count_mode=self.count_mode,
                 )
-            draw_panel(frame, Counter(), Counter(), 0, self.settings, video_sec=self.start_min * 60.0, count_mode=self.count_mode)
+            draw_panel(
+                frame,
+                Counter(),
+                Counter(),
+                0,
+                self.settings,
+                video_sec=self.start_min * 60.0,
+                count_mode=self.count_mode,
+                od_mode=bool(g_polys),
+            )
             self.last_img = frame
             self.frame_ver += 1
             self._publish_ws_packet(frame, video_sec=self.start_min * 60.0)
@@ -664,16 +700,21 @@ class Stream:
 
     def direction_totals(self) -> Dict[str, Counter]:
         vbgr = self.settings.vehicle_bgr
-        totals = {d: Counter() for d in DIRECTIONS}
+        all_keys = ("in", "out", "internal", "external")
+        totals = {d: Counter() for d in all_keys}
+        has_gates = bool(self.job.get("gates"))
         mode = self.count_mode
         for (_, d, category), v in list(self.live.items()):
-            if mode == "inbound" and d != "in":
+            if d not in totals:
                 continue
-            if mode == "outbound" and d != "out":
-                continue
+            if not has_gates:
+                if mode == "inbound" and d != "in":
+                    continue
+                if mode == "outbound" and d != "out":
+                    continue
             if category in vbgr:
                 totals[d][category] += v
-        for d in DIRECTIONS:
+        for d in all_keys:
             totals[d]["Total"] = sum(totals[d][c] for c in self.settings.hud_order)
         return totals
 
@@ -936,6 +977,12 @@ class Stream:
             return
 
         _, _, _, dir_label, _ = self.settings.direction_Info()
+        ext_dir_labels = {
+            "in": dir_label["in"],
+            "out": dir_label["out"],
+            "internal": "INTERNAL",
+            "external": "EXTERNAL",
+        }
         step_sec = self.settings.interval_min * 60
         row = {
             "date": self.job.get("date", ""),
@@ -943,7 +990,7 @@ class Stream:
             "time_s": t["time_s"],
             "clock": clock(t["time_s"], self.job.get("start_time")),
             "dir_key": t["dir"],
-            "direction": dir_label[t["dir"]],
+            "direction": ext_dir_labels.get(t["dir"], dir_label.get(t["dir"], str(t["dir"]).upper())),
             "category": category,
             "track_id": tid,
             "co2_kg": EF_CO2[category] * self.settings.road_km,
@@ -1071,20 +1118,35 @@ class Stream:
                 t["prev_pt"] = pt
 
                 # Multi-Arm Gate O-D Tracking (Inbound / Outbound / Internal / External)
+                # ENTRY = crossing a gate toward the junction centre (sets origin arm);
+                # EXIT  = crossing a gate away from the centre (sets destination arm -> classify movement).
                 if self.gate_polys and prev_pt is not None and not t.get("od_counted"):
                     for arm, g_poly, _g_lbl in self.gate_polys:
                         if crosses(prev_pt, pt, g_poly):
+                            centre_side = self._gate_side(g_poly, self.gate_center)
+                            now_side = self._gate_side(g_poly, pt)
+                            entering = (centre_side * now_side) > 0
                             origin = t.get("origin_arm")
-                            if origin is None:
+                            if entering:
                                 t["origin_arm"] = arm
                                 t["origin_t"] = round(i / fps, 2)
                                 break
-                            elif arm != origin:
+                            if origin is None or arm == origin:
+                                # Exit without a known entry (vehicle was already inside at video start) -> skip
+                                break
+                            if True:
                                 t["od_counted"] = True
                                 mv = classify_od_movement(self.job.get("place_code", ""), origin, arm)
                                 if mv:
                                     mtype = mv["type"]
                                     mid = mv["id"]
+                                    od_to_dkey = {
+                                        "inbound": "in",
+                                        "outbound": "out",
+                                        "internal": "internal",
+                                        "external": "external",
+                                    }
+                                    dkey = od_to_dkey.get(mtype, "in")
                                     self.od_counts[mtype][cat] += 1
                                     self.od_movement_counts[mid] += 1
                                     t_sec = round(i / fps, 2)
@@ -1108,10 +1170,10 @@ class Stream:
                                         "video_sec": t_sec,
                                         "tid": tid,
                                     }
-                                    # Also reflect inbound/outbound into standard IN/OUT totals
-                                    if mtype in ("inbound", "outbound") and not t["counted"]:
-                                        dkey = "in" if mtype == "inbound" else "out"
+                                    # Record all 4 O-D movement types (Inbound/Outbound/Internal/External) into live & CLIP verifier
+                                    if not t["counted"]:
                                         t["counted"], t["dir"] = True, dkey
+                                        t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
                                         t["time_s"] = t_sec
                                         t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
                                         t["shown"] = (int(t_sec // step_sec), dkey, cat)
@@ -1147,7 +1209,14 @@ class Stream:
                         }
 
                 if canvas is not None:
-                    draw_vehicle_box(canvas, sbox, cat, self.settings, direction=t["dir"], tid=tid)
+                    draw_vehicle_box(
+                        canvas,
+                        sbox,
+                        cat,
+                        self.settings,
+                        direction=t.get("od_tag") or t["dir"],
+                        tid=tid,
+                    )
 
         for tid, t in list(self.tracks.items()):
             gone = (i - t["last"]) > 3 * fps
@@ -1159,8 +1228,8 @@ class Stream:
         video_sec = (i + 1) / fps
         if canvas is not None:
             if self.gate_polys:
-                draw_gates(canvas, self.gate_polys)
-                draw_od_panel(canvas, self.od_counts, self.job.get("place_code", ""))
+                draw_gates(canvas, self.gate_polys, gate_center=self.gate_center)
+                draw_od_panel(canvas, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
             else:
                 draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
             draw_panel(
@@ -1171,6 +1240,7 @@ class Stream:
                 self.settings,
                 video_sec=video_sec,
                 count_mode=mode,
+                od_mode=bool(self.gate_polys),
             )
             if self.wq is not None:
                 self.wq.put(canvas)
@@ -1361,8 +1431,11 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
     by_date_dir = everything.groupby(["date", "direction"], sort=False)[cols_sum].sum().reset_index()
 
     summary = everything.groupby("direction")[COLUMNS + ["Total"]].sum().T
-    summary = summary.reindex(columns=[to_in, to_out], fill_value=0)
-    summary["Both directions"] = summary.sum(axis=1)
+    extra_od_cols = [c for c in ("INTERNAL", "EXTERNAL") if c in summary.columns]
+    summary = summary.reindex(columns=[to_in, to_out] + extra_od_cols, fill_value=0)
+    summary["Both directions"] = summary[[to_in, to_out]].sum(axis=1)
+    if extra_od_cols:
+        summary["All movements"] = summary[[to_in, to_out] + extra_od_cols].sum(axis=1)
     summary.to_csv(settings.work_dir / "survey_summary.csv", index_label="Category")
 
     LOG.ok("SUMMARY", "PER-VIDEO CLASSIFIED TOTALS:\n" + pv_df.to_string(index=False))
@@ -1370,15 +1443,18 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
 
     summary_records = []
     for cat in summary.index:
-        summary_records.append(
-            {
-                "category": cat,
-                "label": settings.display_label.get(cat, cat),
-                "inbound": int(summary.at[cat, to_in]),
-                "outbound": int(summary.at[cat, to_out]),
-                "both": int(summary.at[cat, "Both directions"]),
-            }
-        )
+        rec: Dict[str, Any] = {
+            "category": cat,
+            "label": settings.display_label.get(cat, cat),
+            "inbound": int(summary.at[cat, to_in]),
+            "outbound": int(summary.at[cat, to_out]),
+            "both": int(summary.at[cat, "Both directions"]),
+        }
+        if "INTERNAL" in summary.columns:
+            rec["internal"] = int(summary.at[cat, "INTERNAL"])
+        if "EXTERNAL" in summary.columns:
+            rec["external"] = int(summary.at[cat, "EXTERNAL"])
+        summary_records.append(rec)
 
     report = {
         "inbound_header": to_in,

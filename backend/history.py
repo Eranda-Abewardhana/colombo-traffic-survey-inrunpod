@@ -85,6 +85,8 @@ class HistoryStore:
         compact_events: List[Dict[str, Any]] = []
         counts_in = {c: 0 for c in COLUMNS}
         counts_out = {c: 0 for c in COLUMNS}
+        counts_internal = {c: 0 for c in COLUMNS}
+        counts_external = {c: 0 for c in COLUMNS}
 
         for idx, r in enumerate(sorted_rows, start=1):
             d_key = r.get("dir_key") or ("in" if r.get("direction") == dir_label["in"] else "out")
@@ -92,6 +94,10 @@ class HistoryStore:
             if cat in COLUMNS:
                 if d_key == "in":
                     counts_in[cat] += 1
+                elif d_key == "internal":
+                    counts_internal[cat] += 1
+                elif d_key == "external":
+                    counts_external[cat] += 1
                 else:
                     counts_out[cat] += 1
             compact_events.append(
@@ -108,8 +114,18 @@ class HistoryStore:
 
         counts_in["Total"] = sum(counts_in[c] for c in COLUMNS)
         counts_out["Total"] = sum(counts_out[c] for c in COLUMNS)
-        counts_both = {c: counts_in[c] + counts_out[c] for c in COLUMNS}
-        counts_both["Total"] = counts_in["Total"] + counts_out["Total"]
+        counts_internal["Total"] = sum(counts_internal[c] for c in COLUMNS)
+        counts_external["Total"] = sum(counts_external[c] for c in COLUMNS)
+        counts_both = {
+            c: counts_in[c] + counts_out[c] + counts_internal[c] + counts_external[c]
+            for c in COLUMNS
+        }
+        counts_both["Total"] = (
+            counts_in["Total"]
+            + counts_out["Total"]
+            + counts_internal["Total"]
+            + counts_external["Total"]
+        )
 
         duration_s = round(max(0.0, processed_end_s - processed_start_s), 2)
 
@@ -138,6 +154,8 @@ class HistoryStore:
             "final_counts": {
                 "in": counts_in,
                 "out": counts_out,
+                "internal": counts_internal,
+                "external": counts_external,
                 "both": counts_both,
             },
             "intervals": table.to_dict("records"),

@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-# Pre-calibrated kerb-to-kerb yellow line on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
+# Pre-calibrated kerb-to-kerb stop line & 5-Arm O-D Gates on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
 # C11/C18/C36/C2 are different camera angles, so they use YOLO26n auto-detection (+ manual drag in UI).
-_C1_LINE = [[0.425, 0.585], [0.905, 0.650]]
+_C1_LINE = [[0.395, 0.580], [0.895, 0.632]]
 _C1_INBOUND = "down"
 
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
@@ -123,8 +123,26 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     "C1": {
         "line": _C1_LINE,
         "inbound": _C1_INBOUND,
-        "line_source": "C5 / C1_Lens1 kerb boundary preset",
+        "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
     }
+}
+
+# Default Multi-Arm O-D Gates for C5 / C1_Lens1 camera frame (normalized 0..1 frame coordinates).
+# Camera looks NE across the C5 junction:
+#   Arm A = Dam St west (LK050, left alley with red No-Entry sign, one-way into junction)
+#   Arm B = Saunders Pl north (LK047, wide road ahead past CCS Traders white stop line)
+#   Arm C = Old Moor St (LK048, right edge mouth below yellow pillar, one-way into junction)
+#   Arm D = Dam St east (LK049, bottom-right double white stop-line mouth)
+#   Arm E = Saunders Pl south (LK046, bottom foreground road mouth)
+_C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
+CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
+    "C1": [
+        {"arm": "A", "line": [[0.025, 0.675], [0.305, 0.595]], "label": _C5_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.395, 0.580], [0.895, 0.632]], "label": _C5_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.895, 0.640], [0.915, 0.795]], "label": _C5_ARM_LABELS["C"]},
+        {"arm": "D", "line": [[0.915, 0.805], [0.725, 0.920]], "label": _C5_ARM_LABELS["D"]},
+        {"arm": "E", "line": [[0.025, 0.885], [0.715, 0.920]], "label": _C5_ARM_LABELS["E"]},
+    ]
 }
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C5-C11).
@@ -151,7 +169,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "note": "Old Moor Street and Dam Street west are one-way towards the junction.",
         "default_line": _C1_LINE,
         "default_inbound": _C1_INBOUND,
-        "default_line_source": "C5 / C1_Lens1 kerb boundary preset (C11 auto-detects)",
+        "default_line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+        "default_gates": CAMERA_DEFAULT_GATES["C1"],
     },
     {
         "place_code": "C6",
@@ -310,6 +329,7 @@ def _make_video(
     h1 = f"{hour_start:02d}"
     h2 = f"{hour_start + 1:02d}"
     cam_line = CAMERA_DEFAULT_LINES.get(camera_id.upper())
+    cam_gates = CAMERA_DEFAULT_GATES.get(camera_id.upper())
     return {
         "id": f"{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
         "place_code": place_code,
@@ -324,6 +344,7 @@ def _make_video(
         "line": cam_line["line"] if cam_line else None,
         "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
         "line_source": cam_line["line_source"] if cam_line else "",
+        "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in cam_gates] if cam_gates else [],
     }
 
 
@@ -447,6 +468,14 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
     if cam_id and cam_id in CAMERA_DEFAULT_LINES:
         return CAMERA_DEFAULT_LINES[cam_id]
     return None
+
+
+def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
+    """Returns a deep copy of the default A/B/C/D/E O-D arm gates for the camera (e.g. C1 -> C5), else []."""
+    cam_id = detect_camera_id(name_or_url)
+    if cam_id and cam_id in CAMERA_DEFAULT_GATES:
+        return [dict(g, line=[list(p) for p in g["line"]]) for g in CAMERA_DEFAULT_GATES[cam_id]]
+    return []
 
 
 def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:

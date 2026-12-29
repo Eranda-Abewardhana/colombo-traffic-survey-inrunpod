@@ -564,6 +564,25 @@ export default function LineEditorModal({
                 >
                   <Trash2 className="h-3 w-3" /> Clear All
                 </button>
+                {gatesInfo?.default_gates && gatesInfo.default_gates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGates(
+                        gatesInfo.default_gates!.map((g) => ({
+                          ...g,
+                          line: g.line.map((p) => [p[0], p[1]] as [number, number]),
+                        }))
+                      );
+                      setMsg(
+                        `Restored default ${gatesInfo.place_code} 5-Arm Gates (A–E) for Inbound / Outbound / Internal / External!`
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#FFD600] bg-black px-2.5 py-1 font-bold text-[#FFD600] hover:bg-[#FFD600] hover:text-black"
+                  >
+                    <Sparkles className="h-3 w-3" /> Reset {gatesInfo.place_code} Preset Gates (A–E)
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">

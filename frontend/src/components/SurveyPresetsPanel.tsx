@@ -43,7 +43,7 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "C5_C1",
     label: "C5 · C1",
-    sublabel: "Lens 1 · Dec 17 · BOTH",
+    sublabel: "Lens 1 · Dec 17 · 4-WAY O–D (In/Out/Int/Ext)",
     match: (v) => v.camera_id === "C1",
   },
   {
@@ -168,6 +168,7 @@ export default function SurveyPresetsPanel({
           count_mode: v.count_mode,
           inbound: v.line ? v.inbound : "",
           line: v.line,
+          gates: v.gates,
         })),
         start_min: Number(startMin) || 0,
         end_min: fullDuration ? "full" : Number(endMin) || 60,
@@ -221,8 +222,8 @@ export default function SurveyPresetsPanel({
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               Mapped by Place &amp; Camera ID with diagram-verified{" "}
-              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Both</b> rules.{" "}
-              <b style={{ color: "var(--ui-accent)" }}>C1 (C5)</b> includes its kerb-to-kerb yellow line preset;{" "}
+              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> rules.{" "}
+              <b style={{ color: "var(--ui-accent)" }}>C1 (C5)</b> ships with all 5 Arm O–D Gates (A–E) enabled by default;{" "}
               C11, C18, C36 &amp; C2 auto-detect their yellow boundary (editable in UI).
             </p>
           </div>
@@ -569,6 +570,7 @@ export default function SurveyPresetsPanel({
                 const loaded = isVideoLoaded(v);
                 const busy = loadingIds.includes(v.id);
                 const checked = selectedIds.includes(v.id);
+                const hasPresetGates = Boolean(v.gates && v.gates.length >= 2);
                 const hasPresetLine = Boolean(v.line && v.line.length >= 2);
                 return (
                   <div
@@ -605,12 +607,22 @@ export default function SurveyPresetsPanel({
                             {v.place_code} · {v.camera_id}
                             {v.date ? ` · ${v.date.slice(5)}` : ""}
                           </span>
-                          <ModeBadge mode={v.count_mode} />
+                          {hasPresetGates ? (
+                            <span className="rounded bg-[#FFD600] px-1.5 py-0.5 font-mono text-[9px] font-black uppercase text-black">
+                              4-WAY O–D (IN · OUT · INT · EXT)
+                            </span>
+                          ) : (
+                            <ModeBadge mode={v.count_mode} />
+                          )}
                           <span
                             className="font-mono"
-                            style={{ color: hasPresetLine ? "#FFD600" : "var(--ui-muted)" }}
+                            style={{ color: hasPresetGates || hasPresetLine ? "#FFD600" : "var(--ui-muted)" }}
                           >
-                            {hasPresetLine ? "Yellow Line Preset" : "Auto-Detect Line"}
+                            {hasPresetGates
+                              ? "5 Arm Gates A–E Preset"
+                              : hasPresetLine
+                              ? "Yellow Line Preset"
+                              : "Auto-Detect Line"}
                           </span>
                         </div>
                       </div>

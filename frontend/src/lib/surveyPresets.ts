@@ -34,16 +34,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "Old Moor Street and Dam Street west are one-way towards the junction.",
       "default_line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "default_inbound": "down",
-      "default_line_source": "C5 / C1_Lens1 kerb boundary preset (C11 auto-detects)",
+      "default_line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "default_gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ],
       "arms": [
         "A",
         "B",
@@ -418,16 +490,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_07_08",
@@ -442,16 +586,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_08_09",
@@ -466,16 +682,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_09_10",
@@ -490,16 +778,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_10_11",
@@ -514,16 +874,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_11_12",
@@ -538,16 +970,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_12_13",
@@ -562,16 +1066,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_13_14",
@@ -586,16 +1162,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_14_15",
@@ -610,16 +1258,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_15_16",
@@ -634,16 +1354,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_16_17",
@@ -658,16 +1450,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_17_18",
@@ -682,16 +1546,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_18_19",
@@ -706,16 +1642,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c1_20261217_19_20",
@@ -730,16 +1738,88 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": [
         [
-          0.425,
-          0.585
+          0.395,
+          0.58
         ],
         [
-          0.905,
-          0.65
+          0.895,
+          0.632
         ]
       ],
       "inbound": "down",
-      "line_source": "C5 / C1_Lens1 kerb boundary preset"
+      "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.025,
+              0.675
+            ],
+            [
+              0.305,
+              0.595
+            ]
+          ],
+          "label": "Dam St west (LK050)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.395,
+              0.58
+            ],
+            [
+              0.895,
+              0.632
+            ]
+          ],
+          "label": "Saunders Pl north (LK047)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.895,
+              0.64
+            ],
+            [
+              0.915,
+              0.795
+            ]
+          ],
+          "label": "Old Moor St (LK048)"
+        },
+        {
+          "arm": "D",
+          "line": [
+            [
+              0.915,
+              0.805
+            ],
+            [
+              0.725,
+              0.92
+            ]
+          ],
+          "label": "Dam St east (LK049)"
+        },
+        {
+          "arm": "E",
+          "line": [
+            [
+              0.025,
+              0.885
+            ],
+            [
+              0.715,
+              0.92
+            ]
+          ],
+          "label": "Saunders Pl south (LK046)"
+        }
+      ]
     },
     {
       "id": "c5_c11_20261217_06_07",
@@ -754,7 +1834,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_07_08",
@@ -769,7 +1850,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_08_09",
@@ -784,7 +1866,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_09_10",
@@ -799,7 +1882,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_10_11",
@@ -814,7 +1898,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_11_12",
@@ -829,7 +1914,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_12_13",
@@ -844,7 +1930,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_13_14",
@@ -859,7 +1946,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_14_15",
@@ -874,7 +1962,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_15_16",
@@ -889,7 +1978,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_16_17",
@@ -904,7 +1994,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_17_18",
@@ -919,7 +2010,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c5_c11_20261217_18_19",
@@ -934,7 +2026,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "both",
       "line": null,
       "inbound": "down",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_06_07",
@@ -949,7 +2042,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_07_08",
@@ -964,7 +2058,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_08_09",
@@ -979,7 +2074,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_09_10",
@@ -994,7 +2090,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_10_11",
@@ -1009,7 +2106,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_11_12",
@@ -1024,7 +2122,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_12_13",
@@ -1039,7 +2138,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_13_14",
@@ -1054,7 +2154,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_14_15",
@@ -1069,7 +2170,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_15_16",
@@ -1084,7 +2186,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_16_17",
@@ -1099,7 +2202,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_17_18",
@@ -1114,7 +2218,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_18_19",
@@ -1129,7 +2234,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c7_c18_20261217_19_20",
@@ -1144,7 +2250,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "inbound",
       "line": null,
       "inbound": "left",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_07_08",
@@ -1159,7 +2266,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_08_09",
@@ -1174,7 +2282,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_09_10",
@@ -1189,7 +2298,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_10_11",
@@ -1204,7 +2314,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_11_12",
@@ -1219,7 +2330,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_12_13",
@@ -1234,7 +2346,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_13_14",
@@ -1249,7 +2362,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_14_15",
@@ -1264,7 +2378,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_15_16",
@@ -1279,7 +2394,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_16_17",
@@ -1294,7 +2410,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_17_18",
@@ -1309,7 +2426,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c9_c36_20261217_18_19",
@@ -1324,7 +2442,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "right",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_08_09",
@@ -1339,7 +2458,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_09_10",
@@ -1354,7 +2474,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_10_11",
@@ -1369,7 +2490,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_11_12",
@@ -1384,7 +2506,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_12_13",
@@ -1399,7 +2522,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_13_14",
@@ -1414,7 +2538,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_14_15",
@@ -1429,7 +2554,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_15_16",
@@ -1444,7 +2570,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_16_17",
@@ -1459,7 +2586,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_17_18",
@@ -1474,7 +2602,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_18_19",
@@ -1489,7 +2618,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261212_19_20",
@@ -1504,7 +2634,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_07_08",
@@ -1519,7 +2650,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_08_09",
@@ -1534,7 +2666,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_09_10",
@@ -1549,7 +2682,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_10_11",
@@ -1564,7 +2698,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_11_12",
@@ -1579,7 +2714,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_12_13",
@@ -1594,7 +2730,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_13_14",
@@ -1609,7 +2746,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_14_15",
@@ -1624,7 +2762,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_15_16",
@@ -1639,7 +2778,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_16_17",
@@ -1654,7 +2794,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_17_18",
@@ -1669,7 +2810,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_18_19",
@@ -1684,7 +2826,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     },
     {
       "id": "c11_c2_20261217_19_20",
@@ -1699,7 +2842,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": null,
       "inbound": "up",
-      "line_source": ""
+      "line_source": "",
+      "gates": []
     }
   ]
 };

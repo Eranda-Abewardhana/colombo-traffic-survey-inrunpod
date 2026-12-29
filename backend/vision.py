@@ -199,11 +199,20 @@ _OD_BGR_COLORS: Dict[str, Tuple[int, int, int]] = {
 }
 
 
-def draw_gates(img: np.ndarray, gate_polys: List[Tuple[str, np.ndarray, str]]) -> None:
-    """Draws color-coded Arm Gate lines (A/B/C/D/E) for O-D movement tracking."""
+def draw_gates(
+    img: np.ndarray,
+    gate_polys: List[Tuple[str, np.ndarray, str]],
+    gate_center: Optional[np.ndarray] = None,
+) -> None:
+    """Draws color-coded Arm Gate lines (A/B/C/D/E) with junction-inward pointers for O-D movement tracking."""
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     black_bgr = (10, 10, 10)
+    center = (
+        gate_center
+        if gate_center is not None
+        else (np.mean([p.mean(axis=0) for _, p, _ in gate_polys], axis=0) if gate_polys else np.array([W / 2.0, H / 2.0]))
+    )
     for arm, P, label in gate_polys:
         col = _ARM_BGR_COLORS.get(arm.upper(), (0, 214, 255))
         pts = P.astype(np.int32)
@@ -213,13 +222,25 @@ def draw_gates(img: np.ndarray, gate_polys: List[Tuple[str, np.ndarray, str]]) -
         for px, py in pts:
             cv2.circle(img, (int(px), int(py)), rad + 2, black_bgr, -1, cv2.LINE_AA)
             cv2.circle(img, (int(px), int(py)), rad, col, -1, cv2.LINE_AA)
-        mid = P.mean(axis=0).astype(int)
-        tag = f"GATE {arm.upper()}" + (f" · {label[:16]}" if label else "")
+
+        mid_f = P.mean(axis=0)
+        vec = center - mid_f
+        v_norm = float(np.hypot(vec[0], vec[1]))
+        if v_norm > 4.0:
+            tip_f = mid_f + (vec / v_norm) * (H * 0.045)
+            m_i = (int(round(mid_f[0])), int(round(mid_f[1])))
+            t_i = (int(round(tip_f[0])), int(round(tip_f[1])))
+            cv2.arrowedLine(img, m_i, t_i, black_bgr, max(3, round(4.2 * z)), cv2.LINE_AA, tipLength=0.32)
+            cv2.arrowedLine(img, m_i, t_i, col, max(2, round(2.4 * z)), cv2.LINE_AA, tipLength=0.32)
+
+        mid = mid_f.astype(int)
+        short_lbl = label.split("(")[0].strip()[:16] if label else ""
+        tag = f"GATE {arm.upper()}" + (f" · {short_lbl}" if short_lbl else "")
         fs = 0.50 * z
         ft = max(1, round(1.5 * z))
         (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
         tx = int(np.clip(mid[0] - tw / 2, 6, W - tw - 10))
-        ty = int(np.clip(mid[1] - 8, th + 6, H - 8))
+        ty = int(np.clip(mid[1] - 10, th + 6, H - 8))
         cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), black_bgr, -1)
         cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), col, 1)
         cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
@@ -229,13 +250,15 @@ def draw_od_panel(
     img: np.ndarray,
     od_counts: Dict[str, Counter],
     place_code: str = "",
+    od_movement_counts: Optional[Counter] = None,
 ) -> None:
-    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary box on the frame."""
+    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary & legend box on the frame."""
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     row_h = int(26 * z)
-    pw = int(310 * z)
-    ph = row_h * 5 + int(16 * z)
+    has_mvs = bool(od_movement_counts)
+    pw = int(335 * z)
+    ph = row_h * (6 if has_mvs else 5) + int(18 * z)
     x0 = max(6, W - pw - int(14 * z))
     y0 = int(16 * z)
     x1, y1 = min(W - 4, x0 + pw), min(H - 4, y0 + ph)
@@ -247,15 +270,27 @@ def draw_od_panel(
 
     fs = 0.52 * z
     ft = max(1, round(1.5 * z))
-    title = f"O-D MOVEMENTS ({place_code})" if place_code else "O-D MOVEMENTS"
+    title = f"4-WAY O-D ({place_code})" if place_code else "4-WAY O-D MOVEMENTS"
     cv2.putText(img, title, (x0 + int(12 * z), y0 + int(22 * z)), cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 214, 255), ft, cv2.LINE_AA)
+    hints = {
+        "inbound": "INBOUND",
+        "outbound": "OUTBOUND",
+        "internal": "INTERNAL",
+        "external": "EXTERNAL",
+    }
     for idx, mtype in enumerate(("inbound", "outbound", "internal", "external"), start=1):
         ry = y0 + int(22 * z) + idx * row_h
         col = _OD_BGR_COLORS[mtype]
-        total = sum(od_counts.get(mtype, {}).values())
+        bucket = od_counts.get(mtype, {})
+        total = bucket["Total"] if "Total" in bucket else sum(v for k, v in bucket.items() if k != "Total")
         cv2.circle(img, (x0 + int(16 * z), ry - int(5 * z)), max(4, round(4.5 * z)), col, -1, cv2.LINE_AA)
-        cv2.putText(img, mtype.upper(), (x0 + int(30 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
-        cv2.putText(img, str(total), (x1 - int(65 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
+        cv2.putText(img, hints[mtype], (x0 + int(30 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
+        cv2.putText(img, str(total), (x1 - int(62 * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
+
+    if has_mvs and od_movement_counts:
+        top_mvs = " ".join(f"{k}:{v}" for k, v in sorted(od_movement_counts.items())[:6])
+        my = y0 + int(22 * z) + 5 * row_h
+        cv2.putText(img, top_mvs[:34], (x0 + int(12 * z), my), cv2.FONT_HERSHEY_SIMPLEX, fs * 0.82, (210, 210, 210), max(1, ft - 1), cv2.LINE_AA)
 
 
 def draw_vehicle_box(
@@ -287,8 +322,14 @@ def draw_vehicle_box(
     label_txt = settings.display_label.get(category, category)
     if settings.show_track_id and tid is not None:
         label_txt = f"{label_txt} #{tid}"
-    if counted and direction in dir_short:
-        label_txt = f"{label_txt} {dir_short[direction]}"
+    od_short_map = {"internal": "INT", "external": "EXT", "inbound": "IN", "outbound": "OUT"}
+    if counted and direction:
+        if direction in dir_short:
+            label_txt = f"{label_txt} {dir_short[direction]}"
+        elif direction in od_short_map:
+            label_txt = f"{label_txt} {od_short_map[direction]}"
+        else:
+            label_txt = f"{label_txt} {direction}"
     fs = 0.52 * z
     ft = max(1, round(1.5 * z))
     (tw, th), _ = cv2.getTextSize(label_txt, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
@@ -315,6 +356,7 @@ def draw_panel(
     settings: Settings,
     video_sec: float = 0.0,
     count_mode: str = "both",
+    od_mode: bool = False,
 ) -> None:
     vbgr = settings.vehicle_bgr
     hud_order = settings.hud_order
@@ -331,7 +373,10 @@ def draw_panel(
 
     vh, rem = divmod(max(0.0, float(video_sec)), 3600.0)
     vm, vs = divmod(rem, 60.0)
-    mode_tag = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY"}.get(count_mode, "BOTH DIRECTIONS")
+    if od_mode:
+        mode_tag = "4-WAY O-D: INBOUND · OUTBOUND · INTERNAL · EXTERNAL"
+    else:
+        mode_tag = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY"}.get(count_mode, "BOTH DIRECTIONS")
     sub_txt = f"video {int(vh):02d}:{int(vm):02d}:{vs:04.1f}  |  {mode_tag}"
     sx, sy = int(18 * z), int(78 * z)
     cv2.putText(img, sub_txt, (sx + 1, sy + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 0, 0), max(1, round(2.2 * z)), cv2.LINE_AA)
@@ -339,9 +384,53 @@ def draw_panel(
 
     x0, y0 = int(14 * z), int(88 * z)
     row_h = int(28 * z)
-    n_rows = len(hud_order) + 2 + (1 if settings.show_co2 else 0)
+    n_rows = len(hud_order) + 2 + (1 if (settings.show_co2 and not od_mode) else 0)
     fs = 0.54 * z
     ft = max(1, round(1.5 * z))
+
+    if od_mode:
+        od_dirs = ("in", "out", "internal", "external")
+        cols_x = [14, 180, 295, 415, 535, 650]
+        pw = int(735 * z)
+        headers = ["VEHICLE", "INBOUND", "OUTBOUND", "INTERNAL", "EXTERNAL", "TOTAL"]
+        hdr_cols = [
+            (0, 214, 255),
+            _OD_BGR_COLORS["inbound"],
+            _OD_BGR_COLORS["outbound"],
+            _OD_BGR_COLORS["internal"],
+            _OD_BGR_COLORS["external"],
+            (0, 214, 255),
+        ]
+        ph = row_h * n_rows + int(14 * z)
+        x1, y1 = min(W - 4, x0 + pw), min(H - 4, y0 + ph)
+
+        roi = img[y0:y1, x0:x1]
+        dark = np.full_like(roi, 10)
+        cv2.addWeighted(roi, 0.22, dark, 0.78, 0, dst=roi)
+        cv2.rectangle(img, (x0, y0), (x1, y1), (0, 214, 255), 1)
+
+        hy = y0 + int(23 * z)
+        for cx_off, h_txt, h_col in zip(cols_x, headers, hdr_cols):
+            cv2.putText(img, h_txt, (x0 + int(cx_off * z), hy), cv2.FONT_HERSHEY_SIMPLEX, fs * 0.88, h_col, ft, cv2.LINE_AA)
+
+        for idx, cat in enumerate(hud_order, start=1):
+            ry = y0 + int(23 * z) + idx * row_h
+            col = vbgr[cat]
+            d_vals = [whole[(d, cat)] for d in od_dirs]
+            vals = [settings.display_label.get(cat, cat)] + [str(v) for v in d_vals] + [str(sum(d_vals))]
+            for cx_off, val in zip(cols_x, vals):
+                cv2.putText(img, val, (x0 + int(cx_off * z), ry), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
+
+        tot_idx = len(hud_order) + 1
+        sep_y = y0 + int(23 * z) + tot_idx * row_h - int(20 * z)
+        cv2.line(img, (x0 + int(10 * z), sep_y), (x1 - int(10 * z), sep_y), (95, 95, 95), 1)
+        ty = y0 + int(23 * z) + tot_idx * row_h
+        d_tots = [sum(whole[(d, c)] for c in hud_order) for d in od_dirs]
+        tot_vals = ["TOTAL"] + [str(v) for v in d_tots] + [str(sum(d_tots))]
+        for cx_off, val in zip(cols_x, tot_vals):
+            cv2.putText(img, val, (x0 + int(cx_off * z), ty), cv2.FONT_HERSHEY_SIMPLEX, fs, (245, 245, 245), ft, cv2.LINE_AA)
+        return
+
     im = settings.interval_min
     if count_mode == "inbound":
         active_dirs: Tuple[str, ...] = ("in",)
@@ -905,7 +994,10 @@ def interval_table(
         counts[(k, r["direction"], r["category"])] += 1
         co2[(k, r["direction"])] += r["co2_kg"]
     count_mode = str(cfg.get("count_mode", "both")).lower()
-    if count_mode == "inbound":
+    has_gates = bool(cfg.get("gates"))
+    if has_gates:
+        included_dirs = [dir_label["in"], dir_label["out"], "INTERNAL", "EXTERNAL"]
+    elif count_mode == "inbound":
         included_dirs = [dir_label["in"]]
     elif count_mode == "outbound":
         included_dirs = [dir_label["out"]]
@@ -933,17 +1025,33 @@ def interval_table(
 
 def as_text(table: pd.DataFrame, settings: Settings) -> str:
     to_in, to_out, txt_heads, _, _ = settings.direction_Info()
+    has_od = (not table.empty) and any(d in ("INTERNAL", "EXTERNAL") for d in table["direction"].unique())
     blocks: List[str] = []
     for (date, start, end), g in table.groupby(["date", "from", "to"], sort=False):
         g = g.set_index("direction")
-        lines = [
-            f"{date} {start} to {end}".strip(),
-            f"{'':<13}{txt_heads[0]:>16}{txt_heads[1]:>16}{'Total':>9}",
-        ]
-        for c in COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else []):
-            a = g.at[to_in, c] if to_in in g.index else 0
-            b = g.at[to_out, c] if to_out in g.index else 0
-            lines.append(f"{settings.display_label.get(c, c):<13}{a:>16}{b:>16}{round(a + b, 2):>9}")
+        if has_od:
+            lines = [
+                f"{date} {start} to {end}".strip(),
+                f"{'':<13}{txt_heads[0]:>13}{txt_heads[1]:>13}{'Internal':>12}{'External':>12}{'Total':>9}",
+            ]
+            for c in COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else []):
+                v_in = g.at[to_in, c] if to_in in g.index else 0
+                v_out = g.at[to_out, c] if to_out in g.index else 0
+                v_int = g.at["INTERNAL", c] if "INTERNAL" in g.index else 0
+                v_ext = g.at["EXTERNAL", c] if "EXTERNAL" in g.index else 0
+                tot = round(v_in + v_out + v_int + v_ext, 2)
+                lines.append(
+                    f"{settings.display_label.get(c, c):<13}{v_in:>13}{v_out:>13}{v_int:>12}{v_ext:>12}{tot:>9}"
+                )
+        else:
+            lines = [
+                f"{date} {start} to {end}".strip(),
+                f"{'':<13}{txt_heads[0]:>16}{txt_heads[1]:>16}{'Total':>9}",
+            ]
+            for c in COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else []):
+                a = g.at[to_in, c] if to_in in g.index else 0
+                b = g.at[to_out, c] if to_out in g.index else 0
+                lines.append(f"{settings.display_label.get(c, c):<13}{a:>16}{b:>16}{round(a + b, 2):>9}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 

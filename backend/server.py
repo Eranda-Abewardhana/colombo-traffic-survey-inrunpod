@@ -25,7 +25,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
 from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
-from .survey_presets import MOVEMENT_COLORS, PLACE_OD_SPECS, get_presets_payload
+from .survey_presets import (
+    MOVEMENT_COLORS,
+    PLACE_OD_SPECS,
+    detect_default_gates_for_camera,
+    get_presets_payload,
+)
 from .vision import fit_inbound, line_geometry, moving_tracks, suggest_line
 
 
@@ -429,6 +434,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
         j = find_job(no)
         pcode = (j.get("place_code") or "C5").upper()
         spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
+        default_gates = detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
         return {
             "place_code": pcode,
             "place_name": j.get("place_name", ""),
@@ -437,6 +443,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "od_movements": spec["od_movements"],
             "movement_colors": MOVEMENT_COLORS,
             "gates": j.get("gates") or [],
+            "default_gates": default_gates,
         }
 
     @app.post("/api/gates/{no}")
@@ -487,10 +494,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
         _verify_mutation_auth(hub, req)
         j["gates"] = []
         gates_file = hub.settings.work_dir / "gates.json"
-        if gates_file.is_file():
-            saved = json.loads(gates_file.read_text(encoding="utf-8"))
-            saved.pop(j["name"], None)
-            gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        saved = json.loads(gates_file.read_text(encoding="utf-8")) if gates_file.is_file() else {}
+        saved[j["name"]] = []
+        gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
         if st.state == "waiting" and st.cap is None:
             st.render_initial_preview()
         else:

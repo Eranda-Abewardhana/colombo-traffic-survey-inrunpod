@@ -112,6 +112,7 @@ export async function addVideoUrls(
       name?: string;
       place_code?: string;
       line?: [number, number][] | null;
+      gates?: ArmGate[];
     }[];
     count_mode?: CountMode | "auto";
     inbound?: string;

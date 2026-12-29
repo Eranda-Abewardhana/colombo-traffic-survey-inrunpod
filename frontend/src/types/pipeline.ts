@@ -170,7 +170,7 @@ export interface HistoryTimelineEvent {
   p_s: number; // Exact playback timestamp in video.mp4 (seconds)
   t_s: number; // Timestamp in original source video (seconds)
   clock: string;
-  dir: "in" | "out";
+  dir: "in" | "out" | "internal" | "external" | string;
   cat: string;
   tid: number;
 }
@@ -200,6 +200,8 @@ export interface HistoryRecord {
   final_counts: {
     in: Record<string, number>;
     out: Record<string, number>;
+    internal?: Record<string, number>;
+    external?: Record<string, number>;
     both: Record<string, number>;
   };
   intervals: IntervalRow[];
@@ -278,6 +280,7 @@ export interface GatesInfo {
   od_movements: Record<string, OdMovementSpec>;
   movement_colors: Record<string, string>;
   gates: ArmGate[];
+  default_gates?: ArmGate[];
 }
 
 export interface SurveyPlacePreset {
@@ -294,6 +297,7 @@ export interface SurveyPlacePreset {
   default_line: [number, number][] | null;
   default_inbound: "left" | "right" | "up" | "down";
   default_line_source: string;
+  default_gates?: ArmGate[];
   arms?: string[];
   arm_labels?: Record<string, string>;
   od_movements?: Record<string, OdMovementSpec>;
@@ -321,6 +325,7 @@ export interface DefaultVideoPreset {
   line: [number, number][] | null;
   inbound: "left" | "right" | "up" | "down";
   line_source?: string;
+  gates?: ArmGate[];
 }
 
 export interface PresetsPayload {

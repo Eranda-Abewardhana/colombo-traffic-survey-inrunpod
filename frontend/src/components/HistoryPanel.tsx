@@ -132,34 +132,53 @@ export default function HistoryPanel({
     return () => window.cancelAnimationFrame(rafId);
   }, [activeReplay]);
 
-  // Precompute prefix sums so any playback moment computes exact 6-category IN/OUT counts in O(1)!
+  // Precompute prefix sums so any playback moment computes exact 6-category IN/OUT/INT/EXT counts in O(1)!
   const prefixSums = useMemo(() => {
     const events = activeReplay?.events || [];
-    const inSnaps: Record<string, number>[] = [
-      { Car: 0, Van: 0, Motorbike: 0, "Three-wheel": 0, Bus: 0, Freight: 0, Total: 0 },
-    ];
-    const outSnaps: Record<string, number>[] = [
-      { Car: 0, Van: 0, Motorbike: 0, "Three-wheel": 0, Bus: 0, Freight: 0, Total: 0 },
-    ];
+    const zero = () => ({ Car: 0, Van: 0, Motorbike: 0, "Three-wheel": 0, Bus: 0, Freight: 0, Total: 0 });
+    const inSnaps: Record<string, number>[] = [zero()];
+    const outSnaps: Record<string, number>[] = [zero()];
+    const intSnaps: Record<string, number>[] = [zero()];
+    const extSnaps: Record<string, number>[] = [zero()];
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       const nextIn = { ...inSnaps[i] };
       const nextOut = { ...outSnaps[i] };
+      const nextInt = { ...intSnaps[i] };
+      const nextExt = { ...extSnaps[i] };
       if (ev.dir === "in") {
         nextIn[ev.cat] = (nextIn[ev.cat] || 0) + 1;
         nextIn.Total += 1;
+      } else if (ev.dir === "internal") {
+        nextInt[ev.cat] = (nextInt[ev.cat] || 0) + 1;
+        nextInt.Total += 1;
+      } else if (ev.dir === "external") {
+        nextExt[ev.cat] = (nextExt[ev.cat] || 0) + 1;
+        nextExt.Total += 1;
       } else {
         nextOut[ev.cat] = (nextOut[ev.cat] || 0) + 1;
         nextOut.Total += 1;
       }
       inSnaps.push(nextIn);
       outSnaps.push(nextOut);
+      intSnaps.push(nextInt);
+      extSnaps.push(nextExt);
     }
-    return { inSnaps, outSnaps };
+    return { inSnaps, outSnaps, intSnaps, extSnaps };
   }, [activeReplay]);
 
   const momentIn = prefixSums.inSnaps[activeEventIdx] || prefixSums.inSnaps[0];
   const momentOut = prefixSums.outSnaps[activeEventIdx] || prefixSums.outSnaps[0];
+  const momentInt = prefixSums.intSnaps[activeEventIdx] || prefixSums.intSnaps[0];
+  const momentExt = prefixSums.extSnaps[activeEventIdx] || prefixSums.extSnaps[0];
+  const hasOdHistory = Boolean(
+    activeReplay &&
+      ((activeReplay.final_counts?.internal?.Total || 0) > 0 ||
+        (activeReplay.final_counts?.external?.Total || 0) > 0 ||
+        (activeReplay.intervals || []).some(
+          (r) => r.direction === "INTERNAL" || r.direction === "EXTERNAL"
+        ))
+  );
   const justCrossedEvent = useMemo(() => {
     if (!activeReplay?.events || activeEventIdx <= 0) return null;
     const candidate = activeReplay.events[activeEventIdx - 1];
@@ -657,7 +676,10 @@ export default function HistoryPanel({
                     <div className="rounded-xl bg-[#FFD600] px-3 py-1.5 text-center text-black">
                       <div className="text-[9px] font-black uppercase">NOW</div>
                       <div className="font-mono text-lg font-black leading-none">
-                        {(momentIn.Total || 0) + (momentOut.Total || 0)}
+                        {(momentIn.Total || 0) +
+                          (momentOut.Total || 0) +
+                          (momentInt.Total || 0) +
+                          (momentExt.Total || 0)}
                       </div>
                     </div>
                   </div>
@@ -667,6 +689,8 @@ export default function HistoryPanel({
                       const lbl = config.categoryLabels[cat] || activeReplay.labels?.[cat] || cat;
                       const cIn = momentIn[cat] || 0;
                       const cOut = momentOut[cat] || 0;
+                      const cInt = momentInt[cat] || 0;
+                      const cExt = momentExt[cat] || 0;
                       return (
                         <div
                           key={cat}
@@ -676,13 +700,21 @@ export default function HistoryPanel({
                             {lbl}
                           </div>
                           <div className="mt-1 font-mono text-xl font-black text-white">
-                            {cIn + cOut}
+                            {cIn + cOut + cInt + cExt}
                           </div>
-                          <div className="mt-0.5 flex justify-between font-mono text-[10px] text-neutral-400">
-                            {(activeReplay.count_mode === "both" ||
-                              activeReplay.count_mode === "inbound") && <span>IN: {cIn}</span>}
-                            {(activeReplay.count_mode === "both" ||
-                              activeReplay.count_mode === "outbound") && <span>OUT: {cOut}</span>}
+                          <div className="mt-0.5 flex flex-wrap justify-between gap-1 font-mono text-[10px] text-neutral-400">
+                            {(hasOdHistory ||
+                              activeReplay.count_mode === "both" ||
+                              activeReplay.count_mode === "inbound") && (
+                              <span className="text-[#22C55E]">IN:{cIn}</span>
+                            )}
+                            {(hasOdHistory ||
+                              activeReplay.count_mode === "both" ||
+                              activeReplay.count_mode === "outbound") && (
+                              <span className="text-[#F97316]">OUT:{cOut}</span>
+                            )}
+                            {hasOdHistory && <span className="text-[#3B82F6]">INT:{cInt}</span>}
+                            {hasOdHistory && <span className="text-[#A855F7]">EXT:{cExt}</span>}
                           </div>
                         </div>
                       );
@@ -706,18 +738,22 @@ export default function HistoryPanel({
                       <thead>
                         <tr className="border-b border-neutral-800 text-[#FFD600]">
                           <th className="py-1.5 text-left">Category</th>
-                          {(activeReplay.count_mode === "both" ||
+                          {(hasOdHistory ||
+                            activeReplay.count_mode === "both" ||
                             activeReplay.count_mode === "inbound") && (
                             <th className="py-1.5 text-right">
                               {activeReplay.dir_labels?.in || "INBOUND"}
                             </th>
                           )}
-                          {(activeReplay.count_mode === "both" ||
+                          {(hasOdHistory ||
+                            activeReplay.count_mode === "both" ||
                             activeReplay.count_mode === "outbound") && (
                             <th className="py-1.5 text-right">
                               {activeReplay.dir_labels?.out || "OUTBOUND"}
                             </th>
                           )}
+                          {hasOdHistory && <th className="py-1.5 text-right">INTERNAL</th>}
+                          {hasOdHistory && <th className="py-1.5 text-right">EXTERNAL</th>}
                           <th className="py-1.5 text-right">Final Total</th>
                         </tr>
                       </thead>
@@ -727,17 +763,27 @@ export default function HistoryPanel({
                             config.categoryLabels[cat] || activeReplay.labels?.[cat] || cat;
                           const fIn = activeReplay.final_counts?.in?.[cat] || 0;
                           const fOut = activeReplay.final_counts?.out?.[cat] || 0;
+                          const fInt = activeReplay.final_counts?.internal?.[cat] || 0;
+                          const fExt = activeReplay.final_counts?.external?.[cat] || 0;
                           const fBoth = activeReplay.final_counts?.both?.[cat] || 0;
                           return (
                             <tr key={cat} className="border-b border-neutral-800/70">
                               <td className="py-1.5 font-bold">{lbl}</td>
-                              {(activeReplay.count_mode === "both" ||
+                              {(hasOdHistory ||
+                                activeReplay.count_mode === "both" ||
                                 activeReplay.count_mode === "inbound") && (
                                 <td className="py-1.5 text-right font-mono">{fIn}</td>
                               )}
-                              {(activeReplay.count_mode === "both" ||
+                              {(hasOdHistory ||
+                                activeReplay.count_mode === "both" ||
                                 activeReplay.count_mode === "outbound") && (
                                 <td className="py-1.5 text-right font-mono">{fOut}</td>
+                              )}
+                              {hasOdHistory && (
+                                <td className="py-1.5 text-right font-mono">{fInt}</td>
+                              )}
+                              {hasOdHistory && (
+                                <td className="py-1.5 text-right font-mono">{fExt}</td>
                               )}
                               <td className="py-1.5 text-right font-mono font-black text-[#FFD600]">
                                 {fBoth}
@@ -747,16 +793,28 @@ export default function HistoryPanel({
                         })}
                         <tr className="border-t-2 border-[#FFD600] font-black">
                           <td className="pt-2 text-[#FFD600]">GRAND TOTAL</td>
-                          {(activeReplay.count_mode === "both" ||
+                          {(hasOdHistory ||
+                            activeReplay.count_mode === "both" ||
                             activeReplay.count_mode === "inbound") && (
                             <td className="pt-2 text-right font-mono">
                               {activeReplay.final_counts?.in?.Total || 0}
                             </td>
                           )}
-                          {(activeReplay.count_mode === "both" ||
+                          {(hasOdHistory ||
+                            activeReplay.count_mode === "both" ||
                             activeReplay.count_mode === "outbound") && (
                             <td className="pt-2 text-right font-mono">
                               {activeReplay.final_counts?.out?.Total || 0}
+                            </td>
+                          )}
+                          {hasOdHistory && (
+                            <td className="pt-2 text-right font-mono">
+                              {activeReplay.final_counts?.internal?.Total || 0}
+                            </td>
+                          )}
+                          {hasOdHistory && (
+                            <td className="pt-2 text-right font-mono">
+                              {activeReplay.final_counts?.external?.Total || 0}
                             </td>
                           )}
                           <td className="pt-2 text-right font-mono text-base text-[#FFD600]">

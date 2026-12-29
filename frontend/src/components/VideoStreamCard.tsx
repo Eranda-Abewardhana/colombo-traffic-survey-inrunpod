@@ -361,8 +361,20 @@ export default function VideoStreamCard({
             <span className="truncate text-sm font-extrabold">{video.name}</span>
           </div>
           <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>
-            {video.total_min} min · {video.width}×{video.height} @ {video.fps} fps · Yellow Line:{" "}
-            <b style={{ color: "var(--ui-accent)" }}>{video.line_source || "auto-detected"}</b>
+            {video.total_min} min · {video.width}×{video.height} @ {video.fps} fps ·{" "}
+            {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
+              <>
+                Boundaries:{" "}
+                <b style={{ color: "var(--ui-accent)" }}>
+                  {syncMeta?.gates_count ?? video.gates?.length} Arm O–D Gates (Inbound · Outbound · Internal · External)
+                </b>
+              </>
+            ) : (
+              <>
+                Yellow Line:{" "}
+                <b style={{ color: "var(--ui-accent)" }}>{video.line_source || "auto-detected"}</b>
+              </>
+            )}
           </div>
         </div>
 
@@ -548,34 +560,63 @@ export default function VideoStreamCard({
 
         {/* Per-Video Direction Mode Quick Selector + Clock / Speed Rate */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="font-bold" style={{ color: "var(--ui-muted)" }}>
-              Direction:
-            </span>
-            {(
-              [
-                { id: "both", label: "BOTH" },
-                { id: "inbound", label: "INBOUND ONLY" },
-                { id: "outbound", label: "OUTBOUND ONLY" },
-              ] as const
-            ).map((m) => {
-              const active = activeMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  onClick={() => handleModeSwitch(m.id)}
-                  className="rounded-md border px-2 py-0.5 text-[11px] font-black transition"
+          {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-black uppercase" style={{ color: "var(--ui-accent)" }}>
+                4-Way O–D Active:
+              </span>
+              {(
+                [
+                  { label: "INBOUND", color: "#22C55E" },
+                  { label: "OUTBOUND", color: "#F97316" },
+                  { label: "INTERNAL", color: "#3B82F6" },
+                  { label: "EXTERNAL", color: "#A855F7" },
+                ] as const
+              ).map((b) => (
+                <span
+                  key={b.label}
+                  className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-black"
                   style={{
-                    backgroundColor: active ? "var(--ui-accent)" : "var(--ui-surface-alt)",
-                    borderColor: active ? "var(--ui-accent)" : "var(--ui-border)",
-                    color: active ? "#000000" : "var(--ui-text)",
+                    borderColor: b.color,
+                    color: b.color,
+                    backgroundColor: "#0A0A0A",
                   }}
                 >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: b.color }} />
+                  {b.label}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold" style={{ color: "var(--ui-muted)" }}>
+                Direction:
+              </span>
+              {(
+                [
+                  { id: "both", label: "BOTH" },
+                  { id: "inbound", label: "INBOUND ONLY" },
+                  { id: "outbound", label: "OUTBOUND ONLY" },
+                ] as const
+              ).map((m) => {
+                const active = activeMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => handleModeSwitch(m.id)}
+                    className="rounded-md border px-2 py-0.5 text-[11px] font-black transition"
+                    style={{
+                      backgroundColor: active ? "var(--ui-accent)" : "var(--ui-surface-alt)",
+                      borderColor: active ? "var(--ui-accent)" : "var(--ui-border)",
+                      color: active ? "#000000" : "var(--ui-text)",
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="font-mono text-xs" style={{ color: "var(--ui-muted)" }}>
             Clock <b style={{ color: "var(--ui-text)" }}>{activeClock}</b> ·{" "}
@@ -584,124 +625,150 @@ export default function VideoStreamCard({
           </div>
         </div>
 
-        {/* Frame-Synchronized Zero-Delay Direction Counts */}
-        <div className="space-y-1.5">
-          {(activeMode === "both" || activeMode === "inbound") && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span
-                className="rounded px-2 py-0.5 text-[11px] font-black text-black"
-                style={{ backgroundColor: "var(--ui-accent)" }}
-              >
-                {inLabel}
-              </span>
-              {visibleCats.map((cat) => {
-                const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
-                return (
-                  <span
-                    key={cat}
-                    className="rounded-md border px-2 py-0.5 font-bold"
-                    style={{
-                      backgroundColor: "var(--ui-surface-alt)",
-                      borderColor: "var(--ui-border)",
-                    }}
-                  >
-                    {lbl}: <b style={{ color: "var(--ui-accent)" }}>{countsIn?.[cat] || 0}</b>
-                  </span>
-                );
-              })}
-              <span
-                className="rounded-md border-2 px-2.5 py-0.5 font-black"
-                style={{
-                  borderColor: "var(--ui-accent)",
-                  backgroundColor: "var(--ui-surface-alt)",
-                }}
-              >
-                Total: {countsIn?.Total || 0}
-              </span>
-            </div>
-          )}
+        {/* Frame-Synchronized Zero-Delay Counts: All 4 O-D Rows (when Arm Gates active) OR 2-Way Rows */}
+        {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
+          (() => {
+            const od = syncMeta?.od_counts || video.od_counts;
+            const mCounts = syncMeta?.od_movement_counts || video.od_movement_counts || {};
+            const rowTotal = (bucket?: Record<string, number>) => {
+              if (!bucket) return 0;
+              if (typeof bucket.Total === "number") return bucket.Total;
+              return visibleCats.reduce((acc, c) => acc + (bucket[c] || 0), 0);
+            };
+            const odRows = [
+              { key: "inbound", label: "INBOUND", color: "#22C55E", data: od?.inbound || countsIn },
+              { key: "outbound", label: "OUTBOUND", color: "#F97316", data: od?.outbound || countsOut },
+              { key: "internal", label: "INTERNAL", color: "#3B82F6", data: od?.internal },
+              { key: "external", label: "EXTERNAL", color: "#A855F7", data: od?.external },
+            ] as const;
+            const mvEntries = Object.entries(mCounts).sort((a, b) => a[0].localeCompare(b[0]));
 
-          {(activeMode === "both" || activeMode === "outbound") && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span
-                className="rounded border px-2 py-0.5 text-[11px] font-black"
-                style={{
-                  backgroundColor: "var(--ui-surface-alt)",
-                  borderColor: "var(--ui-text)",
-                }}
-              >
-                {outLabel}
-              </span>
-              {visibleCats.map((cat) => {
-                const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
-                return (
-                  <span
-                    key={cat}
-                    className="rounded-md border px-2 py-0.5 font-bold"
-                    style={{
-                      backgroundColor: "var(--ui-surface-alt)",
-                      borderColor: "var(--ui-border)",
-                    }}
-                  >
-                    {lbl}: <b>{countsOut?.[cat] || 0}</b>
-                  </span>
-                );
-              })}
-              <span
-                className="rounded-md border px-2.5 py-0.5 font-black"
-                style={{
-                  borderColor: "var(--ui-text)",
-                  backgroundColor: "var(--ui-surface-alt)",
-                }}
-              >
-                Total: {countsOut?.Total || 0}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* 4-Class O-D Movement Summary (Inbound / Outbound / Internal / External) when Arm Gates are configured */}
-        {((syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0) && (() => {
-          const od = syncMeta?.od_counts || video.od_counts;
-          const mCounts = syncMeta?.od_movement_counts || video.od_movement_counts || {};
-          const sumObj = (obj?: Record<string, number>) =>
-            obj ? Object.values(obj).reduce((a, b) => a + b, 0) : 0;
-          const cards = [
-            { key: "inbound", label: "INBOUND", color: "#22C55E", val: sumObj(od?.inbound) },
-            { key: "outbound", label: "OUTBOUND", color: "#F97316", val: sumObj(od?.outbound) },
-            { key: "internal", label: "INTERNAL", color: "#3B82F6", val: sumObj(od?.internal) },
-            { key: "external", label: "EXTERNAL", color: "#A855F7", val: sumObj(od?.external) },
-          ];
-          const mvEntries = Object.entries(mCounts).sort((a, b) => a[0].localeCompare(b[0]));
-          return (
-            <div className="space-y-1.5 rounded-xl border border-neutral-700 bg-black/50 p-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#FFD600]">
-                  O–D Gates Active:
-                </span>
-                {cards.map((c) => (
-                  <span
-                    key={c.key}
-                    className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-black"
-                    style={{ borderColor: c.color, color: c.color, backgroundColor: "#0A0A0A" }}
-                  >
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
-                    {c.label}: <b className="text-white">{c.val}</b>
-                  </span>
-                ))}
-              </div>
-              {mvEntries.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-neutral-300">
-                  {mvEntries.map(([mid, cnt]) => (
-                    <span key={mid} className="rounded border border-neutral-700 px-1.5 py-0.5">
-                      {mid}: <b className="text-[#FFD600]">{cnt}</b>
+            return (
+              <div className="space-y-1.5">
+                {odRows.map((row) => (
+                  <div key={row.key} className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span
+                      className="min-w-[84px] rounded px-2 py-0.5 text-center text-[11px] font-black text-black"
+                      style={{ backgroundColor: row.color }}
+                    >
+                      {row.label}
                     </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })()}
+                    {visibleCats.map((cat) => {
+                      const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
+                      return (
+                        <span
+                          key={cat}
+                          className="rounded-md border px-2 py-0.5 font-bold"
+                          style={{
+                            backgroundColor: "var(--ui-surface-alt)",
+                            borderColor: "var(--ui-border)",
+                          }}
+                        >
+                          {lbl}: <b style={{ color: row.color }}>{row.data?.[cat] || 0}</b>
+                        </span>
+                      );
+                    })}
+                    <span
+                      className="rounded-md border-2 px-2.5 py-0.5 font-black"
+                      style={{
+                        borderColor: row.color,
+                        backgroundColor: "var(--ui-surface-alt)",
+                      }}
+                    >
+                      Total: {rowTotal(row.data)}
+                    </span>
+                  </div>
+                ))}
+
+                {mvEntries.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px] text-neutral-300">
+                    <span className="font-bold uppercase text-[#FFD600]">Movements:</span>
+                    {mvEntries.map(([mid, cnt]) => (
+                      <span key={mid} className="rounded border border-neutral-700 bg-black/50 px-1.5 py-0.5">
+                        {mid}: <b className="text-[#FFD600]">{cnt}</b>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : (
+          <div className="space-y-1.5">
+            {(activeMode === "both" || activeMode === "inbound") && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span
+                  className="rounded px-2 py-0.5 text-[11px] font-black text-black"
+                  style={{ backgroundColor: "var(--ui-accent)" }}
+                >
+                  {inLabel}
+                </span>
+                {visibleCats.map((cat) => {
+                  const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
+                  return (
+                    <span
+                      key={cat}
+                      className="rounded-md border px-2 py-0.5 font-bold"
+                      style={{
+                        backgroundColor: "var(--ui-surface-alt)",
+                        borderColor: "var(--ui-border)",
+                      }}
+                    >
+                      {lbl}: <b style={{ color: "var(--ui-accent)" }}>{countsIn?.[cat] || 0}</b>
+                    </span>
+                  );
+                })}
+                <span
+                  className="rounded-md border-2 px-2.5 py-0.5 font-black"
+                  style={{
+                    borderColor: "var(--ui-accent)",
+                    backgroundColor: "var(--ui-surface-alt)",
+                  }}
+                >
+                  Total: {countsIn?.Total || 0}
+                </span>
+              </div>
+            )}
+
+            {(activeMode === "both" || activeMode === "outbound") && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span
+                  className="rounded border px-2 py-0.5 text-[11px] font-black"
+                  style={{
+                    backgroundColor: "var(--ui-surface-alt)",
+                    borderColor: "var(--ui-text)",
+                  }}
+                >
+                  {outLabel}
+                </span>
+                {visibleCats.map((cat) => {
+                  const lbl = config.categoryLabels[cat] || status.labels?.[cat] || cat;
+                  return (
+                    <span
+                      key={cat}
+                      className="rounded-md border px-2 py-0.5 font-bold"
+                      style={{
+                        backgroundColor: "var(--ui-surface-alt)",
+                        borderColor: "var(--ui-border)",
+                      }}
+                    >
+                      {lbl}: <b>{countsOut?.[cat] || 0}</b>
+                    </span>
+                  );
+                })}
+                <span
+                  className="rounded-md border px-2.5 py-0.5 font-black"
+                  style={{
+                    borderColor: "var(--ui-text)",
+                    backgroundColor: "var(--ui-surface-alt)",
+                  }}
+                >
+                  Total: {countsOut?.Total || 0}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* File Downloads & Collapsible 15-Min Interval Matrix */}
         {video.files.length > 0 && (
