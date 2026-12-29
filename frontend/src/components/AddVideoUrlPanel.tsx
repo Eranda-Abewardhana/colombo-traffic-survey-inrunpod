@@ -26,8 +26,8 @@ interface AddVideoUrlPanelProps {
 interface VideoInputRow {
   id: string;
   url: string;
-  count_mode: CountMode;
-  inbound: "left" | "right" | "up" | "down";
+  count_mode: CountMode | "auto";
+  inbound: "auto" | "left" | "right" | "up" | "down";
 }
 
 export default function AddVideoUrlPanel({
@@ -38,7 +38,7 @@ export default function AddVideoUrlPanel({
   onToast,
 }: AddVideoUrlPanelProps) {
   const [rows, setRows] = useState<VideoInputRow[]>([
-    { id: "row_1", url: "", count_mode: "both", inbound: "left" },
+    { id: "row_1", url: "", count_mode: "auto", inbound: "auto" },
   ]);
   const [startMin, setStartMin] = useState<string>("0");
   const [endMin, setEndMin] = useState<string>("15");
@@ -52,8 +52,8 @@ export default function AddVideoUrlPanel({
       {
         id: `row_${Date.now()}_${prev.length}`,
         url: "",
-        count_mode: "both",
-        inbound: "left",
+        count_mode: "auto",
+        inbound: "auto",
       },
     ]);
   };
@@ -72,8 +72,8 @@ export default function AddVideoUrlPanel({
       .filter((r) => r.url.trim().length > 0)
       .map((r) => ({
         url: r.url.trim(),
-        count_mode: r.count_mode,
-        inbound: r.inbound,
+        count_mode: (r.count_mode === "auto" ? "" : r.count_mode) as CountMode | "",
+        inbound: r.inbound === "auto" ? "" : r.inbound,
       }));
 
     if (validItems.length === 0) {
@@ -89,7 +89,7 @@ export default function AddVideoUrlPanel({
         end_min: fullDuration ? "full" : Number(endMin) || 15,
         auto_start: autoStart,
       });
-      setRows([{ id: `row_${Date.now()}`, url: "", count_mode: "both", inbound: "left" }]);
+      setRows([{ id: `row_${Date.now()}`, url: "", count_mode: "auto", inbound: "auto" }]);
       onToast(
         `Queued ${validItems.length} video URL(s) — downloading & auto-detecting yellow counting lines!`
       );
@@ -178,6 +178,7 @@ export default function AddVideoUrlPanel({
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {(
                   [
+                    { id: "auto", label: "Auto (Cam ID)", icon: Sparkles },
                     { id: "both", label: "Both", icon: ArrowLeftRight },
                     { id: "inbound", label: "Inbound Only", icon: ArrowRight },
                     { id: "outbound", label: "Outbound Only", icon: ArrowRight },
@@ -209,7 +210,7 @@ export default function AddVideoUrlPanel({
                   value={row.inbound}
                   onChange={(e) =>
                     updateRow(row.id, {
-                      inbound: e.target.value as "left" | "right" | "up" | "down",
+                      inbound: e.target.value as "auto" | "left" | "right" | "up" | "down",
                     })
                   }
                   className="rounded-lg border px-2 py-1.5 font-bold outline-none"
@@ -220,6 +221,7 @@ export default function AddVideoUrlPanel({
                   }}
                   title="Inbound arrow axis on screen"
                 >
+                  <option value="auto">Axis: Auto</option>
                   <option value="left">Axis: Left</option>
                   <option value="right">Axis: Right</option>
                   <option value="up">Axis: Up</option>

@@ -31,6 +31,53 @@ interface SurveyPresetsPanelProps {
   onToast: (msg: string) => void;
 }
 
+interface GroupDef {
+  id: string;
+  label: string;
+  sublabel: string;
+  match: (v: DefaultVideoPreset) => boolean;
+}
+
+const VIDEO_GROUPS: GroupDef[] = [
+  { id: "ALL", label: "All 78", sublabel: "Complete Dataset", match: () => true },
+  {
+    id: "C5_C1",
+    label: "C5 · C1",
+    sublabel: "Lens 1 · Dec 17 · BOTH",
+    match: (v) => v.camera_id === "C1",
+  },
+  {
+    id: "C5_C11",
+    label: "C5 · C11",
+    sublabel: "Lens 1 · Dec 17 · BOTH",
+    match: (v) => v.camera_id === "C11",
+  },
+  {
+    id: "C7_C18",
+    label: "C7 · C18",
+    sublabel: "Lens 2 · Dec 17 · INBOUND",
+    match: (v) => v.camera_id === "C18",
+  },
+  {
+    id: "C9_C36",
+    label: "C9/S6 · C36",
+    sublabel: "Lens 2 · Dec 17 · OUTBOUND",
+    match: (v) => v.camera_id === "C36",
+  },
+  {
+    id: "C11_C2_1212",
+    label: "C11 · C2 (Dec 12)",
+    sublabel: "Lens 2 · Dec 12 · OUTBOUND",
+    match: (v) => v.camera_id === "C2" && v.date === "2026-12-12",
+  },
+  {
+    id: "C11_C2_1217",
+    label: "C11 · C2 (Dec 17)",
+    sublabel: "Lens 2 · Dec 17 · OUTBOUND",
+    match: (v) => v.camera_id === "C2" && v.date === "2026-12-17",
+  },
+];
+
 function ModeBadge({ mode }: { mode: CountMode }) {
   const isBoth = mode === "both";
   const isIn = mode === "inbound";
@@ -62,6 +109,7 @@ export default function SurveyPresetsPanel({
   onToast,
 }: SurveyPresetsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [activeGroup, setActiveGroup] = useState<string>("C5_C1");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedPlace, setExpandedPlace] = useState<string | null>("C5");
   const [startMin, setStartMin] = useState<string>("0");
@@ -86,14 +134,20 @@ export default function SurveyPresetsPanel({
   const isVideoLoaded = (v: DefaultVideoPreset) =>
     loadedSet.has(v.name.toLowerCase()) || loadedSet.has(v.url.trim());
 
+  const currentGroupDef = VIDEO_GROUPS.find((g) => g.id === activeGroup) || VIDEO_GROUPS[0];
+  const visibleVideos = presets.videos.filter(currentGroupDef.match);
+  const visibleUnloaded = visibleVideos.filter((v) => !isVideoLoaded(v));
+  const totalLoadedCount = presets.videos.filter(isVideoLoaded).length;
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
 
-  const selectAllUnloaded = () => {
-    setSelectedIds(presets.videos.filter((v) => !isVideoLoaded(v)).map((v) => v.id));
+  const selectAllVisibleUnloaded = () => {
+    const add = visibleUnloaded.map((v) => v.id);
+    setSelectedIds((prev) => Array.from(new Set([...prev, ...add])));
   };
 
   const clearSelection = () => setSelectedIds([]);
@@ -112,7 +166,7 @@ export default function SurveyPresetsPanel({
           name: v.name,
           place_code: v.place_code,
           count_mode: v.count_mode,
-          inbound: v.inbound,
+          inbound: v.line ? v.inbound : "",
           line: v.line,
         })),
         start_min: Number(startMin) || 0,
@@ -120,7 +174,7 @@ export default function SurveyPresetsPanel({
         auto_start: autoStart,
       });
       onToast(
-        `Queued ${targets.length} preset video(s) with mapped direction & yellow counting boundary!`
+        `Queued ${targets.length} preset video(s) with mapped place direction & yellow boundary!`
       );
       setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
       onAdded();
@@ -136,23 +190,20 @@ export default function SurveyPresetsPanel({
     submitPresets(targets);
   };
 
-  const handleLoadAll = () => {
-    const unloaded = presets.videos.filter((v) => !isVideoLoaded(v));
-    if (unloaded.length === 0) {
-      onToast("All 14 default C5 (C1_Lens1) videos are already loaded in the workspace.");
+  const handleLoadGroup = () => {
+    if (visibleUnloaded.length === 0) {
+      onToast(`All ${visibleVideos.length} video(s) in ${currentGroupDef.label} are already loaded.`);
       return;
     }
-    submitPresets(unloaded);
+    submitPresets(visibleUnloaded);
   };
-
-  const loadedCount = presets.videos.filter(isVideoLoaded).length;
 
   return (
     <section
       className="rounded-2xl border-2 p-4 sm:p-5"
       style={{
         backgroundColor: "var(--ui-surface)",
-        borderColor: "var(--ui-border)",
+        borderColor: "var(--ui-accent)",
       }}
     >
       {/* Header */}
@@ -166,12 +217,13 @@ export default function SurveyPresetsPanel({
           </span>
           <div>
             <h2 className="text-sm font-black uppercase tracking-wide">
-              Colombo Survey Presets — C5 to C11 / S6 &amp; Default C5 (C1_Lens1) Videos
+              Colombo Survey Presets — All {presets.videos.length} Videos (C5–C11 / S6)
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              Places mapped to Camera IDs with diagram-verified{" "}
-              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Both</b> rules &amp; pre-calibrated{" "}
-              <b style={{ color: "var(--ui-accent)" }}>Yellow Boundary Line</b> for C5 ({presets.videos.length} chronological MP4s).
+              Mapped by Place &amp; Camera ID with diagram-verified{" "}
+              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Both</b> rules.{" "}
+              <b style={{ color: "var(--ui-accent)" }}>C1 (C5)</b> includes its kerb-to-kerb yellow line preset;{" "}
+              C11, C18, C36 &amp; C2 auto-detect their yellow boundary (editable in UI).
             </p>
           </div>
         </div>
@@ -185,7 +237,7 @@ export default function SurveyPresetsPanel({
               color: "var(--ui-accent)",
             }}
           >
-            {loadedCount}/{presets.videos.length} LOADED
+            {totalLoadedCount}/{presets.videos.length} LOADED
           </span>
           <button
             type="button"
@@ -219,6 +271,9 @@ export default function SurveyPresetsPanel({
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
               {presets.places.map((p) => {
                 const isOpen = expandedPlace === p.place_code;
+                const placeVideoCount = presets.videos.filter(
+                  (v) => v.place_code === p.place_code
+                ).length;
                 return (
                   <div
                     key={p.place_code}
@@ -248,6 +303,12 @@ export default function SurveyPresetsPanel({
                             {p.camera_label}
                           </span>
                           <ModeBadge mode={p.default_count_mode} />
+                          <span
+                            className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                            style={{ color: "var(--ui-muted)" }}
+                          >
+                            {placeVideoCount} URL{placeVideoCount === 1 ? "" : "s"}
+                          </span>
                         </div>
                         <div className="mt-1 text-xs font-extrabold">{p.name}</div>
                         <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>
@@ -309,7 +370,7 @@ export default function SurveyPresetsPanel({
                         {p.default_line && (
                           <div className="inline-flex items-center gap-1 rounded border border-[#FFD600] bg-black px-2 py-0.5 font-mono text-[10px] font-bold text-[#FFD600]">
                             <Sparkles className="h-3 w-3" />
-                            Preset Line: ({p.default_line[0][0]}, {p.default_line[0][1]}) → (
+                            C1 Preset Line: ({p.default_line[0][0]}, {p.default_line[0][1]}) → (
                             {p.default_line[1][0]}, {p.default_line[1][1]}) · inbound: {p.default_inbound}
                           </div>
                         )}
@@ -321,7 +382,7 @@ export default function SurveyPresetsPanel({
             </div>
           </div>
 
-          {/* 2. Default C5 (C1_Lens1) 14 Chronological Videos */}
+          {/* 2. All 78 Preloaded Videos Organized by Camera, Lens & Date */}
           <div
             className="rounded-xl border p-3.5"
             style={{
@@ -332,33 +393,65 @@ export default function SurveyPresetsPanel({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-black uppercase tracking-wide" style={{ color: "var(--ui-accent)" }}>
-                  Default C5 — Old Moor Street / Dam Street (C1_Lens1 · 14 Hourly MP4s)
+                  Preloaded Survey Dataset — {currentGroupDef.label} ({visibleVideos.length} MP4s)
                 </div>
                 <div className="text-[11px]" style={{ color: "var(--ui-muted)" }}>
-                  Each link ships with <b style={{ color: "var(--ui-text)" }}>BOTH</b> mode &amp; kerb-to-kerb yellow line{" "}
-                  <code className="font-mono text-[10px]">[[0.425, 0.585], [0.905, 0.650]]</code> (editable anytime).
+                  {currentGroupDef.sublabel} · Pick a camera/date tab below to browse or load any batch.
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {presets.folders.map((f) => (
                   <a
                     key={f.url}
                     href={f.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600]"
+                    className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-bold transition hover:border-[#FFD600]"
                     style={{
                       backgroundColor: "var(--ui-surface)",
                       borderColor: "var(--ui-border)",
                     }}
+                    title={`Open Google Drive folder: ${f.label}`}
                   >
-                    <FolderOpen className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} />
-                    Lens 1 Folder
-                    <ExternalLink className="h-3 w-3 opacity-70" />
+                    <FolderOpen className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
+                    {f.label}
+                    <ExternalLink className="h-2.5 w-2.5 opacity-70" />
                   </a>
                 ))}
               </div>
+            </div>
+
+            {/* Camera / Lens / Date Tabs */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              {VIDEO_GROUPS.map((g) => {
+                const count = presets.videos.filter(g.match).length;
+                const active = activeGroup === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setActiveGroup(g.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-black transition"
+                    style={{
+                      backgroundColor: active ? "var(--ui-accent)" : "var(--ui-surface)",
+                      borderColor: active ? "var(--ui-accent)" : "var(--ui-border)",
+                      color: active ? "#000000" : "var(--ui-text)",
+                    }}
+                  >
+                    <span>{g.label}</span>
+                    <span
+                      className="rounded px-1 py-0.2 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: active ? "#000000" : "var(--ui-surface-alt)",
+                        color: active ? "#FFD600" : "var(--ui-muted)",
+                      }}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Selection + Window Toolbar */}
@@ -372,11 +465,11 @@ export default function SurveyPresetsPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={selectAllUnloaded}
+                  onClick={selectAllVisibleUnloaded}
                   className="rounded-lg border px-2.5 py-1 font-bold transition hover:border-[#FFD600]"
                   style={{ borderColor: "var(--ui-border)" }}
                 >
-                  Select Unloaded
+                  Select Group ({visibleUnloaded.length})
                 </button>
                 <button
                   type="button"
@@ -453,8 +546,8 @@ export default function SurveyPresetsPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={loadingIds.length > 0 || loadedCount === presets.videos.length}
-                  onClick={handleLoadAll}
+                  disabled={loadingIds.length > 0 || visibleUnloaded.length === 0}
+                  onClick={handleLoadGroup}
                   className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black uppercase text-black transition hover:opacity-90 disabled:opacity-40"
                   style={{ backgroundColor: "var(--ui-accent)" }}
                 >
@@ -463,17 +556,20 @@ export default function SurveyPresetsPanel({
                   ) : (
                     <Sparkles className="h-3.5 w-3.5 stroke-[2.5]" />
                   )}
-                  Load All {presets.videos.length - loadedCount > 0 ? presets.videos.length - loadedCount : 14}
+                  {activeGroup === "ALL"
+                    ? `Load All ${visibleUnloaded.length}`
+                    : `Load ${currentGroupDef.label} (${visibleUnloaded.length})`}
                 </button>
               </div>
             </div>
 
-            {/* 14-Row Compact Grid */}
-            <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-              {presets.videos.map((v) => {
+            {/* Filtered Videos Grid */}
+            <div className="grid max-h-[420px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">
+              {visibleVideos.map((v) => {
                 const loaded = isVideoLoaded(v);
                 const busy = loadingIds.includes(v.id);
                 const checked = selectedIds.includes(v.id);
+                const hasPresetLine = Boolean(v.line && v.line.length >= 2);
                 return (
                   <div
                     key={v.id}
@@ -505,9 +601,17 @@ export default function SurveyPresetsPanel({
                           {v.name}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px]" style={{ color: "var(--ui-muted)" }}>
-                          <span>{v.place_code} · {v.camera_id}</span>
+                          <span>
+                            {v.place_code} · {v.camera_id}
+                            {v.date ? ` · ${v.date.slice(5)}` : ""}
+                          </span>
                           <ModeBadge mode={v.count_mode} />
-                          <span className="font-mono text-[#FFD600]">Yellow Line Ready</span>
+                          <span
+                            className="font-mono"
+                            style={{ color: hasPresetLine ? "#FFD600" : "var(--ui-muted)" }}
+                          >
+                            {hasPresetLine ? "Yellow Line Preset" : "Auto-Detect Line"}
+                          </span>
                         </div>
                       </div>
                     </label>

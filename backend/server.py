@@ -125,7 +125,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
 
     @app.get("/api/presets")
     def api_presets() -> Dict[str, Any]:
-        """Returns C5-C11/S6 place-to-camera mappings, direction modes, and all 14 default C5 (C1_Lens1) video URLs."""
+        """Returns C5-C11/S6 place-to-camera mappings, direction modes, and all 78 default Colombo Survey video URLs."""
         return get_presets_payload()
 
     @app.get("/api/health")

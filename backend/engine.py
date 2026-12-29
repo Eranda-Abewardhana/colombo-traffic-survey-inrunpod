@@ -30,7 +30,11 @@ from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
 from .downloader import download_video_specs, fetch_model, prepare_video_jobs
 from .history import HistoryStore
 from .log_manager import LOG
-from .survey_presets import PLACE_BY_CODE, detect_place_from_name
+from .survey_presets import (
+    PLACE_BY_CODE,
+    detect_default_line_for_camera,
+    detect_place_from_name,
+)
 from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, reset_live_dir, work_size, write_frames
 from .vision import (
     ClipVanFreightVerifier,
@@ -172,6 +176,7 @@ class PipelineHub:
                 preset_line = entry.get("line") if isinstance(entry.get("line"), list) and len(entry.get("line")) >= 2 else None
                 for u in entry_urls:
                     matched_place = explicit_place or detect_place_from_name(str(entry.get("name") or u))
+                    cam_line = detect_default_line_for_camera(str(entry.get("name") or u))
                     raw_cm = str(entry.get("count_mode") or "").lower()
                     if raw_cm in ("both", "inbound", "outbound"):
                         cm = raw_cm
@@ -183,12 +188,14 @@ class PipelineHub:
                     raw_ib = str(entry.get("inbound") or "").lower()
                     if raw_ib in ("left", "right", "up", "down"):
                         ib = raw_ib
+                    elif cam_line:
+                        ib = cam_line["inbound"]
                     elif matched_place:
                         ib = matched_place["default_inbound"]
                     else:
                         ib = inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound
 
-                    use_line = preset_line or (matched_place.get("default_line") if matched_place else None)
+                    use_line = preset_line or (cam_line["line"] if cam_line else None)
                     normalized_items.append(
                         {
                             "url": u,
@@ -198,8 +205,8 @@ class PipelineHub:
                             "place_code": matched_place["place_code"] if matched_place else "",
                             "place_name": matched_place["name"] if matched_place else "",
                             "line_source": (
-                                matched_place.get("default_line_source")
-                                if (use_line and matched_place and matched_place.get("default_line_source"))
+                                cam_line["line_source"]
+                                if (use_line and cam_line)
                                 else ("preset yellow boundary" if use_line else "")
                             ),
                         }
@@ -213,25 +220,30 @@ class PipelineHub:
                 urls = parse_video_links(str(raw_urls))
             for u in urls:
                 matched_place = detect_place_from_name(u)
+                cam_line = detect_default_line_for_camera(u)
                 cm = (
                     matched_place["default_count_mode"]
-                    if (matched_place and not count_mode)
+                    if (matched_place and count_mode not in ("both", "inbound", "outbound"))
                     else (count_mode if count_mode in ("both", "inbound", "outbound") else "both")
                 )
                 ib = (
-                    matched_place["default_inbound"]
-                    if (matched_place and not inbound)
-                    else (inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound)
+                    cam_line["inbound"]
+                    if (cam_line and inbound not in ("left", "right", "up", "down"))
+                    else (
+                        matched_place["default_inbound"]
+                        if (matched_place and inbound not in ("left", "right", "up", "down"))
+                        else (inbound if inbound in ("left", "right", "up", "down") else self.settings.default_inbound)
+                    )
                 )
                 normalized_items.append(
                     {
                         "url": u,
                         "count_mode": cm,
                         "inbound": ib,
-                        "line": matched_place.get("default_line") if matched_place else None,
+                        "line": cam_line["line"] if cam_line else None,
                         "place_code": matched_place["place_code"] if matched_place else "",
                         "place_name": matched_place["name"] if matched_place else "",
-                        "line_source": matched_place.get("default_line_source", "") if matched_place else "",
+                        "line_source": cam_line["line_source"] if cam_line else "",
                     }
                 )
 
@@ -309,18 +321,18 @@ class PipelineHub:
                 # Resolve & register each video immediately as its yellow line finishes so multiple videos run in parallel!
                 added_nos: List[int] = []
                 for job in new_jobs:
-                    # Auto-enrich place code/name & direction mode from filename camera ID (C1/C11->C5, C21->C6, C18->C7, C36->C9/S6, C24->C10, C2->C11)
+                    # Auto-enrich place code/name & camera-specific line from filename/URL
                     place = detect_place_from_name(job["name"]) or detect_place_from_name(job.get("url", ""))
+                    cam_line = detect_default_line_for_camera(job["name"]) or detect_default_line_for_camera(job.get("url", ""))
                     if place:
-                        job.setdefault("place_code", place["place_code"])
                         if not job.get("place_code"):
                             job["place_code"] = place["place_code"]
                         if not job.get("place_name"):
                             job["place_name"] = place["name"]
-                        if not job.get("line") and place.get("default_line"):
-                            job["line"] = place["default_line"]
-                            job["inbound"] = place["default_inbound"]
-                            job["line_source"] = place.get("default_line_source", "preset yellow boundary")
+                    if not job.get("line") and cam_line:
+                        job["line"] = cam_line["line"]
+                        job["inbound"] = cam_line["inbound"]
+                        job["line_source"] = cam_line["line_source"]
                     task_state["message"] = (
                         f"Preparing {job.get('place_code') or 'Video'} {job['no']} ({job['name']})..."
                     )

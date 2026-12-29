@@ -278,12 +278,15 @@ export interface DefaultVideoPreset {
   place_code: string;
   place_name: string;
   camera_id: string;
+  lens?: string;
+  date?: string;
   name: string;
   time_slot: string;
   url: string;
   count_mode: CountMode;
   line: [number, number][] | null;
   inbound: "left" | "right" | "up" | "down";
+  line_source?: string;
 }
 
 export interface PresetsPayload {

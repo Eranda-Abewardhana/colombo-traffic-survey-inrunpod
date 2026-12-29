@@ -104,13 +104,13 @@ export async function addVideoUrls(
     urls?: string;
     items?: {
       url: string;
-      count_mode: CountMode;
+      count_mode: CountMode | "auto" | "";
       inbound: string;
       name?: string;
       place_code?: string;
       line?: [number, number][] | null;
     }[];
-    count_mode?: CountMode;
+    count_mode?: CountMode | "auto";
     inbound?: string;
     start_min: number;
     end_min: number | "full";

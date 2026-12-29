@@ -1,9 +1,22 @@
-"""Colombo Traffic Survey (C5-C11 / S6) place-to-camera mapping, direction modes & default C1_Lens1 (C5) video links."""
+"""Colombo Traffic Survey (C5-C11 / S6) place-to-camera mapping, direction modes & all 78 default video links."""
 
 from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Optional
+
+# Pre-calibrated kerb-to-kerb yellow line on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
+# C11/C18/C36/C2 are different camera angles, so they use YOLO26n auto-detection (+ manual drag in UI).
+_C1_LINE = [[0.425, 0.585], [0.905, 0.650]]
+_C1_INBOUND = "down"
+
+CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
+    "C1": {
+        "line": _C1_LINE,
+        "inbound": _C1_INBOUND,
+        "line_source": "C5 / C1_Lens1 kerb boundary preset",
+    }
+}
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C5-C11).
 SURVEY_PLACES: List[Dict[str, Any]] = [
@@ -27,10 +40,9 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "internal_movements": ["M1 (A->B)", "M3 (A->E)", "M5 (B->E)", "M11 (E->B)"],
         "external_movements": ["M7 (C->D)"],
         "note": "Old Moor Street and Dam Street west are one-way towards the junction.",
-        # Pre-calibrated kerb-to-kerb yellow line on C1_Lens1 (Old Moor St / Dam St junction)
-        "default_line": [[0.425, 0.585], [0.905, 0.650]],
-        "default_inbound": "down",
-        "default_line_source": "C5 Old Moor St / Dam St kerb boundary preset",
+        "default_line": _C1_LINE,
+        "default_inbound": _C1_INBOUND,
+        "default_line_source": "C5 / C1_Lens1 kerb boundary preset (C11 auto-detects)",
     },
     {
         "place_code": "C6",
@@ -125,7 +137,6 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     },
 ]
 
-# Fast lookup by camera token (e.g. "C1", "C11", "C21", "C18", "C36", "C24", "C2")
 CAMERA_TO_PLACE: Dict[str, Dict[str, Any]] = {}
 PLACE_BY_CODE: Dict[str, Dict[str, Any]] = {}
 for _place in SURVEY_PLACES:
@@ -133,211 +144,194 @@ for _place in SURVEY_PLACES:
     for _cam in _place["camera_ids"]:
         CAMERA_TO_PLACE[_cam.upper()] = _place
 
-# Pre-configured Lens 1 (C1 Camera -> Place C5: Old Moor Street / Dam Street) chronological folder & 14 MP4 links
 DEFAULT_FOLDERS: List[Dict[str, Any]] = [
     {
         "place_code": "C5",
         "camera_id": "C1",
-        "label": "C5 — Old Moor St / Dam St (Lens 1 Folder, 14 MP4s)",
+        "label": "C5 — Lens 1 (C1 & C11)",
         "url": "https://drive.google.com/drive/folders/1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb",
         "count_mode": "both",
-    }
+    },
+    {
+        "place_code": "C7",
+        "camera_id": "C18",
+        "label": "C7 — Lens 2 (C18)",
+        "url": "https://drive.google.com/drive/folders/1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq",
+        "count_mode": "inbound",
+    },
+    {
+        "place_code": "C9",
+        "camera_id": "C36",
+        "label": "C9/S6 — Lens 2 (C36)",
+        "url": "https://drive.google.com/drive/folders/1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE",
+        "count_mode": "outbound",
+    },
+    {
+        "place_code": "C11",
+        "camera_id": "C2",
+        "label": "C11 — Lens 2 (C2)",
+        "url": "https://drive.google.com/drive/folders/10hAvpPmpdBDom06GAPwmY_mp6si8nanN",
+        "count_mode": "outbound",
+    },
 ]
 
-_C5_LINE = [[0.425, 0.585], [0.905, 0.650]]
-_C5_INBOUND = "down"
+
+def _make_video(
+    place_code: str,
+    camera_id: str,
+    lens: str,
+    date: str,
+    hour_start: int,
+    file_id: str,
+) -> Dict[str, Any]:
+    place = PLACE_BY_CODE[place_code]
+    h1 = f"{hour_start:02d}"
+    h2 = f"{hour_start + 1:02d}"
+    cam_line = CAMERA_DEFAULT_LINES.get(camera_id.upper())
+    return {
+        "id": f"{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
+        "place_code": place_code,
+        "place_name": place["name"],
+        "camera_id": camera_id,
+        "lens": lens,
+        "date": date,
+        "name": f"{camera_id}_{lens}_{date}_{h1}-00_to_{h2}-00.mp4",
+        "time_slot": f"{h1}:00 – {h2}:00",
+        "url": f"https://drive.google.com/file/d/{file_id}/view?usp=drivesdk",
+        "count_mode": place["default_count_mode"],
+        "line": cam_line["line"] if cam_line else None,
+        "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
+        "line_source": cam_line["line_source"] if cam_line else "",
+    }
+
 
 DEFAULT_VIDEOS: List[Dict[str, Any]] = [
-    {
-        "id": "c5_l1_06_07",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_06-00_to_07-00.mp4",
-        "time_slot": "06:00 – 07:00",
-        "url": "https://drive.google.com/file/d/1MwcwzyAF7hR71gpEF3tuLPk-FEqTcKsq/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_07_08",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_07-00_to_08-00.mp4",
-        "time_slot": "07:00 – 08:00",
-        "url": "https://drive.google.com/file/d/147jTNt5ZY4rGkfPx78f7pDYgeH7FdzXa/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_08_09",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_08-00_to_09-00.mp4",
-        "time_slot": "08:00 – 09:00",
-        "url": "https://drive.google.com/file/d/1y2Zk8NQ56v2pQ8lEgM0RQV_wg72GPvfO/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_09_10",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_09-00_to_10-00.mp4",
-        "time_slot": "09:00 – 10:00",
-        "url": "https://drive.google.com/file/d/1VxmoCdcv3WyVp-7vtykGDZ97CayNYhMk/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_10_11",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_10-00_to_11-00.mp4",
-        "time_slot": "10:00 – 11:00",
-        "url": "https://drive.google.com/file/d/1ki22EnMmYohfppA8V1i8CktPvRa6Fazg/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_11_12",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_11-00_to_12-00.mp4",
-        "time_slot": "11:00 – 12:00",
-        "url": "https://drive.google.com/file/d/1igbEisb3vaFzCEA6DPu6Y6lZpgLjiCA6/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_12_13",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_12-00_to_13-00.mp4",
-        "time_slot": "12:00 – 13:00",
-        "url": "https://drive.google.com/file/d/1LKaEhK1QqYCwbyuY0a_9yDiM-AhdQ41X/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_13_14",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_13-00_to_14-00.mp4",
-        "time_slot": "13:00 – 14:00",
-        "url": "https://drive.google.com/file/d/1DD0Rq_XpY0UydX8y1qnObCnRMDaNSxLv/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_14_15",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_14-00_to_15-00.mp4",
-        "time_slot": "14:00 – 15:00",
-        "url": "https://drive.google.com/file/d/14oEukbXPEXuOr7U6tzjvgGFeoDFuSQHa/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_15_16",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_15-00_to_16-00.mp4",
-        "time_slot": "15:00 – 16:00",
-        "url": "https://drive.google.com/file/d/1HRscF2NVmxn_Y-CdWaxhfiziXImE4qAO/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_16_17",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_16-00_to_17-00.mp4",
-        "time_slot": "16:00 – 17:00",
-        "url": "https://drive.google.com/file/d/1CLj0ev0tEZ3s0sEFeq_YH5VW4FMaTHQ/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_17_18",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_17-00_to_18-00.mp4",
-        "time_slot": "17:00 – 18:00",
-        "url": "https://drive.google.com/file/d/1oDnxDYMdR8TeKWGJr6bNwDJoWAqtF3o8/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_18_19",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_18-00_to_19-00.mp4",
-        "time_slot": "18:00 – 19:00",
-        "url": "https://drive.google.com/file/d/1WW7X64ySozkniLz_JzU7I-7xZl8j5xfh/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
-    {
-        "id": "c5_l1_19_20",
-        "place_code": "C5",
-        "place_name": "Old Moor Street / Dam Street",
-        "camera_id": "C1",
-        "name": "C1_Lens1_2026-12-17_19-00_to_20-00.mp4",
-        "time_slot": "19:00 – 20:00",
-        "url": "https://drive.google.com/file/d/1i9q310IsXT_RNLf_ZUmoytLKDMGdoEit/view?usp=drivesdk",
-        "count_mode": "both",
-        "line": _C5_LINE,
-        "inbound": _C5_INBOUND,
-    },
+    # 1. Lens 1 – C1 (14 Videos) -> Place C5: Old Moor Street / Dam Street (BOTH, pre-calibrated yellow line)
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 6, "1MwcwzyAF7hR71gpEF3tuLPk-FEqTcKsq"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 7, "147jTNt5ZY4rGkfPx78f7pDYgeH7FdzXa"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 8, "1y2Zk8NQ56v2pQ8lEgM0RQV_wg72GPvfO"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 9, "1VxmoCdcv3WyVp-7vtykGDZ97CayNYhMk"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 10, "1ki22EnMmYohfppA8V1i8CktPvRa6Fazg"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 11, "1igbEisb3vaFzCEA6DPu6Y6lZpgLjiCA6"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 12, "1LKaEhK1QqYCwbyuY0a_9yDiM-AhdQ41X"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 13, "1DD0Rq_XpY0UydX8y1qnObCnRMDaNSxLv"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 14, "14oEukbXPEXuOr7U6tzjvgGFeoDFuSQHa"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 15, "1HRscF2NVmxn_Y-CdWaxhfiziXImE4qAO"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 16, "1CLj0ev0tEZ3s0sEFeq_YH5VW4FMaTHQ"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 17, "1oDnxDYMdR8TeKWGJr6bNwDJoWAqtF3o8"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 18, "1WW7X64ySozkniLz_JzU7I-7xZl8j5xfh"),
+    _make_video("C5", "C1", "Lens1", "2026-12-17", 19, "1i9q310IsXT_RNLf_ZUmoytLKDMGdoEit"),
+    # 2. Lens 1 – C11 (13 Videos) -> Place C5: Old Moor Street / Dam Street (BOTH, auto-detect line)
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 6, "13ZyacBfHxmkdjZ9DU1HAuqoYc2IAvFNr"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 7, "1cMRQo0aX-v1fAvILktDxyqEf7iso1HTF"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 8, "1nwvKbhRqoKlQAtTtkMlfwMr-_xTSNXZu"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 9, "1wlz18Eon_CVe89YJBYsuA3wwm-nlTyW2"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 10, "18hsEZdfxoJELdQtCLVrY1DOIWPz1pXCY"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 11, "1GOk6HA2TrPu3Vz7f1CE5LjKnBj6b61N2"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 12, "1apxXpWAEOzG2L_6p0sj3yoTuQBCSSMGz"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 13, "1HPTs2y5MvHTGPsO1bN5ZYa0m-inx84nE"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 14, "1SiSeuqSh0wqYl6kypwYSYzgtAt4jbShy"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 15, "1FArEdt70QXLXVjSedjZfyYulk5ygQkb3"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 16, "1xg6iI3F7-Y7p0tpf2-ZASFryj_oxbgAZ"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 17, "1mAyLpMZwCacNCg1JhO5qJ4wiBz36-K5Y"),
+    _make_video("C5", "C11", "Lens1", "2026-12-17", 18, "1lbSWsyRtnut63N7wgvxx6ktRpihPZmyy"),
+    # 3. Lens 2 – C18 (14 Videos) -> Place C7: Central Road / Saunders Place (INBOUND ONLY, auto-detect line)
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 6, "1d-x1HjDgy5mTbq7HHLvNvQ_VDDkIXue9"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 7, "1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 8, "1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 9, "14CN3yV-mgYDb1R8yhC7ZP_7cRqfzm1q_"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 10, "1eJKtO8eRDCDoAl5y9SbSBe1sYKOujDtR"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 11, "1bPJTmjiSNFDN1FBPxDSud6BXeu1rjuvG"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 12, "1XYKuNpwBEmSOQMaAYjlEuyQ-ZSNm84Lz"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 13, "103dSmjO1O2xrcwpQaHDWT8Q71J47W3WJ"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 14, "1yidq0P7ZXdvCLZ7z4WDkluaOyDAR3H60"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 15, "1hwLfw337j8YXEpOrrjGtWIsAF_PiTXwQ"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 16, "1DxmtIVrKElVAky9BbGX9OBW_q_qmYrQu"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 17, "16jHEdE33nrAy3ENPESihnHmZHMYV2A9b"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 18, "18GY7HlzQ_07duzR8J5u7C58QOFAzYVbJ"),
+    _make_video("C7", "C18", "Lens2", "2026-12-17", 19, "1pKEdinJqq4rbQw844ERj97g-vFBzLi5_"),
+    # 4. Lens 2 – C36 (12 Videos) -> Place C9 / S6: Sir Ratnajothi Mw / St Paul's Mw (OUTBOUND ONLY, auto-detect line)
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 7, "14AL1qKgHlaCKp0Vl403cNIDMf6ije70m"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 8, "1FA_eilkXVpQdefjxABbq9Tcy-9FJ9wEa"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 9, "1vw9b0ho9976YY5oIzASZIOpkIWWSTd03"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 10, "1foTBmw6AIEw5HHgfw7U_K7nNWGOn4fJu"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 11, "1DQisZ7DQVyIJdFox3TKaiqgnt49W1DNT"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 12, "1nZy8Uw1Ll7ptkgyQmSwASKSC29zohYiG"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 13, "1Awfr3AIj-QAzX-BJhbPCQ4UKu0BsNGJD"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 14, "13Dz24QAo2aiMwCYWnkQOw3YbRJUxSwFt"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 15, "1MlMVIRvgdZ5QQUttUtQFy6D7or3cpLt-"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 16, "1ByWIJfcL5UoPsCZp4OQOtyp-YD_cQbWZ"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 17, "1HQWP5OexydzXqA6ne73tueiaQnjGuRSA"),
+    _make_video("C9", "C36", "Lens2", "2026-12-17", 18, "1lqs_7giOH5RBzC8E-ZT-DpeoEW2gwtlr"),
+    # 5a. Lens 2 – C2, December 12, 2026 (12 Videos) -> Place C11: Sea Street / St Paul's Mw (OUTBOUND ONLY)
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 8, "12j5di6ldgeIM_Qjdq8OEoIGS5n6Uw6OD"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 9, "1lOhH8WCwQWFM66z84UAYE0siBnsdzUGn"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 10, "18-UtxC9wUr5JJNQn-QbXWBSgATisuB2s"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 11, "1TRh3GbHsgDtpn_b05nEONq8Pvp3KRLoR"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 12, "1ng1w4FKD-h1wJFSXPyVXhsBaOGJPcvUA"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 13, "1vTjXiOG28m4NsA5Z9qpIY8tgbTG31CHi"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 14, "1nRUZZ74PQuKeCxrFmNm6K443BPkLhKP4"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 15, "1U9ci0Hv9aeEeuRjip5ngET77kDd8fu3P"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 16, "1Fi1-bXjh-2lXlTbaF1d0qC36kN23nVMb"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 17, "1ZkP5ai-bjwkXbSzQXwq9xoTbyGeS8rai"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 18, "11mwLKtf78u4BleEqxgFhKWeWxFDkwxfh"),
+    _make_video("C11", "C2", "Lens2", "2026-12-12", 19, "16vBozRTvqe2roQScexKTscZzFh6WpDXS"),
+    # 5b. Lens 2 – C2, December 17, 2026 (13 Videos) -> Place C11: Sea Street / St Paul's Mw (OUTBOUND ONLY)
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 7, "1l3Cu3shy6kvORf62TNCORfowh82wipn4"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 8, "1bQj8QY82xxh_hpSxjxS2PhivfcPHHIid"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 9, "1TRX_YmGDgHGK_ugzp5SrIa7LECy53D5b"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 10, "1bcuVw-l8g50mS1tDUTNr_MvSfaLcxcXy"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 11, "19zrxiBWW-DsRJuMxBrQmnb5UtoEHHh1w"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 12, "1ywYdi0N4w2MFfed_X-EbjktI8LvRzB6R"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 13, "1ogJuxK9IZWF5P15C_F2mvlAavf_AUPRw"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 14, "1vGtcoxko4J5BOQkwuJGegt-PygK2X7OY"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 15, "1aPw7vmSJQ_67sGk2GmbQ6FLgtFhj8qIB"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 16, "1GD49KbWulLeqAW-brxy7g8RDwWu32lKR"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 17, "1Ro2v9e6I30v6KGeWmB7m6Sdn_2d0Qy3m"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 18, "1SN9bUd2IIfr-ViKBgb4jzx4wERVNxVD_"),
+    _make_video("C11", "C2", "Lens2", "2026-12-17", 19, "1TxphLQUWrLkqQ-Dr5oHaSU3bXgzXW7-i"),
 ]
 
 _DEFAULT_BY_URL = {v["url"]: v for v in DEFAULT_VIDEOS}
+_DEFAULT_BY_ID = {
+    m.group(1): v
+    for v in DEFAULT_VIDEOS
+    if (m := re.search(r"/d/([a-zA-Z0-9_\-]+)", v["url"]))
+}
 
 
-def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
-    """Matches a camera filename like 'C21_Lens1_...', 'C36_...', 'Camera01', 'C1_Lens1_...' to its Survey Place (C5-C11)."""
+def detect_camera_id(name_or_url: str) -> Optional[str]:
     if not name_or_url:
         return None
     if name_or_url in _DEFAULT_BY_URL:
-        return PLACE_BY_CODE.get(_DEFAULT_BY_URL[name_or_url]["place_code"])
+        return _DEFAULT_BY_URL[name_or_url]["camera_id"]
+    m_id = re.search(r"/d/([a-zA-Z0-9_\-]+)", name_or_url)
+    if m_id and m_id.group(1) in _DEFAULT_BY_ID:
+        return _DEFAULT_BY_ID[m_id.group(1)]["camera_id"]
 
-    # Match explicit Camera ID tokens (check 2-digit IDs first so C11/C18/C21/C24/C36 don't match C1/C2)
+    # Match explicit Camera ID tokens (2-digit IDs first so C11/C18/C21/C24/C36 don't match C1/C2)
     m = re.search(
         r"(?:^|[_\-\s/])(?:cam(?:era)?[_\-\s]*|c)0*(36|24|21|18|11|2|1)(?:[_\-\s.]|$)",
         name_or_url,
         re.I,
     )
     if m:
-        cam_key = f"C{int(m.group(1))}"
-        if cam_key in CAMERA_TO_PLACE:
-            return CAMERA_TO_PLACE[cam_key]
+        return f"C{int(m.group(1))}"
+    return None
+
+
+def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]:
+    cam_id = detect_camera_id(name_or_url)
+    if cam_id and cam_id in CAMERA_DEFAULT_LINES:
+        return CAMERA_DEFAULT_LINES[cam_id]
+    return None
+
+
+def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
+    """Matches a camera filename or Google Drive URL to its Survey Place (C5-C11)."""
+    cam_id = detect_camera_id(name_or_url)
+    if cam_id and cam_id in CAMERA_TO_PLACE:
+        return CAMERA_TO_PLACE[cam_id]
     return None
 
 
