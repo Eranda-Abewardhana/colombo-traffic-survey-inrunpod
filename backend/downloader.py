@@ -351,73 +351,85 @@ class VideoDownloader:
         return None
 
     def _stream_drive_direct(self, file_id: str, folder: Path) -> Optional[str]:
-        """Streams a Google Drive file via requests (with optional GDRIVE_COOKIES_B64 auth) and live progress."""
+        """Streams a Google Drive file via requests (with optional GDRIVE_COOKIES_B64 auth & confirm-form handling)."""
         sess = requests.Session()
         if self.cookie_jar is not None:
             sess.cookies.update(self.cookie_jar)
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-        url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+        req_url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+        req_params: Optional[Dict[str, str]] = None
         try:
-            with sess.get(url, headers=headers, stream=True, timeout=(20, 60), allow_redirects=True) as r:
-                ctype = (r.headers.get("Content-Type") or "").lower()
-                if r.status_code == 404:
-                    raise FileNotFoundError(
-                        f"Google Drive file not found (HTTP 404) for ID '{file_id}'. Check the link for typos or deletion."
-                    )
-                if "text/html" in ctype:
-                    body_preview = r.text[:4000]
-                    if _is_quota_error(body_preview):
-                        self.drive_blocked = True
-                        raise RuntimeError(
-                            f"Google Drive download quota exceeded for ID '{file_id}'. "
-                            "Configure authenticated rclone (RCLONE_CONF_B64 or `rclone config` on pod), "
-                            "GDRIVE_COOKIES_B64, or place files in /workspace/videos/."
+            for step in range(2):
+                with sess.get(req_url, params=req_params, headers=headers, stream=True, timeout=(20, 60), allow_redirects=True) as r:
+                    ctype = (r.headers.get("Content-Type") or "").lower()
+                    if r.status_code == 404:
+                        raise FileNotFoundError(
+                            f"Google Drive file not found (HTTP 404) for ID '{file_id}'. Check the link for typos or deletion."
                         )
-                    return None
-                if r.status_code != 200:
-                    return None
+                    if "text/html" in ctype:
+                        body_html = r.text[:16000]
+                        if _is_quota_error(body_html):
+                            self.drive_blocked = True
+                            raise RuntimeError(
+                                f"Google Drive download quota exceeded for ID '{file_id}'. "
+                                "Configure authenticated rclone (RCLONE_CONF_B64 or `rclone config` on pod), "
+                                "GDRIVE_COOKIES_B64, or place files in /workspace/videos/."
+                            )
+                        if step == 0 and 'id="download-form"' in body_html:
+                            m_act = re.search(r'<form[^>]+id="download-form"[^>]+action="([^"]+)"', body_html)
+                            inputs = dict(
+                                re.findall(r'<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]+value="([^"]*)"', body_html)
+                            )
+                            if m_act and inputs:
+                                req_url = m_act.group(1)
+                                req_params = inputs
+                                continue
+                        return None
+                    if r.status_code != 200:
+                        return None
 
-                cd = r.headers.get("Content-Disposition", "")
-                m = re.search(r"filename\*=UTF-8''([^;]+)", cd) or re.search(r'filename="([^"]+)"', cd)
-                fname = Path(unquote(m.group(1))).name if m else f"gdrive_{file_id}.mp4"
-                total = int(r.headers.get("Content-Length") or 0)
-                dest = folder / fname
-                part = folder / f"{fname}.part"
+                    cd = r.headers.get("Content-Disposition", "")
+                    m = re.search(r"filename\*=UTF-8''([^;]+)", cd) or re.search(r'filename="([^"]+)"', cd)
+                    fname = Path(unquote(m.group(1))).name if m else f"gdrive_{file_id}.mp4"
+                    total = int(r.headers.get("Content-Length") or 0)
+                    dest = folder / fname
+                    part = folder / f"{fname}.part"
 
-                downloaded = 0
-                t0 = time.time()
-                last_ui = 0.0
-                last_pct_logged = -10
+                    downloaded = 0
+                    t0 = time.time()
+                    last_ui = 0.0
+                    last_pct_logged = -10
 
-                self._report(f"Downloading {fname} ({total / 1e6:.1f} MB)..." if total else f"Downloading {fname}...", log_it=True)
-                with open(part, "wb") as fp:
-                    for chunk in r.iter_content(chunk_size=1024 * 1024):
-                        if not chunk:
-                            continue
-                        fp.write(chunk)
-                        downloaded += len(chunk)
-                        now = time.time()
-                        elapsed = max(now - t0, 1e-3)
-                        mb_s = (downloaded / 1e6) / elapsed
-                        if now - last_ui >= 0.75:
-                            last_ui = now
-                            if total > 0:
-                                pct = min(100, int(downloaded * 100 / total))
-                                self._report(
-                                    f"Downloading {fname}: {downloaded / 1e6:.1f} / {total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)"
-                                )
-                                if pct >= last_pct_logged + 15:
-                                    last_pct_logged = pct
-                                    LOG.info("DOWNLOAD", f"{fname}: {downloaded / 1e6:.1f}/{total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)")
-                            else:
-                                self._report(f"Downloading {fname}: {downloaded / 1e6:.1f} MB ({mb_s:.1f} MB/s)")
+                    self._report(f"Downloading {fname} ({total / 1e6:.1f} MB)..." if total else f"Downloading {fname}...", log_it=True)
+                    with open(part, "wb") as fp:
+                        for chunk in r.iter_content(chunk_size=1024 * 1024):
+                            if not chunk:
+                                continue
+                            fp.write(chunk)
+                            downloaded += len(chunk)
+                            now = time.time()
+                            elapsed = max(now - t0, 1e-3)
+                            mb_s = (downloaded / 1e6) / elapsed
+                            if now - last_ui >= 0.75:
+                                last_ui = now
+                                if total > 0:
+                                    pct = min(100, int(downloaded * 100 / total))
+                                    self._report(
+                                        f"Downloading {fname}: {downloaded / 1e6:.1f} / {total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)"
+                                    )
+                                    if pct >= last_pct_logged + 15:
+                                        last_pct_logged = pct
+                                        LOG.info("DOWNLOAD", f"{fname}: {downloaded / 1e6:.1f}/{total / 1e6:.1f} MB ({pct}% · {mb_s:.1f} MB/s)")
+                                else:
+                                    self._report(f"Downloading {fname}: {downloaded / 1e6:.1f} MB ({mb_s:.1f} MB/s)")
 
-                if downloaded < 10_000:
-                    part.unlink(missing_ok=True)
-                    return None
-                os.replace(part, dest)
-                LOG.ok("DOWNLOAD", f"Downloaded {fname} ({downloaded / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
-                return str(dest)
+                    if downloaded < 10_000:
+                        part.unlink(missing_ok=True)
+                        return None
+                    os.replace(part, dest)
+                    LOG.ok("DOWNLOAD", f"Downloaded {fname} ({downloaded / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
+                    return str(dest)
+            return None
         except (FileNotFoundError, RuntimeError):
             raise
         except Exception as exc:
