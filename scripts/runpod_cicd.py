@@ -619,6 +619,7 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
     header_shown = False
     start_wait = time.time()
     last_wait_note = 0.0
+    last_ok_seen = 0.0
 
     boot_timeout_s = 240
     while time.time() < deadline:
@@ -626,12 +627,15 @@ def stream_build_and_startup_logs(backend_url: str, timeout_s: int = 1200) -> in
             raise TimeoutError(
                 f"RunPod container did not expose HTTP port 8000 within {boot_timeout_s}s (host image pull stuck)."
             )
+        if header_shown and last_ok_seen and (time.time() - last_ok_seen > 180):
+            raise RuntimeError("Lost contact with RunPod backend for >3 minutes (Pod may have been stopped or terminated).")
         try:
             hr = requests.get(f"{backend_url}/api/health", timeout=10)
             if hr.status_code != 200 and not header_shown and (time.time() - last_wait_note >= 15.0):
                 last_wait_note = time.time()
                 log("WAIT", f"RunPod container pulling image / booting HTTP proxy ({int(time.time() - start_wait)}s elapsed, HTTP {hr.status_code})...")
             if hr.status_code == 200:
+                last_ok_seen = time.time()
                 hdata = hr.json()
                 if not header_shown:
                     print("\n" + "=" * 78, flush=True)

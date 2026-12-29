@@ -64,7 +64,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runpod-rtx5090-live-${{ github.ref }}
+  group: runpod-gpu-deploy-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
