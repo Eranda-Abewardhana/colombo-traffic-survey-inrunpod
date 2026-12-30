@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import os
+import re
 import queue
 import shutil
 import struct
@@ -27,7 +29,14 @@ import supervision as sv
 import torch
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
-from .downloader import download_video_specs, fetch_model, prepare_video_jobs
+from .downloader import (
+    VideoDownloader,
+     download_video_specs,
+    fetch_model,
+    free_disk_gb,
+    prepare_video_jobs,
+    video_meta,
+)
 from .history import HistoryStore
 from .log_manager import LOG
 from .survey_presets import (
@@ -156,6 +165,215 @@ class PipelineHub:
         self.nvenc_ok: Dict[int, bool] = {}
         self.review_dir: Path = settings.model_dir.parent / "review"
         self.history = HistoryStore(settings.work_dir)
+        self._prefetch_wake = threading.Event()
+        self._priority_prefetch_nos: List[int] = []
+        self._clean_frames_dir: Path = settings.video_dir / "_clean_frames"
+        self._clean_frames_dir.mkdir(parents=True, exist_ok=True)
+        self._startup_disk_cleanup()
+
+    def _startup_disk_cleanup(self) -> None:
+        """Frees transient review JPEGs, stale preview MP4s, and excess cached raw MP4s while preserving History."""
+        shutil.rmtree(self.review_dir, ignore_errors=True)
+        for stale_mp4 in self.settings.work_dir.glob("preview_*.mp4"):
+            try:
+                stale_mp4.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if free_disk_gb(self.settings.video_dir) < 16.0 and self.settings.video_dir.is_dir():
+            cached_files: List[Tuple[float, Path]] = []
+            for p in self.settings.video_dir.rglob("*"):
+                if not p.is_file() or "_clean_frames" in p.parts:
+                    continue
+                try:
+                    cached_files.append((p.stat().st_mtime, p))
+                except OSError:
+                    continue
+            cached_files.sort(key=lambda x: x[0])
+            freed_b = 0
+            for _, p in cached_files:
+                if free_disk_gb(self.settings.video_dir) >= 22.0:
+                    break
+                try:
+                    sz = p.stat().st_size
+                    p.unlink(missing_ok=True)
+                    freed_b += sz
+                    if p.parent != self.settings.video_dir and not any(p.parent.iterdir()):
+                        p.parent.rmdir()
+                except OSError:
+                    pass
+            if freed_b > 0:
+                LOG.info(
+                    "DISK",
+                    f"Startup disk recovery freed {freed_b / 1e9:.2f} GB from raw video cache "
+                    f"({free_disk_gb(self.settings.video_dir):.1f} GB now free; History preserved).",
+                )
+
+    def _is_managed_cache_path(self, path_str: str) -> bool:
+        """True only for files inside settings.video_dir (/workspace/cache/videos); NEVER /workspace/videos."""
+        if not path_str:
+            return False
+        try:
+            p = Path(path_str).resolve()
+            cache_root = self.settings.video_dir.resolve()
+            return cache_root in p.parents
+        except Exception:
+            return False
+
+    def evict_finished_video_cache(self, aggressive: bool = False) -> float:
+        """Evicts raw cached MP4s of finished streams from /workspace/cache/videos so 78+ videos never fill disk."""
+        streams = list(self.streams)
+        protected_paths = set()
+        low_disk = aggressive or free_disk_gb(self.settings.video_dir) < 14.0
+        for s in streams:
+            p_str = str(s.job.get("path") or "")
+            if not p_str:
+                continue
+            if s.cap is not None or s.state in ("running", "queued", "throttled", "paused"):
+                protected_paths.add(str(Path(p_str).resolve()))
+            elif s.state == "waiting" and not low_disk:
+                protected_paths.add(str(Path(p_str).resolve()))
+
+        freed_mb = 0.0
+        for s in streams:
+            if s.cap is not None:
+                continue
+            if s.state not in FINISHED and not (aggressive and s.state == "waiting"):
+                continue
+            p_str = str(s.job.get("path") or "")
+            if not p_str or not self._is_managed_cache_path(p_str):
+                continue
+            p_res = str(Path(p_str).resolve())
+            if p_res in protected_paths:
+                continue
+            p = Path(p_res)
+            if p.is_file():
+                s.ensure_clean_thumb_saved()
+                try:
+                    sz_mb = p.stat().st_size / 1e6
+                    p.unlink(missing_ok=True)
+                    if p.parent != self.settings.video_dir.resolve() and p.parent.is_dir() and not any(p.parent.iterdir()):
+                        p.parent.rmdir()
+                    freed_mb += sz_mb
+                    s.job["path"] = ""
+                    s.job["deferred_download"] = True
+                    LOG.info(
+                        "DISK",
+                        f"Evicted finished raw video cache for Video {s.job['no']} ({p.name}, {sz_mb:.1f} MB freed · "
+                        f"{free_disk_gb(self.settings.video_dir):.1f} GB free)",
+                    )
+                except OSError:
+                    pass
+            else:
+                s.job["path"] = ""
+                s.job["deferred_download"] = True
+
+        if aggressive and self.review_dir.is_dir():
+            shutil.rmtree(self.review_dir, ignore_errors=True)
+        return freed_mb
+
+    def request_priority_prefetch(self, video_no: int) -> None:
+        with self.lock:
+            if video_no in self._priority_prefetch_nos:
+                self._priority_prefetch_nos.remove(video_no)
+            self._priority_prefetch_nos.insert(0, video_no)
+        self._prefetch_wake.set()
+
+    def materialize_stream_source(self, st: "Stream") -> bool:
+        """Downloads and probes a deferred stream just-in-time before opening on GPU (or opening Line Editor)."""
+        with st._source_lock:
+            if st.is_source_ready():
+                return True
+            self.evict_finished_video_cache(aggressive=free_disk_gb(self.settings.video_dir) < 10.0)
+            src_url = str(st.job.get("url") or "").strip()
+            if not src_url:
+                raise RuntimeError(f"Video {st.job['no']} has no source URL to download.")
+
+            downloader = VideoDownloader(self.settings)
+            paths = downloader.fetch_all(src_url, name_hint=str(st.job.get("name") or ""))
+            if not paths:
+                raise RuntimeError(f"Download produced no video file for Video {st.job['no']}.")
+            path = paths[0]
+            minutes, fps, w, h = video_meta(path)
+            if minutes < 10.0 / 60.0:
+                raise RuntimeError(f"Downloaded Video {st.job['no']} ({Path(path).name}) is unreadable or <10s.")
+
+            st.job["path"] = path
+            st.job["name"] = Path(path).name
+            st.job["minutes"] = minutes
+            st.job["fps"] = fps
+            st.job["width"] = w
+            st.job["height"] = h
+            st.job["deferred_download"] = False
+            st.fps = fps
+
+            stamp = re.search(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)_to_(\d\d)-(\d\d)", st.job["name"])
+            if stamp:
+                date, h1, m1, h2, m2 = stamp.groups()
+                st.job["date"] = date
+                st.job["start_time"] = st.job.get("start_time") or f"{h1}:{m1}:00"
+                st.job["named_minutes"] = (int(h2) * 60 + int(m2) - int(h1) * 60 - int(m1)) % 1440
+
+            probe_gpu_video([st.job], self.settings, self.num_gpus)
+            if st.job.get("needs_auto_line") and self.pool is not None:
+                if st.job.get("line_source") != "manually positioned in Next.js UI":
+                    st.job["line"] = None
+                resolve_counting_lines([st.job], self.pool, self.settings)
+            st.job["needs_auto_line"] = False
+
+            if st.cap is None:
+                st.render_initial_preview()
+            return True
+
+    def _rolling_prefetch_loop(self) -> None:
+        """Background sliding-window downloader: keeps next GPU slots preloaded while capping disk usage."""
+        while not self.session_stop.is_set():
+            self._prefetch_wake.wait(timeout=2.0)
+            self._prefetch_wake.clear()
+            if self.session_stop.is_set() or self.pool is None:
+                continue
+
+            self.evict_finished_video_cache()
+            streams = list(self.streams)
+            if not streams:
+                continue
+
+            target_stream: Optional[Stream] = None
+            with self.lock:
+                while self._priority_prefetch_nos:
+                    pno = self._priority_prefetch_nos.pop(0)
+                    cand = next((s for s in streams if s.job["no"] == pno), None)
+                    if cand is not None and not cand.is_source_ready() and cand.state != "failed":
+                        target_stream = cand
+                        break
+
+            if target_stream is None:
+                ready_queued = sum(
+                    1 for s in streams if s.state in ("running", "queued", "throttled") and s.is_source_ready()
+                )
+                want_ready = max(3, self.effective_parallel + 2)
+                free_gb = free_disk_gb(self.settings.video_dir)
+                if ready_queued < want_ready and (free_gb >= 6.0 or (ready_queued == 0 and free_gb >= 1.2)):
+                    deferred_active = [
+                        s for s in streams if s.state in ("throttled", "queued") and not s.is_source_ready()
+                    ]
+                    if deferred_active:
+                        target_stream = deferred_active[0]
+                elif free_gb >= 18.0:
+                    ready_any = sum(1 for s in streams if s.state not in FINISHED and s.is_source_ready())
+                    if ready_any < want_ready:
+                        deferred_wait = [s for s in streams if s.state == "waiting" and not s.is_source_ready()]
+                        if deferred_wait:
+                            target_stream = deferred_wait[0]
+
+            if target_stream is not None:
+                try:
+                    self.materialize_stream_source(target_stream)
+                    self._prefetch_wake.set()
+                except Exception as exc:
+                    LOG.error("DOWNLOAD", f"Rolling prefetch failed for Video {target_stream.job['no']} ({target_stream.job['name']}): {exc}")
+                    if target_stream.state in ("queued", "throttled"):
+                        target_stream.set_state("failed")
+                    time.sleep(2.0)
 
     def allocate_video_no(self, count: int = 1) -> int:
         with self.lock:
@@ -318,12 +536,16 @@ class PipelineHub:
                 ]
 
                 base_no = self.allocate_video_no(len(specs) * 4)
-                LOG.info("INGEST", f"[{task_id}] Downloading {len(specs)} video URL(s) submitted from Next.js UI...")
+                eager_cap = max(3, min(6, self.start_parallel))
+                LOG.info("INGEST", f"[{task_id}] Preparing {len(specs)} video URL(s) submitted from Next.js UI (rolling disk cache={eager_cap} preload slots)...")
+                self.evict_finished_video_cache()
                 new_jobs = download_video_specs(
                     specs,
                     self.settings,
                     starting_no=base_no,
                     progress_cb=_on_progress,
+                    max_eager_downloads=eager_cap,
+                    min_free_gb=10.0,
                 )
                 if not new_jobs:
                     raise RuntimeError("Video download failed or produced no readable video files. Check URL sharing permissions.")
@@ -346,16 +568,18 @@ class PipelineHub:
                             job["place_code"] = place["place_code"]
                         if not job.get("place_name"):
                             job["place_name"] = place["name"]
-                    if not job.get("line") and cam_line:
+                    if (not job.get("line") or job.get("needs_auto_line")) and cam_line:
                         job["line"] = cam_line["line"]
                         job["inbound"] = cam_line["inbound"]
                         job["line_source"] = cam_line["line_source"]
+                        job["needs_auto_line"] = False
                     if not job.get("gates"):
                         job["gates"] = detect_default_gates_for_camera(job["name"]) or detect_default_gates_for_camera(job.get("url", ""))
                     task_state["message"] = (
                         f"Preparing {job.get('place_code') or 'Video'} {job['no']} ({job['name']})..."
                     )
-                    resolve_counting_lines([job], self.pool, self.settings)
+                    if not job.get("deferred_download") or not job.get("needs_auto_line"):
+                        resolve_counting_lines([job], self.pool, self.settings)
                     st = Stream(job, self, self.review_dir)
                     if auto_start:
                         st.set_state("queued")
@@ -363,6 +587,7 @@ class PipelineHub:
                         self.jobs.append(job)
                         self.streams.append(st)
                     added_nos.append(job["no"])
+                self._prefetch_wake.set()
 
                 task_state["status"] = "ready"
                 task_state["added_videos"] = added_nos
@@ -385,9 +610,23 @@ class PipelineHub:
             return False
         target.release()
         target.state = "stopped"
+        old_path = str(target.job.get("path") or "")
+        clean_thumb = target._clean_thumb_path()
         with self.lock:
             self.streams = [s for s in self.streams if s.job["no"] != no]
             self.jobs = [j for j in self.jobs if j["no"] != no]
+        clean_thumb.unlink(missing_ok=True)
+        if old_path and self._is_managed_cache_path(old_path):
+            still_used = any(str(s.job.get("path") or "") == old_path for s in self.streams)
+            if not still_used:
+                try:
+                    p = Path(old_path)
+                    p.unlink(missing_ok=True)
+                    if p.parent != self.settings.video_dir.resolve() and p.parent.is_dir() and not any(p.parent.iterdir()):
+                        p.parent.rmdir()
+                except OSError:
+                    pass
+        self._prefetch_wake.set()
         LOG.info("VIDEO", f"Removed Video {no} ({target.job['name']}) from active workspace.")
         return True
 
@@ -426,10 +665,17 @@ class ResourceManager:
             victim.set_state("throttled")
 
         candidates = [s for s in streams if s.state == "throttled"] + [s for s in streams if s.state == "queued"]
-        while len(running) < self.effective and candidates:
-            nxt = candidates.pop(0)
+        saw_deferred = False
+        for nxt in candidates:
+            if len(running) >= self.effective:
+                break
+            if not nxt.is_source_ready():
+                saw_deferred = True
+                continue
             nxt.set_state("running")
             running.append(nxt)
+        if saw_deferred:
+            self.hub._prefetch_wake.set()
 
         if not streams:
             self.note = "Ready — Add video URL(s) in the Next.js UI to auto-detect yellow counting lines & start counting"
@@ -512,6 +758,7 @@ class Stream:
         self.still_cache: Tuple[int, bytes] = (-1, b"")
 
         # Zero-delay synchronized packet lock & condition for WebSocket live player
+        self._source_lock = threading.Lock()
         self._pkt_lock = threading.Lock()
         self._pkt_cond = threading.Condition(self._pkt_lock)
         self._latest_ws_binary: bytes = b""
@@ -658,39 +905,127 @@ class Stream:
             "external": dict(totals["external"]),
         }
 
-    def render_initial_preview(self) -> None:
-        cap = cv2.VideoCapture(self.job["path"])
-        cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, self.start_min * 60000.0))
-        ok, frame = cap.read()
-        if not ok:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            ok, frame = cap.read()
-        cap.release()
-        if ok:
-            g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
-            if g_polys:
-                draw_gates(frame, g_polys, gate_center=self.gate_center)
-                draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
+    def is_source_ready(self) -> bool:
+        p_str = str(self.job.get("path") or "")
+        return bool(p_str) and not self.job.get("deferred_download") and Path(p_str).is_file()
+
+    def _clean_thumb_path(self) -> Path:
+        return self.hub._clean_frames_dir / f"clean_v{self.job['no']}.jpg"
+
+    def ensure_clean_thumb_saved(self) -> None:
+        dest = self._clean_thumb_path()
+        if dest.is_file():
+            return
+        p_str = str(self.job.get("path") or "")
+        if not p_str or not Path(p_str).is_file():
+            return
+        try:
+            cap = cv2.VideoCapture(p_str)
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, self.start_min * 60000.0))
+            ok, f = cap.read()
+            if not ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, f = cap.read()
+            cap.release()
+            if ok and f is not None:
+                f_resized = cv2.resize(f, (1280, max(2, int(1280 * f.shape[0] / max(1, f.shape[1])))))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(cv2.imencode(".jpg", f_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes())
+        except Exception:
+            pass
+
+    def _safe_disk_write(self, fn: Any) -> None:
+        """Executes a disk write; on ENOSPC, evicts cached raw videos & drops preview MP4 so counting never fails."""
+        try:
+            fn()
+        except OSError as exc:
+            if getattr(exc, "errno", None) == errno.ENOSPC:
+                LOG.warn("DISK", f"Disk space low during Video {self.job['no']} write — evicting finished raw cache & temporary preview...")
+                self.hub.evict_finished_video_cache(aggressive=True)
+                self.close_writer()
+                if getattr(self, "preview", None):
+                    try:
+                        Path(self.preview).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                fn()
             else:
-                draw_line(
-                    frame,
-                    *line_geometry(self.job, frame.shape[1], frame.shape[0]),
-                    self.settings,
-                    count_mode=self.count_mode,
-                )
-            draw_panel(
+                raise
+
+    def render_initial_preview(self) -> None:
+        frame: Optional[np.ndarray] = None
+        if self.is_source_ready():
+            cap = cv2.VideoCapture(self.job["path"])
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, self.start_min * 60000.0))
+            ok, raw = cap.read()
+            if not ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, raw = cap.read()
+            cap.release()
+            if ok and raw is not None:
+                frame = raw
+                dest = self._clean_thumb_path()
+                if not dest.is_file():
+                    try:
+                        f_resized = cv2.resize(raw, (1280, max(2, int(1280 * raw.shape[0] / max(1, raw.shape[1])))))
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(cv2.imencode(".jpg", f_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes())
+                    except Exception:
+                        pass
+        if frame is None and self._clean_thumb_path().is_file():
+            try:
+                cached = cv2.imread(str(self._clean_thumb_path()))
+                if cached is not None:
+                    frame = cached
+            except Exception:
+                pass
+        if frame is None:
+            frame = np.full((720, 1280, 3), 12, dtype=np.uint8)
+            cv2.putText(
                 frame,
-                Counter(),
-                Counter(),
-                0,
-                self.settings,
-                video_sec=self.start_min * 60.0,
-                count_mode=self.count_mode,
-                od_mode=bool(g_polys),
+                f"QUEUED IN ROLLING DISK CACHE: {self.job.get('name', '')}",
+                (38, 668),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.68,
+                (0, 214, 255),
+                2,
+                cv2.LINE_AA,
             )
-            self.last_img = frame
-            self.frame_ver += 1
-            self._publish_ws_packet(frame, video_sec=self.start_min * 60.0)
+            cv2.putText(
+                frame,
+                "Auto-downloads via rclone as soon as a parallel GPU slot opens (prevents disk overflow)",
+                (38, 698),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.50,
+                (215, 215, 215),
+                1,
+                cv2.LINE_AA,
+            )
+
+        g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
+        if g_polys:
+            draw_gates(frame, g_polys, gate_center=self.gate_center)
+            draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
+        else:
+            draw_line(
+                frame,
+                *line_geometry(self.job, frame.shape[1], frame.shape[0]),
+                self.settings,
+                count_mode=self.count_mode,
+            )
+        draw_panel(
+            frame,
+            Counter(),
+            Counter(),
+            0,
+            self.settings,
+            video_sec=self.start_min * 60.0,
+            count_mode=self.count_mode,
+            od_mode=bool(g_polys),
+        )
+        self.last_img = frame
+        self.frame_ver += 1
+        self._publish_ws_packet(frame, video_sec=self.start_min * 60.0)
 
     def _publish_ws_packet(self, canvas: np.ndarray, video_sec: float) -> None:
         """Bundles annotated JPEG bytes + exact-frame counts into one atomic binary WebSocket frame."""
@@ -806,9 +1141,16 @@ class Stream:
             ("CSV", f"counts_{self.tag}.csv"),
             ("TXT", f"counts_{self.tag}.txt"),
             ("Events", f"events_{self.tag}.csv"),
+            ("O-D CSV", f"od_counts_{self.tag}.csv"),
             ("MP4 Video", f"preview_{self.tag}.mp4"),
         ]:
-            if (self.settings.work_dir / pat).is_file():
+            exists_direct = (self.settings.work_dir / pat).is_file()
+            exists_hist_mp4 = (
+                lbl == "MP4 Video"
+                and bool(self.last_history_id)
+                and self.hub.history.get_file_path(self.last_history_id, "video.mp4") is not None
+            )
+            if exists_direct or exists_hist_mp4:
                 files.append({"label": lbl, "file": pat})
         return {
             "no": self.job["no"],
@@ -862,13 +1204,20 @@ class Stream:
         self.state = "waiting"
         if auto_queue is True:
             self.set_state("queued")
+            if not self.is_source_ready():
+                self.hub.request_priority_prefetch(self.job["no"])
         elif auto_queue is False:
             self.set_state("waiting")
         else:
             self.set_state(was if was in ("waiting", "paused") else "queued")
+            if self.state == "queued" and not self.is_source_ready():
+                self.hub.request_priority_prefetch(self.job["no"])
 
     def open(self) -> None:
         self._archived_current_run = False
+        if not self.is_source_ready():
+            self.hub.materialize_stream_source(self)
+        self.ensure_clean_thumb_saved()
         cap = cv2.VideoCapture(self.job["path"])
         fps = self.fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -895,16 +1244,19 @@ class Stream:
         Path(self.preview).unlink(missing_ok=True)
         self.wq = None
         if self.settings.preview_min != 0:
-            writer = PreviewWriter(
-                self.preview,
-                (self.w, self.h),
-                fps / self.settings.frame_stride,
-                self.job["gpu"],
-                self.hub.nvenc_ok,
-            )
-            self.wq = queue.Queue(maxsize=16)
-            self.wt = threading.Thread(target=write_frames, args=(writer, self.wq), daemon=True)
-            self.wt.start()
+            if free_disk_gb(self.settings.work_dir) >= 2.5:
+                writer = PreviewWriter(
+                    self.preview,
+                    (self.w, self.h),
+                    fps / self.settings.frame_stride,
+                    self.job["gpu"],
+                    self.hub.nvenc_ok,
+                )
+                self.wq = queue.Queue(maxsize=16)
+                self.wt = threading.Thread(target=write_frames, args=(writer, self.wq), daemon=True)
+                self.wt.start()
+            else:
+                LOG.warn("DISK", f"Free disk < 2.5 GB — skipping MP4 preview video for Video {self.job['no']} to guarantee CSV/O-D counting completes.")
 
         self.hls, self.hq = None, None
         self.log = open(self.settings.work_dir / f"events_{self.tag}.csv", "w", newline="", encoding="utf-8")
@@ -1062,8 +1414,7 @@ class Stream:
             "freight_prob": p_freight,
         }
         self.rows.append(row)
-        self.events.writerow(row)
-        self.log.flush()
+        self._safe_disk_write(lambda: (self.events.writerow(row), self.log.flush()))
         k = int(t["time_s"] // step_sec)
         self.live[(k, t["dir"], category)] += 1
         self.co2[k] += row["co2_kg"]
@@ -1088,13 +1439,13 @@ class Stream:
         views.append((score, i, frame[max(0, y1 - py) : y2 + py, max(0, x1 - px) : x2 + px].copy()))
         views.sort(key=lambda v: -v[0])
         del views[3:]
-        if self.settings.save_review and views[0][1] == i:
+        if self.settings.save_review and views[0][1] == i and free_disk_gb(self.settings.work_dir) >= 5.0:
             ok = found.confidence >= self.settings.conf_thres
             jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
             t["sample"] = (jpg, found.xyxy[ok], found.class_id[ok], np.array([x1, y1, x2, y2], dtype=float), (W, H))
 
     def save_review(self, tid: int, t: Dict[str, Any], before: str, after: str, p_freight: Any) -> None:
-        if not t.get("views") or self.hub.pool is None:
+        if not t.get("views") or self.hub.pool is None or free_disk_gb(self.settings.work_dir) < 5.0:
             return
         cat_to_id = self.hub.pool.cat_to_id
         folder = self.review_dir / "check" / (f"{before}_changed_to_{after}" if before != after else f"kept_{after}")
@@ -1346,7 +1697,7 @@ class Stream:
         if (i - self.saved_at) >= 60 * fps:
             tbl = self.table(i + 1)
             self.intervals_cache = tbl.to_dict("records")
-            save_counts(tbl, self.tag, self.settings)
+            self._safe_disk_write(lambda: save_counts(tbl, self.tag, self.settings))
             self.saved_at = i
 
     def close_writer(self) -> None:
@@ -1396,19 +1747,22 @@ class Stream:
 
         table = self.table(self.done + 1)
         self.intervals_cache = table.to_dict("records")
-        save_counts(table, self.tag, self.settings)
+        self._safe_disk_write(lambda: save_counts(table, self.tag, self.settings))
+        od_csv: Optional[Path] = None
         if self.od_rows:
             od_csv = self.settings.work_dir / f"od_counts_{self.tag}.csv"
-            pd.DataFrame(self.od_rows).to_csv(od_csv, index=False)
+            self._safe_disk_write(lambda: pd.DataFrame(self.od_rows).to_csv(od_csv, index=False))
             LOG.ok("OD", f"Saved {len(self.od_rows)} O-D movement events -> {od_csv.name}")
         self.release()
 
         preview = self.preview if os.path.exists(self.preview) else None
         self.hub.results[:] = [r for r in self.hub.results if r[0]["no"] != self.job["no"]]
         self.hub.results.append((self.job, self.rows, table, preview, self.tag))
-        per_video_counts(self.hub.results).to_csv(self.settings.work_dir / "counts_per_video.csv")
+        self._safe_disk_write(
+            lambda: per_video_counts(self.hub.results).to_csv(self.settings.work_dir / "counts_per_video.csv")
+        )
 
-        # Archive completed or user-finalized run into persistent History
+        # Archive completed or user-finalized run into persistent History (moves preview MP4 -> zero duplicate copy!)
         if not self._archived_current_run and state in ("done", "stopped"):
             self._archived_current_run = True
             try:
@@ -1430,6 +1784,7 @@ class Stream:
                     processed_start_s=self.first / self.fps,
                     processed_end_s=(self.done + 1) / self.fps,
                     settings=self.settings,
+                    od_counts_csv_path=od_csv,
                 )
                 self.last_history_id = meta["id"]
             except Exception as exc:
@@ -1440,6 +1795,9 @@ class Stream:
         if state == "done" and self.expected > 0 and (self.done + 1) < 0.98 * self.expected:
             LOG.warn("STREAM", f"Video {self.job['no']} ended earlier than expected ({self.done + 1}/{self.expected} frames).")
         self.set_state(state)
+        if state in ("done", "stopped"):
+            self.hub.evict_finished_video_cache()
+            self.hub._prefetch_wake.set()
         if self.last_img is not None:
             self.frame_ver += 1
             self._publish_ws_packet(self.last_img, video_sec=(self.done + 1) / self.fps)
@@ -1566,11 +1924,12 @@ def run_pipeline(hub: PipelineHub) -> None:
         reset_live_dir(settings.live_dir)
         shutil.rmtree(hub.review_dir, ignore_errors=True)
 
-        # Load CLIP Van/Freight verifier in the background so the API & UI become READY immediately!
+        # Load CLIP Van/Freight verifier & Rolling Disk-Cache Prefetcher in the background!
         def _load_clip_bg() -> None:
             hub.verifier = ClipVanFreightVerifier(settings, hub.num_gpus)
 
         threading.Thread(target=_load_clip_bg, name="clip-loader", daemon=True).start()
+        threading.Thread(target=hub._rolling_prefetch_loop, name="rolling-video-prefetch", daemon=True).start()
 
         # 3. Optional initial videos (if VIDEO_LINKS was supplied; otherwise empty & ready for frontend URLs!)
         initial_jobs = prepare_video_jobs(settings)
@@ -1599,6 +1958,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                 for s in streams:
                     if s.state in ("waiting", "paused", "throttled"):
                         s.set_state("queued")
+                hub._prefetch_wake.set()
             elif act == "pause_all":
                 for s in streams:
                     if s.state in ("running", "queued", "throttled"):
@@ -1635,6 +1995,9 @@ def run_pipeline(hub: PipelineHub) -> None:
                 if target:
                     if target.state in FINISHED:
                         target.reset(auto_queue=True)
+                    elif not target.is_source_ready():
+                        target.set_state("queued")
+                        hub.request_priority_prefetch(target.job["no"])
                     elif target.state != "running":
                         running = [s for s in streams if s.state == "running"]
                         if len(running) >= rm.effective and running:

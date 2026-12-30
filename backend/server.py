@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import time
 import zipfile
@@ -23,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
+from .downloader import free_disk_gb
 from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
 from .survey_presets import (
@@ -181,6 +183,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "vcpus": hub.vcpus,
             "ram_used_gb": round((vm.total - vm.available) / 1e9, 1),
             "ram_total_gb": round(vm.total / 1e9, 1),
+            "disk_free_gb": round(free_disk_gb(settings.work_dir), 1),
+            "disk_total_gb": round(shutil.disk_usage(str(settings.work_dir)).total / (1024 ** 3), 1),
             "gpus": query_gpu_stats(hub.num_gpus),
             "ui_title": settings.ui_title,
             "ui_subtitle": settings.ui_subtitle,
@@ -367,9 +371,12 @@ def create_app(hub: PipelineHub) -> FastAPI:
     @app.post("/api/line/{no}/autodetect")
     async def api_autodetect_line(no: int, req: Request) -> Dict[str, Any]:
         j = find_job(no)
+        st = find_stream(no)
         _verify_mutation_auth(hub, req)
         if hub.pool is None:
             raise HTTPException(status_code=503, detail="YOLO26n model is still loading")
+        if not st.is_source_ready():
+            await asyncio.to_thread(hub.materialize_stream_source, st)
         tracks = await asyncio.to_thread(moving_tracks, j["path"], hub.pool, hub.settings)
         auto = suggest_line(tracks, j["width"], j["height"])
         if not auto:
@@ -381,6 +388,12 @@ def create_app(hub: PipelineHub) -> FastAPI:
     @app.get("/api/clean/{no}.jpg")
     def api_clean(no: int) -> Response:
         j = find_job(no)
+        st = find_stream(no)
+        if not st.is_source_ready():
+            clean_p = st._clean_thumb_path()
+            if clean_p.is_file():
+                return Response(content=clean_p.read_bytes(), media_type="image/jpeg")
+            hub.materialize_stream_source(st)
         s_min = float(j.get("start_min") or 0.0)
         cap = cv2.VideoCapture(j["path"])
         cap.set(cv2.CAP_PROP_POS_MSEC, max(1000.0, s_min * 60000.0))
@@ -390,6 +403,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
             ok, f = cap.read()
         cap.release()
         if not ok:
+            clean_p = st._clean_thumb_path()
+            if clean_p.is_file():
+                return Response(content=clean_p.read_bytes(), media_type="image/jpeg")
             raise HTTPException(status_code=404, detail="Clean reference frame not ready")
         f = cv2.resize(f, (1280, int(1280 * f.shape[0] / f.shape[1])))
         return Response(content=cv2.imencode(".jpg", f)[1].tobytes(), media_type="image/jpeg")
@@ -683,10 +699,12 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "counts_*.csv",
             "counts_*.txt",
             "events_*.csv",
+            "od_counts_*.csv",
             "survey_summary.csv",
             "final_report.json",
             "process.log",
             "lines.json",
+            "gates.json",
         ]
         if include_previews:
             patterns.append("preview_*.mp4")
@@ -720,9 +738,16 @@ def create_app(hub: PipelineHub) -> FastAPI:
     @app.get("/api/download/{filename}")
     def api_download(filename: str) -> FileResponse:
         work_root = hub.settings.work_dir.resolve()
-        target = (work_root / Path(filename).name).resolve()
-        if target.parent != work_root or not target.is_file():
-            raise HTTPException(status_code=404, detail="Output file not found")
-        return FileResponse(str(target), filename=target.name)
+        clean_name = Path(filename).name
+        target = (work_root / clean_name).resolve()
+        if target.parent == work_root and target.is_file():
+            return FileResponse(str(target), filename=target.name)
+        if clean_name.startswith("preview_") and clean_name.endswith(".mp4"):
+            for s in hub.streams:
+                if f"preview_{s.tag}.mp4" == clean_name and s.last_history_id:
+                    hist_mp4 = hub.history.get_file_path(s.last_history_id, "video.mp4")
+                    if hist_mp4 is not None and hist_mp4.is_file():
+                        return FileResponse(str(hist_mp4), filename=clean_name)
+        raise HTTPException(status_code=404, detail="Output file not found")
 
     return app

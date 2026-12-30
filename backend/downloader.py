@@ -217,6 +217,94 @@ def _is_quota_error(text: str) -> bool:
     )
 
 
+def free_disk_gb(path: Path) -> float:
+    """Returns available free disk space in GiB for path (or its nearest existing parent)."""
+    try:
+        cur = Path(path).resolve()
+        while not cur.exists() and cur.parent != cur:
+            cur = cur.parent
+        return shutil.disk_usage(str(cur)).free / (1024 ** 3)
+    except Exception:
+        return 999.0
+
+
+def is_expandable_source(src: str) -> bool:
+    """True when src is a Google Drive folder URL or a local directory that expands to multiple files."""
+    if re.search(r"drive\.google\.com/.*folders/([\w-]+)", src):
+        return True
+    try:
+        return Path(src).is_dir()
+    except Exception:
+        return False
+
+
+def find_cached_or_local_video(src: str, name_hint: str, settings: Settings) -> Optional[str]:
+    """Fast 0-network lookup for an already-downloaded file in /workspace/videos or settings.video_dir."""
+    try:
+        if not src.startswith("http") and Path(src).is_file():
+            return str(Path(src).resolve())
+    except Exception:
+        pass
+    fid = drive_file_id(src) or ""
+    hit = _find_local_video(name_hint, fid, settings)
+    if hit:
+        return hit
+    if src.startswith("http"):
+        key = hashlib.md5(src.encode()).hexdigest()[:8]
+        cand_dir = Path(settings.video_dir) / key
+        if cand_dir.is_dir():
+            ready = [p for p in cand_dir.iterdir() if p.is_file() and p.suffix != ".part" and p.stat().st_size > 10_000]
+            if ready:
+                return str(ready[0].resolve())
+        flat = [p for p in Path(settings.video_dir).glob(f"{key}.*") if p.is_file() and p.suffix not in (".part", ".ytdl") and p.stat().st_size > 10_000]
+        if flat:
+            return str(flat[0].resolve())
+    return None
+
+
+def build_deferred_job(v: Dict[str, Any], number: int, settings: Settings) -> Dict[str, Any]:
+    """Creates a placeholder job dict for rolling just-in-time download so large batches don't fill /workspace."""
+    raw_name = str(v.get("name") or "").strip()
+    if not raw_name:
+        fid = drive_file_id(str(v.get("url", "")))
+        raw_name = f"gdrive_{fid[:10]}.mp4" if fid else f"video_{number}.mp4"
+    name = Path(raw_name).name
+    count_mode = str(v.get("count_mode") or settings.default_count_mode or "both").lower()
+    if count_mode not in ("both", "inbound", "outbound"):
+        count_mode = "both"
+
+    job: Dict[str, Any] = {
+        **v,
+        **v.get("per_file", {}).get(name, {}),
+        "no": number,
+        "name": name,
+        "path": "",
+        "deferred_download": True,
+        "minutes": 60.0,
+        "fps": 20.0,
+        "width": 2304,
+        "height": 1296,
+        "codec": "h264",
+        "gpu": None,
+        "count_mode": count_mode,
+    }
+    stamp = re.search(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)_to_(\d\d)-(\d\d)", name)
+    if stamp:
+        date, h1, m1, h2, m2 = stamp.groups()
+        named_min = (int(h2) * 60 + int(m2) - int(h1) * 60 - int(m1)) % 1440
+        job["date"] = date
+        job["start_time"] = job.get("start_time") or f"{h1}:{m1}:00"
+        job["named_minutes"] = named_min
+        if named_min > 0:
+            job["minutes"] = float(named_min)
+
+    if not job.get("line"):
+        job["needs_auto_line"] = True
+        job["line"] = [[0.10, 0.60], [0.90, 0.60]]
+        job["line_source"] = "queued in rolling cache (auto-detects on download)"
+    return job
+
+
 def _find_local_video(name_hint: str, file_id: str, settings: Settings) -> Optional[str]:
     """Reuses already-downloaded videos from /workspace/videos or settings.video_dir (zero Drive quota!)."""
     search_roots: List[Path] = []
@@ -577,8 +665,10 @@ def download_video_specs(
     settings: Settings,
     starting_no: int = 1,
     progress_cb: Optional[Callable[[str], None]] = None,
+    max_eager_downloads: Optional[int] = None,
+    min_free_gb: float = 8.0,
 ) -> List[Dict[str, Any]]:
-    """Downloads one or more video specs and returns prepared job dicts (can be called at startup or live from UI)."""
+    """Downloads video specs (with optional rolling disk-budget window so large 78-video batches never exhaust disk)."""
     if not videos_spec:
         return []
 
@@ -586,10 +676,31 @@ def download_video_specs(
     jobs: List[Dict[str, Any]] = []
     number = starting_no - 1
     failed: List[str] = []
+    eager_downloads = 0
+    deferred_count = 0
 
     for idx, v in enumerate(videos_spec, start=1):
+        src_url = str(v.get("url") or "")
+        name_hint = str(v.get("name") or "")
+        existing_local = None if is_expandable_source(src_url) else find_cached_or_local_video(src_url, name_hint, settings)
+
+        if existing_local is None and max_eager_downloads is not None and not is_expandable_source(src_url):
+            cur_free = free_disk_gb(settings.video_dir)
+            over_eager_cap = eager_downloads >= max_eager_downloads
+            low_disk = eager_downloads >= 1 and cur_free < min_free_gb
+            if over_eager_cap or low_disk:
+                number += 1
+                d_job = build_deferred_job(v, number, settings)
+                deferred_count += 1
+                jobs.append(d_job)
+                continue
+
         try:
-            paths = downloader.fetch_all(v["url"], name_hint=str(v.get("name") or ""))
+            if existing_local:
+                paths = [existing_local]
+            else:
+                paths = downloader.fetch_all(src_url, name_hint=name_hint)
+                eager_downloads += len(paths)
         except Exception as exc:
             number += 1
             failed.append(str(exc))
@@ -612,6 +723,7 @@ def download_video_specs(
                 "no": number,
                 "name": name,
                 "path": path,
+                "deferred_download": False,
                 "minutes": minutes,
                 "fps": fps,
                 "width": w,
@@ -634,6 +746,13 @@ def download_video_specs(
             )
             jobs.append(job)
 
+    if deferred_count > 0:
+        LOG.info(
+            "DISK",
+            f"Rolling disk cache active: {len(jobs) - deferred_count} video(s) preloaded on disk, "
+            f"{deferred_count} queued for automatic rolling download as GPU slots free up "
+            f"({free_disk_gb(settings.video_dir):.1f} GB disk free).",
+        )
     if jobs:
         total_min = sum(j["minutes"] for j in jobs)
         LOG.info("VIDEO", f"Prepared {len(jobs)} video(s): {total_min:.1f} min ({total_min / 60.0:.2f} hours)")

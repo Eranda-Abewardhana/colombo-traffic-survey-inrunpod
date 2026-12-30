@@ -42,12 +42,21 @@ echo " Deploy SHA: ${DEPLOY_SHA:-unknown}"
 echo " API Port  : $BACKEND_PORT  |  Next.js UI Port : $FRONTEND_PORT"
 echo "======================================================================"
 
-# 1. Log NVIDIA GPU hardware
-echo "[BUILD 1/6] Inspecting NVIDIA GPU hardware & CUDA drivers..."
+# 1. Log NVIDIA GPU hardware & verify /workspace disk headroom
+echo "[BUILD 1/6] Inspecting NVIDIA GPU hardware, CUDA drivers & /workspace disk..."
 if command -v nvidia-smi >/dev/null 2>&1; then
   nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader || true
 else
   echo "[BUILD 1/6] WARNING: nvidia-smi not found (CPU mode)"
+fi
+rm -rf /workspace/cache/review /workspace/cache/live "$WORK_DIR"/preview_*.mp4 2>/dev/null || true
+if [ -d /workspace ]; then
+  FREE_KB="$(df -Pk /workspace 2>/dev/null | tail -n 1 | tr -s ' ' | cut -d ' ' -f 4)"
+  if [ "${FREE_KB:-99999999}" -lt 20971520 ] && [ -d /workspace/cache/videos ]; then
+    echo "[BUILD 1/6] Low /workspace free space (<20 GB) — clearing raw video cache (completed History preserved)..."
+    rm -rf /workspace/cache/videos/* 2>/dev/null || true
+  fi
+  df -h /workspace || true
 fi
 
 # 2. Ensure FFmpeg & curl exist

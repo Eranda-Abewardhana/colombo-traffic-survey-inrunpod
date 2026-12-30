@@ -45,6 +45,7 @@ class HistoryStore:
         processed_start_s: float,
         processed_end_s: float,
         settings: Settings,
+        od_counts_csv_path: Optional[Path] = None,
     ) -> Dict[str, Any]:
         now = time.time()
         dt = datetime.fromtimestamp(now, tz=timezone.utc)
@@ -54,24 +55,36 @@ class HistoryStore:
         entry_dir = self._safe_dir(history_id)
         entry_dir.mkdir(parents=True, exist_ok=True)
 
-        # Copy / move artifacts into persistent history folder
+        # Move preview MP4 directly into History (zero duplicate multi-GB file copies!)
         files_saved: List[str] = []
         has_video = False
         if preview_mp4 and Path(preview_mp4).is_file() and Path(preview_mp4).stat().st_size > 1024:
             dest_mp4 = entry_dir / "video.mp4"
-            shutil.copy2(preview_mp4, dest_mp4)
-            has_video = True
-            files_saved.append("video.mp4")
+            try:
+                shutil.move(str(preview_mp4), str(dest_mp4))
+                has_video = True
+                files_saved.append("video.mp4")
+            except OSError as exc:
+                dest_mp4.unlink(missing_ok=True)
+                try:
+                    Path(preview_mp4).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                LOG.warn("HISTORY", f"Low disk space — skipped MP4 video archival for Video {job['no']} ({exc}); saving all CSV/JSON counts.")
 
         has_thumb = False
         if thumb_jpg:
-            (entry_dir / "thumb.jpg").write_bytes(thumb_jpg)
-            has_thumb = True
+            try:
+                (entry_dir / "thumb.jpg").write_bytes(thumb_jpg)
+                has_thumb = True
+            except OSError:
+                pass
 
         for src_p, arc_name in [
             (counts_csv_path, "counts.csv"),
             (counts_txt_path, "counts.txt"),
             (events_csv_path, "events.csv"),
+            (od_counts_csv_path, "od_counts.csv"),
         ]:
             if src_p and src_p.is_file():
                 shutil.copy2(src_p, entry_dir / arc_name)

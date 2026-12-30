@@ -363,7 +363,7 @@ def load_settings() -> Settings:
         verify_van_freight=_env_bool("VERIFY_VAN_FREIGHT", True),
         clip_model=os.environ.get("CLIP_MODEL", "openai/clip-vit-large-patch14").strip(),
         freight_switch=_env_float("FREIGHT_SWITCH", 0.70),
-        save_review=_env_bool("SAVE_REVIEW", True),
+        save_review=_env_bool("SAVE_REVIEW", False),
         hf_token=os.environ.get("HF_TOKEN", "").strip(),
         max_parallel=_env_int("MAX_PARALLEL", None),
         auto_governor=_env_bool("AUTO_GOVERNOR", True),

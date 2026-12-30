@@ -24,12 +24,12 @@ CUVID = {
     "mjpeg": "mjpeg_cuvid",
 }
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
-CPU_ENCODER = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-threads", "2"]
+CPU_ENCODER = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "2"]
 SEGMENT_SEC = 3
 
 
 def nvenc_encoder(gpu: int) -> List[str]:
-    return ["-c:v", "h264_nvenc", "-gpu", str(gpu), "-preset", "p4", "-rc", "vbr", "-cq", "25", "-b:v", "0"]
+    return ["-c:v", "h264_nvenc", "-gpu", str(gpu), "-preset", "p4", "-rc", "vbr", "-cq", "30", "-b:v", "0"]
 
 
 def run_quiet(cmd: List[str], timeout: int = 90) -> Tuple[bool, str]:
@@ -109,6 +109,10 @@ def probe_gpu_video(jobs: List[Dict[str, Any]], settings: Settings, num_gpus: in
         LOG.info("FFMPEG", f"GPU {g} preview encoding: " + ("NVENC (GPU)" if ok else f"CPU libx264 fallback ({why})"))
 
     for n_job, job in enumerate(jobs):
+        if job.get("deferred_download") or not job.get("path") or not Path(str(job["path"])).is_file():
+            job.setdefault("codec", "h264")
+            job.setdefault("gpu", None)
+            continue
         job["codec"] = video_codec(job["path"])
         size = work_size(job["width"], job["height"], settings.work_width)
         gpu: Optional[int] = None
@@ -130,10 +134,11 @@ def probe_gpu_video(jobs: List[Dict[str, Any]], settings: Settings, num_gpus: in
 
 
 class PreviewWriter:
-    """Pipes annotated BGR frames into FFmpeg (NVENC when available, else libx264)."""
+    """Pipes annotated BGR frames into FFmpeg (compact 960p H.264 so 78+ 1-hour History videos fit easily on disk)."""
 
     def __init__(self, path: str, size: Tuple[int, int], fps: float, gpu: Optional[int], nvenc_ok: Dict[int, bool]) -> None:
         enc = nvenc_encoder(gpu) if (gpu is not None and nvenc_ok.get(gpu)) else CPU_ENCODER
+        scale = ["-vf", "scale=960:-2"] if size[0] > 960 else []
         self.proc = subprocess.Popen(
             FFMPEG
             + [
@@ -148,9 +153,10 @@ class PreviewWriter:
                 f"{fps:.3f}",
                 "-i",
                 "pipe:0",
+                *scale,
                 *enc,
                 "-g",
-                "30",
+                "60",
                 "-pix_fmt",
                 "yuv420p",
                 "-movflags",
@@ -158,6 +164,7 @@ class PreviewWriter:
                 path,
             ],
             stdin=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
 
     def write(self, img: np.ndarray) -> None:

@@ -539,7 +539,9 @@ def build_git_bootstrap_cmd() -> Optional[str]:
         "set -e; "
         "if [ -n \"${PUBLIC_KEY:-}\" ]; then mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo \"$PUBLIC_KEY\" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && service ssh start || true; fi; "
         "mkdir -p /workspace /workspace/outputs; "
-        "rm -rf /workspace/app; "
+        "rm -rf /workspace/app /workspace/cache/review /workspace/cache/live /workspace/outputs/preview_*.mp4; "
+        "FREE_KB=$(df -Pk /workspace 2>/dev/null | tail -n 1 | tr -s \" \" | cut -d \" \" -f 4); "
+        "if [ \"${FREE_KB:-99999999}\" -lt 20971520 ]; then rm -rf /workspace/cache/videos/*; fi; "
         f"git clone {shlex.quote(git_url)} /workspace/app && "
         "cd /workspace/app && "
         f"{checkout_part}"
@@ -577,7 +579,10 @@ def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env:
         return ti
 
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for item in ("backend", "frontend", "scripts", ".env.example"):
+        # Never copy the local environment example to a Pod. Developers may use
+        # this file for credentials, and runtime configuration is sent separately
+        # through the explicitly selected Pod environment variables below.
+        for item in ("backend", "frontend", "scripts"):
             src = repo_root / item
             if src.exists():
                 tf.add(src, arcname=item, filter=_filter)
@@ -597,7 +602,13 @@ def upload_local_workspace_over_ssh(ip: str, port: int, key_path: Path, pod_env:
     ]
     log("SSH", f"Uploading workspace ({len(archive_bytes) / 1024:.1f} KB) to root@{ip}:{port}...")
     subprocess.run(
-        ssh_base + ["mkdir -p /workspace/app /workspace/outputs && tar -xzf - -C /workspace/app"],
+        ssh_base
+        + [
+            "rm -rf /workspace/cache/review /workspace/cache/live /workspace/outputs/preview_*.mp4 && "
+            "FREE_KB=$(df -Pk /workspace 2>/dev/null | tail -n 1 | tr -s ' ' | cut -d ' ' -f 4) && "
+            "if [ \"${FREE_KB:-99999999}\" -lt 20971520 ]; then rm -rf /workspace/cache/videos/*; fi && "
+            "mkdir -p /workspace/app /workspace/outputs && tar -xzf - -C /workspace/app"
+        ],
         input=archive_bytes,
         check=True,
     )
