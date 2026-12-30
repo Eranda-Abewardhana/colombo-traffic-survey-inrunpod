@@ -288,7 +288,10 @@ def draw_gates(
         ft = max(1, round(1.5 * z))
         (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
         tx = int(np.clip(mid[0] - tw / 2, 6, W - tw - 10))
-        ty = int(np.clip(mid[1] - int(12 * z), th + 8, H - 10))
+        if v_norm > 4.0 and arrow_dir == "inward" and (vec[1] / v_norm) < -0.35 and mid[1] > int(0.55 * H):
+            ty = int(np.clip(mid[1] + th + int(12 * z), th + 8, H - 10))
+        else:
+            ty = int(np.clip(mid[1] - int(12 * z), th + 8, H - 10))
         cv2.rectangle(img, (tx - 6, ty - th - 6), (tx + tw + 6, ty + 6), black_bgr, -1)
         cv2.rectangle(img, (tx - 6, ty - th - 6), (tx + tw + 6, ty + 6), col, max(1, round(1.4 * z)))
         cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)

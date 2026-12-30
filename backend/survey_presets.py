@@ -12,6 +12,18 @@ from typing import Any, Dict, List, Optional
 _C1_LINE = [[0.395, 0.580], [0.895, 0.632]]
 _C1_INBOUND = "down"
 
+_C12_LINE = [[0.068, 0.456], [0.535, 0.428]]
+_C12_INBOUND = "down"
+
+_C16_LINE = [[0.240, 0.395], [0.555, 0.365]]
+_C16_INBOUND = "down"
+
+_C15_LINE = [[0.008, 0.845], [0.445, 0.655]]
+_C15_INBOUND = "down"
+
+_C4_LINE = [[0.135, 0.555], [0.165, 0.998]]
+_C4_INBOUND = "right"
+
 _C18_LINE = [[0.060, 0.610], [0.555, 0.535]]
 _C18_INBOUND = "down"
 
@@ -23,6 +35,9 @@ _C2_INBOUND = "right"
 
 _C2_DEC12_LINE = [[0.130, 0.525], [0.390, 0.535]]
 _C2_DEC12_INBOUND = "down"
+
+_C18_DEC19_LINE = [[0.018, 0.555], [0.302, 0.382]]
+_C18_DEC19_INBOUND = "down"
 
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
@@ -44,8 +59,32 @@ ZONE_PAIR_TO_TYPE: Dict[ tuple, str ] = {
     ("outside", "outside"): "external",
 }
 
-# Exact Origin -> Destination movement matrices & study-area arm zones (C4-C11 / S6).
+# Exact Origin -> Destination movement matrices & study-area arm zones (C3-C11 / S6).
 PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
+    "C3": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "Olcott Mw east (LK027)",
+            "B": "W. E. Bastian Mw (LK045)",
+            "C": "Fort Railway Stn Rd",
+            "D": "Olcott Mw west (LK044)",
+        },
+        # Bastian Mw is the outside cordon road (inbound only); M5 / M6 are same-arm U-turns.
+        "arm_zones": {"A": "inside", "B": "outside", "C": "inside", "D": "inside"},
+        "entry_only_arms": ["B"],
+        "exit_only_arms": ["C"],
+        # Survey table lists every valid movement at C3 — never infer extra movements from zones.
+        "strict_movements": True,
+        "od_movements": {
+            "A->D": {"id": "M1", "type": "internal"},
+            "B->D": {"id": "M2", "type": "inbound"},
+            "B->C": {"id": "M3", "type": "inbound"},
+            "D->A": {"id": "M4", "type": "internal"},
+            "D->D": {"id": "M5", "type": "internal"},
+            "A->A": {"id": "M6", "type": "internal"},
+            "B->A": {"id": "M7", "type": "inbound"},
+        },
+    },
     "C4": {
         "arms": ["A", "B", "C", "D"],
         "arm_labels": {
@@ -192,6 +231,22 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "inbound": _C1_INBOUND,
         "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
     },
+    "C12": {
+        "line": _C12_LINE,
+        "inbound": _C12_INBOUND,
+        "line_source": "C5 / C12_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+    },
+    "C15": {
+        "line": _C15_LINE,
+        "inbound": _C15_INBOUND,
+        "count_mode": "both",
+        "line_source": "C6 / C15_Lens1 Calibrated New Moor St Corridor Boundary (Kerb-to-Kerb)",
+    },
+    "C4": {
+        "line": _C4_LINE,
+        "inbound": _C4_INBOUND,
+        "line_source": "C7 / C4_Lens1 3-Arm O-D Gates (Inbound/Internal)",
+    },
     "C18": {
         "line": _C18_LINE,
         "inbound": _C18_INBOUND,
@@ -202,6 +257,16 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "inbound": _C36_INBOUND,
         "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
     },
+    "C14": {
+        "line": _C36_LINE,
+        "inbound": _C36_INBOUND,
+        "line_source": "C9 / C14_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+    },
+    "C16": {
+        "line": _C16_LINE,
+        "inbound": _C16_INBOUND,
+        "line_source": "C3 / C16_Lens1 4-Arm O-D Gates (Inbound/Internal + U-turns)",
+    },
     "C2": {
         "line": _C2_LINE,
         "inbound": _C2_INBOUND,
@@ -210,11 +275,18 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
 }
 
 # Default Multi-Arm O-D Gates per camera frame (normalized 0..1 frame coordinates).
+_C3_ARM_LABELS = PLACE_OD_SPECS["C3"]["arm_labels"]
 _C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
 _C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
 _C9_ARM_LABELS = PLACE_OD_SPECS["C9"]["arm_labels"]
 _C11_ARM_LABELS = PLACE_OD_SPECS["C11"]["arm_labels"]
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
+    "C16": [
+        {"arm": "A", "line": [[0.215, 0.418], [0.235, 0.725]], "label": _C3_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.240, 0.395], [0.555, 0.365]], "label": _C3_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.575, 0.375], [0.805, 0.895]], "label": _C3_ARM_LABELS["C"]},
+        {"arm": "D", "line": [[0.310, 0.920], [0.785, 0.920]], "label": _C3_ARM_LABELS["D"]},
+    ],
     "C1": [
         {"arm": "A", "line": [[0.065, 0.572], [0.265, 0.592]], "label": _C5_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.395, 0.580], [0.895, 0.632]], "label": _C5_ARM_LABELS["B"]},
@@ -222,12 +294,29 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "D", "line": [[0.920, 0.805], [0.715, 0.925]], "label": _C5_ARM_LABELS["D"]},
         {"arm": "E", "line": [[0.095, 0.610], [0.115, 0.905], [0.695, 0.925]], "label": _C5_ARM_LABELS["E"]},
     ],
+    "C12": [
+        {"arm": "A", "line": [[0.988, 0.760], [0.955, 0.932], [0.655, 0.935]], "label": _C5_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.024, 0.692], [0.055, 0.930], [0.630, 0.935]], "label": _C5_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.062, 0.465], [0.022, 0.675]], "label": _C5_ARM_LABELS["C"]},
+        {"arm": "D", "line": [[0.068, 0.456], [0.535, 0.428]], "label": _C5_ARM_LABELS["D"]},
+        {"arm": "E", "line": [[0.565, 0.422], [0.994, 0.744]], "label": _C5_ARM_LABELS["E"]},
+    ],
     "C18": [
         {"arm": "A", "line": [[0.060, 0.610], [0.555, 0.535]], "label": _C7_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.790, 0.488], [0.985, 0.642]], "label": _C7_ARM_LABELS["B"]},
         {"arm": "C", "line": [[0.125, 0.905], [0.980, 0.765]], "label": _C7_ARM_LABELS["C"]},
     ],
+    "C4": [
+        {"arm": "A", "line": [[0.135, 0.555], [0.165, 0.998]], "label": _C7_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.148, 0.542], [0.785, 0.518]], "label": _C7_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.815, 0.530], [0.855, 0.998]], "label": _C7_ARM_LABELS["C"]},
+    ],
     "C36": [
+        {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.755, 0.375], [0.655, 0.685]], "label": _C9_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
+    ],
+    "C14": [
         {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.755, 0.375], [0.655, 0.685]], "label": _C9_ARM_LABELS["B"]},
         {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
@@ -251,8 +340,40 @@ _C2_DEC12_GATES: List[Dict[str, Any]] = [
     {"arm": "C", "line": [[0.680, 0.435], [0.730, 0.528]], "label": "Roundabout Branch (Internal)"},
 ]
 
+_C18_DEC19_LINE_INFO: Dict[str, Any] = {
+    "line": _C18_DEC19_LINE,
+    "inbound": _C18_DEC19_INBOUND,
+    "line_source": "C11 / C18_Lens2 (Dec 19) 3-Arm O-D Gates (Outbound/Internal)",
+}
+
+_C18_DEC19_GATES: List[Dict[str, Any]] = [
+    {"arm": "A", "line": [[0.145, 0.740], [0.830, 0.585]], "label": _C11_ARM_LABELS["A"]},
+    {"arm": "B", "line": [[0.018, 0.555], [0.302, 0.382]], "label": _C11_ARM_LABELS["B"]},
+    {"arm": "C", "line": [[0.322, 0.378], [0.785, 0.540]], "label": _C11_ARM_LABELS["C"]},
+]
+
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C4-C11).
 SURVEY_PLACES: List[Dict[str, Any]] = [
+    {
+        "place_code": "C3",
+        "name": "Bastian Mawatha / Olcott Mawatha",
+        "camera_ids": ["C16"],
+        "camera_label": "C16 Camera",
+        "default_count_mode": "both",
+        "inbound_movements": [
+            "M2: B to D — W. E. Bastian Mw (LK045) -> Olcott Mw west (LK044)",
+            "M3: B to C — W. E. Bastian Mw (LK045) -> Road to Fort Railway Station",
+            "M7: B to A — W. E. Bastian Mw (LK045) -> Olcott Mw east (LK027)",
+        ],
+        "outbound_movements": [],
+        "internal_movements": ["M1 (A->D)", "M4 (D->A)", "M5 (D->D U-turn)", "M6 (A->A U-turn)"],
+        "external_movements": [],
+        "note": "All seven turning movements counted; only M2, M3, M7 (from Bastian Mw) form the cordon / S3 count. No outbound movement.",
+        "default_line": _C16_LINE,
+        "default_inbound": _C16_INBOUND,
+        "default_line_source": "C3 / C16_Lens1 4-Arm O-D Gates (Inbound/Internal + U-turns)",
+        "default_gates": CAMERA_DEFAULT_GATES["C16"],
+    },
     {
         "place_code": "C4",
         "name": "Olcott Mawatha east / Saunders Place / Mihindu Mawatha",
@@ -279,8 +400,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "C5",
         "name": "Old Moor Street / Dam Street",
-        "camera_ids": ["C1", "C11"],
-        "camera_label": "C1 / C11 Camera",
+        "camera_ids": ["C1", "C11", "C12"],
+        "camera_label": "C1 / C11 / C12 Camera",
         "default_count_mode": "both",
         "inbound_movements": [
             "M6: C to B — Old Moor St (LK048) -> Saunders Pl north (LK047)",
@@ -304,8 +425,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "C6",
         "name": "New Moor Street / Saunders Place",
-        "camera_ids": ["C21"],
-        "camera_label": "C21 Camera",
+        "camera_ids": ["C21", "C15"],
+        "camera_label": "C21 / C15 Camera",
         "default_count_mode": "outbound",
         "inbound_movements": [],
         "outbound_movements": [
@@ -323,8 +444,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "C7",
         "name": "Central Road / Saunders Place",
-        "camera_ids": ["C18"],
-        "camera_label": "C18 Camera",
+        "camera_ids": ["C18", "C4"],
+        "camera_label": "C18 / C4 Camera",
         "default_count_mode": "inbound",
         "inbound_movements": [
             "M1: A to C — Central Rd east (LK054) -> Central Rd west (LK033)",
@@ -342,8 +463,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "C9",
         "name": "Sir Ratnajothi Saravanamuttu Mawatha / St Paul's Mawatha (also S6)",
-        "camera_ids": ["C36"],
-        "camera_label": "C36 Camera",
+        "camera_ids": ["C36", "C14"],
+        "camera_label": "C36 / C14 Camera",
         "default_count_mode": "outbound",
         "inbound_movements": [],
         "outbound_movements": [
@@ -424,8 +545,11 @@ def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Opt
         return None
     o_arm = origin_arm.upper().strip()
     d_arm = dest_arm.upper().strip()
-    if not o_arm or not d_arm or o_arm == d_arm:
+    if not o_arm or not d_arm:
         return None
+    if o_arm == d_arm:
+        # Same-arm U-turns are only valid when explicitly listed in the survey movement table (e.g. C3 M5 / M6).
+        return spec["od_movements"].get(f"{o_arm}->{d_arm}")
     if o_arm in (spec.get("exit_only_arms") or []):
         return None
     if d_arm in (spec.get("entry_only_arms") or []):
@@ -434,6 +558,8 @@ def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Opt
     exact = spec["od_movements"].get(key)
     if exact:
         return exact
+    if spec.get("strict_movements"):
+        return None
     zones = spec.get("arm_zones") or {}
     if o_arm in zones and d_arm in zones:
         mtype = ZONE_PAIR_TO_TYPE.get((zones[o_arm], zones[d_arm]))
@@ -498,15 +624,24 @@ def describe_arm_role(place_code: str, arm: str) -> Dict[str, str]:
 
     if entry_only or (enters_here and not exits_here):
         enter_types = list(dict.fromkeys(m["type"] for m in enters_here))
+        ids_str = "/".join(m["id"] for m in enters_here[:3])
         if len(enter_types) == 1 and enter_types[0] == "inbound":
             return {
-                "role_tag": "INBOUND ENTRY",
+                "role_tag": f"INBOUND ENTRY {ids_str}".strip(),
+                "movement_type": "inbound",
+                "color_hex": MOVEMENT_COLORS["inbound"],
+                "arrow_dir": "inward",
+            }
+        zone_here = (spec.get("arm_zones") or {}).get(a_up, "")
+        if zone_here == "outside":
+            return {
+                "role_tag": f"CORDON ENTRY {ids_str}".strip(),
                 "movement_type": "inbound",
                 "color_hex": MOVEMENT_COLORS["inbound"],
                 "arrow_dir": "inward",
             }
         return {
-            "role_tag": "ENTRY",
+            "role_tag": f"ENTRY {ids_str}".strip(),
             "movement_type": "entry",
             "color_hex": "#FFD600",
             "arrow_dir": "inward",
@@ -607,6 +742,16 @@ def _make_video(
     }
 
 
+DAY4_CALIBRATED_CAMERAS: Dict[str, str] = {
+    "C12": "C5",
+    "C15": "C6",
+    "C4": "C7",
+    "C14": "C9",
+    "C18": "C11",
+    "C16": "C3",
+}
+
+
 def _make_day4_video(
     camera_id: str,
     lens: str,
@@ -614,26 +759,32 @@ def _make_day4_video(
     hour_start: int,
     file_id: str,
     gpu_shard: str = "day4_a40",
+    place_code: str = "",
 ) -> Dict[str, Any]:
     h1 = f"{hour_start:02d}"
     h2 = f"{hour_start + 1:02d}"
+    resolved_pcode = (place_code or DAY4_CALIBRATED_CAMERAS.get(camera_id.upper(), "")).upper()
+    place = PLACE_BY_CODE.get(resolved_pcode)
+    is_c18_dec19 = camera_id.upper() == "C18" and date == "2026-12-19"
+    cam_line = _C18_DEC19_LINE_INFO if is_c18_dec19 else (CAMERA_DEFAULT_LINES.get(camera_id.upper()) if place else None)
+    cam_gates = _C18_DEC19_GATES if is_c18_dec19 else (CAMERA_DEFAULT_GATES.get(camera_id.upper()) if place else None)
     return {
         "id": f"day4_{camera_id.lower()}_{lens.lower()}_{date.replace('-', '')}_{h1}_{h2}",
         "dataset": "day4",
         "gpu_shard": gpu_shard,
-        "place_code": "",
-        "place_name": f"Day 4 Survey · {camera_id} ({lens})",
+        "place_code": resolved_pcode,
+        "place_name": place["name"] if place else f"Day 4 Survey · {camera_id} ({lens})",
         "camera_id": camera_id,
         "lens": lens,
         "date": date,
         "name": f"{camera_id}_{lens}_{date}_{h1}-00_to_{h2}-00.mp4",
         "time_slot": f"{h1}:00 – {h2}:00",
         "url": f"https://drive.google.com/file/d/{file_id}/view",
-        "count_mode": "both",
-        "line": None,
-        "inbound": "down",
-        "line_source": "",
-        "gates": [],
+        "count_mode": (cam_line.get("count_mode") if cam_line and cam_line.get("count_mode") else (place["default_count_mode"] if place else "both")),
+        "line": cam_line["line"] if cam_line else None,
+        "inbound": cam_line["inbound"] if cam_line else (place["default_inbound"] if place else "down"),
+        "line_source": cam_line["line_source"] if cam_line else "",
+        "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in cam_gates] if cam_gates else [],
     }
 
 
@@ -895,15 +1046,21 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
     matched_vid = _lookup_default_video(name_or_url)
     if matched_vid is not None:
         if matched_vid.get("line"):
-            return {
+            res_l: Dict[str, Any] = {
                 "line": matched_vid["line"],
                 "inbound": matched_vid["inbound"],
                 "line_source": matched_vid.get("line_source", "preset yellow boundary"),
             }
-        return None
-    if "2026-12-19" in (name_or_url or ""):
+            if matched_vid.get("count_mode"):
+                res_l["count_mode"] = matched_vid["count_mode"]
+            return res_l
         return None
     cam_id = detect_camera_id(name_or_url)
+    if "2026-12-19" in (name_or_url or ""):
+        if (cam_id or "").upper() not in DAY4_CALIBRATED_CAMERAS:
+            return None
+        if cam_id == "C18":
+            return dict(_C18_DEC19_LINE_INFO)
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
         return dict(_C2_DEC12_LINE_INFO)
     if cam_id and cam_id in CAMERA_DEFAULT_LINES:
@@ -917,9 +1074,12 @@ def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
     if matched_vid is not None:
         raw_g = matched_vid.get("gates") or []
         return [dict(g, line=[list(p) for p in g["line"]]) for g in raw_g]
-    if "2026-12-19" in (name_or_url or ""):
-        return []
     cam_id = detect_camera_id(name_or_url)
+    if "2026-12-19" in (name_or_url or ""):
+        if (cam_id or "").upper() not in DAY4_CALIBRATED_CAMERAS:
+            return []
+        if cam_id == "C18":
+            return [dict(g, line=[list(p) for p in g["line"]]) for g in _C18_DEC19_GATES]
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
         return [dict(g, line=[list(p) for p in g["line"]]) for g in _C2_DEC12_GATES]
     if cam_id and cam_id in CAMERA_DEFAULT_GATES:
@@ -941,15 +1101,18 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
                 "default_count_mode": str(matched_vid.get("count_mode") or "both"),
                 "default_inbound": str(matched_vid.get("inbound") or "down"),
             }
+    cam_id = detect_camera_id(name_or_url)
     if "2026-12-19" in (name_or_url or ""):
-        cid = detect_camera_id(name_or_url) or "CAM"
+        mapped_pcode = DAY4_CALIBRATED_CAMERAS.get((cam_id or "").upper(), "")
+        if mapped_pcode and mapped_pcode in PLACE_BY_CODE:
+            return PLACE_BY_CODE[mapped_pcode]
+        cid = cam_id or "CAM"
         return {
             "place_code": "",
             "name": f"Day 4 Survey · {cid}",
             "default_count_mode": "both",
             "default_inbound": "down",
         }
-    cam_id = detect_camera_id(name_or_url)
     if cam_id and cam_id in CAMERA_TO_PLACE:
         return CAMERA_TO_PLACE[cam_id]
     return None

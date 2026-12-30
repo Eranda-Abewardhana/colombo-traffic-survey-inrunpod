@@ -899,6 +899,14 @@ class PipelineHub:
             except Exception:
                 pass
 
+        saved_lines_names: set = set()
+        lines_file = self.settings.work_dir / "lines.json"
+        if lines_file.is_file():
+            try:
+                saved_lines_names = set(json.loads(lines_file.read_text(encoding="utf-8")).keys())
+            except Exception:
+                pass
+
         default_url_by_name = {v["name"].lower(): v["url"] for v in ALL_PRESET_VIDEOS}
         restored_jobs: List[Dict[str, Any]] = []
         restored_streams: List["Stream"] = []
@@ -967,15 +975,44 @@ class PipelineHub:
                 cam_line = detect_default_line_for_camera(name) or detect_default_line_for_camera(url)
                 cam_gates = detect_default_gates_for_camera(name) or detect_default_gates_for_camera(url)
 
-                # For unstarted videos without manual UI gate edits, upgrade to the latest calibrated O-D gates & matching line axis
+                # Upgrade unstarted videos (or previously uncalibrated fallback/auto-line cards that now have O-D gates or calibrated lines)
+                had_saved_gates = bool(isinstance(v.get("gates"), list) and len(v.get("gates")) >= 2)
                 has_manual_gates = name in saved_gates_names
-                if pct <= 0.0 and not has_manual_gates and cam_gates:
+                prev_lsrc = str(v.get("line_source") or "").lower()
+                has_manual_line = name in saved_lines_names or "saved from next.js ui" in prev_lsrc
+                was_uncalibrated_line = (
+                    not prev_lsrc
+                    or "fallback" in prev_lsrc
+                    or "queued in rolling cache" in prev_lsrc
+                    or "auto-detected" in prev_lsrc
+                )
+                # Never reset completed (100%) cards — only unfinished cards adopt newly calibrated boundaries.
+                was_completed_prev = orig_state == "done" or pct >= 99.8
+                upgraded_to_od_gates = bool(
+                    cam_gates and not has_manual_gates and not had_saved_gates and not was_completed_prev
+                )
+                upgraded_to_cam_line = bool(
+                    cam_line
+                    and not cam_gates
+                    and not had_saved_gates
+                    and not has_manual_line
+                    and was_uncalibrated_line
+                    and not was_completed_prev
+                )
+                upgraded_boundaries = upgraded_to_od_gates or upgraded_to_cam_line
+
+                if (pct <= 0.0 or upgraded_to_od_gates) and not has_manual_gates and cam_gates:
                     use_gates = cam_gates
                     use_line = cam_line["line"] if cam_line else (v.get("line") or None)
                     use_inbound = cam_line["inbound"] if cam_line else str(v.get("inbound") or "down")
                     use_line_src = cam_line["line_source"] if cam_line else str(v.get("line_source") or "")
+                elif (pct <= 0.0 or upgraded_to_cam_line) and not has_manual_line and cam_line:
+                    use_gates = v.get("gates") if had_saved_gates else []
+                    use_line = cam_line["line"]
+                    use_inbound = cam_line["inbound"]
+                    use_line_src = cam_line["line_source"]
                 else:
-                    use_gates = v.get("gates") if isinstance(v.get("gates"), list) and v.get("gates") else cam_gates
+                    use_gates = v.get("gates") if had_saved_gates else cam_gates
                     use_line = v.get("line") if isinstance(v.get("line"), list) and len(v.get("line")) >= 2 else (cam_line["line"] if cam_line else None)
                     use_inbound = str(v.get("inbound") or (cam_line["inbound"] if cam_line else "down"))
                     use_line_src = str(v.get("line_source") or (cam_line["line_source"] if cam_line else ""))
@@ -985,16 +1022,31 @@ class PipelineHub:
                 if use_line and len(use_line) >= 2:
                     use_inbound = fit_inbound(use_line, use_inbound, w_est, h_est)
 
+                had_place_code = bool(str(v.get("place_code") or "").strip())
+                newly_assigned_place = bool(not had_place_code and place and str(place.get("place_code") or "").strip())
+                resolved_pcode = str(v.get("place_code") or (place["place_code"] if place else "")).strip()
+                resolved_pname = (
+                    place["name"]
+                    if newly_assigned_place
+                    else str(v.get("place_name") or (place["name"] if place else ""))
+                )
+                cam_cm = str(cam_line.get("count_mode") or "") if cam_line else ""
+                resolved_cm = (
+                    (cam_cm or place["default_count_mode"])
+                    if newly_assigned_place
+                    else str(v.get("count_mode") or cam_cm or (place["default_count_mode"] if place else "both"))
+                )
+
                 spec = {
                     "url": url,
                     "name": name,
-                    "count_mode": str(v.get("count_mode") or (place["default_count_mode"] if place else "both")),
+                    "count_mode": resolved_cm,
                     "inbound": use_inbound,
                     "line": use_line,
                     "line_source": use_line_src,
                     "gates": use_gates or [],
-                    "place_code": str(v.get("place_code") or (place["place_code"] if place else "")),
-                    "place_name": str(v.get("place_name") or (place["name"] if place else "")),
+                    "place_code": resolved_pcode,
+                    "place_name": resolved_pname,
                     "camera_id": detect_camera_id(name) or detect_camera_id(url) or "",
                     "start_min": 0.0,
                     "end_min": None,
@@ -1024,6 +1076,26 @@ class PipelineHub:
 
                 saved_frame_path = self.settings.work_dir / "frames" / f"frame_v{no}.jpg"
                 saved_frame_img = cv2.imread(str(saved_frame_path)) if saved_frame_path.is_file() else None
+
+                if upgraded_boundaries and pct > 0.0:
+                    # Previously ran with temporary fallback/auto line before calibrated gates/line were defined:
+                    # keep any old History entry intact, reset Live Workspace card to 0% with the calibrated boundary, and queue.
+                    st._resume_pending = False
+                    st._clear_checkpoint()
+                    st.rows.clear()
+                    st.od_rows.clear()
+                    st.live.clear()
+                    st.co2.clear()
+                    for c_dict in st.od_counts.values():
+                        c_dict.clear()
+                    st.od_movement_counts.clear()
+                    st.intervals_cache = []
+                    st.done = -1
+                    st.last_error = None
+                    st._archived_current_run = False
+                    pct = 0.0
+                    orig_state = "queued"
+                    saved_frame_img = None
 
                 is_completed = orig_state == "done" or pct >= 99.8
                 if is_completed:
@@ -2263,6 +2335,104 @@ class Stream:
     def table(self, end_frame: int) -> pd.DataFrame:
         return interval_table(self.rows, self.job, self.first / self.fps, end_frame / self.fps, self.settings)
 
+    def _record_od_crossing(
+        self,
+        tid: int,
+        t: Dict[str, Any],
+        origin: str,
+        dest_arm: str,
+        mv: Dict[str, str],
+        cat: str,
+        frame_idx: int,
+    ) -> None:
+        fps = self.fps
+        step_sec = self.settings.interval_min * 60
+        t["od_counted"] = True
+        mtype = mv["type"]
+        mid = mv["id"]
+        od_to_dkey = {
+            "inbound": "in",
+            "outbound": "out",
+            "internal": "internal",
+            "external": "external",
+        }
+        dkey = od_to_dkey.get(mtype, "in")
+        self.od_counts[mtype][cat] += 1
+        self.od_movement_counts[mid] += 1
+        t_sec = round(frame_idx / fps, 2)
+        cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
+        self.od_rows.append(
+            {
+                "name": footage_stem,
+                "camera_id": cam_id,
+                "place_code": p_code,
+                "place_name": p_name,
+                "time_s": t_sec,
+                "clock": clock(t_sec, self.job.get("start_time")),
+                "origin_arm": origin,
+                "dest_arm": dest_arm,
+                "movement_id": mid,
+                "movement_type": mtype,
+                "category": cat,
+                "track_id": tid,
+            }
+        )
+        self.last_crossing_event = {
+            "cat": cat,
+            "dir": f"{mtype} ({mid} {origin}->{dest_arm})",
+            "clock": clock(t_sec, self.job.get("start_time")),
+            "video_sec": t_sec,
+            "tid": tid,
+        }
+        if not t["counted"]:
+            t["counted"], t["dir"] = True, dkey
+            t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
+            t["time_s"] = t_sec
+            t["playback_s"] = round(max(0.0, (frame_idx - self.first) / fps), 3)
+            t["shown"] = (int(t_sec // step_sec), dkey, cat)
+            self.live[t["shown"]] += 1
+
+    def _try_recover_boundary_od_exit(self, tid: int, t: Dict[str, Any], W: int, H: int) -> bool:
+        """
+        Recovers valid O-D exits when a vehicle that cleanly entered an origin gate traverses the junction
+        and disappears right at a destination gate due to frame-edge clipping or vehicle occlusion.
+        """
+        if not self.gate_polys or t.get("od_counted") or t.get("counted"):
+            return False
+        origin = t.get("origin_arm")
+        last_pt = t.get("prev_pt")
+        first_pt = t.get("first_pt")
+        if not origin or last_pt is None or first_pt is None:
+            return False
+        max_dim = float(max(W, H, 1))
+        if float(np.hypot(last_pt[0] - first_pt[0], last_pt[1] - first_pt[1])) < 0.12 * max_dim:
+            return False
+        pcode_up = str(self.job.get("place_code") or "").upper()
+        od_spec = PLACE_OD_SPECS.get(pcode_up, {})
+        entry_only_set = set(od_spec.get("entry_only_arms") or [])
+        best_dist = 0.085 * max_dim
+        best_arm: Optional[str] = None
+        best_mv: Optional[Dict[str, str]] = None
+        for cand_arm, cand_poly, _ in self.gate_polys:
+            if cand_arm == origin or cand_arm in entry_only_set:
+                continue
+            mv = classify_od_movement(pcode_up, origin, cand_arm)
+            if mv is None:
+                continue
+            d_last = self._dist_to_poly(last_pt, cand_poly)
+            d_first = self._dist_to_poly(first_pt, cand_poly)
+            if d_last <= best_dist and (d_last + 0.03 * max_dim) < d_first:
+                best_dist = d_last
+                best_arm = cand_arm
+                best_mv = mv
+        if best_arm is None or best_mv is None:
+            return False
+        cat = best_category(t, None)
+        if cat not in COLUMNS:
+            return False
+        self._record_od_crossing(tid, t, origin, best_arm, best_mv, cat, int(t.get("last", self.done)))
+        return True
+
     def step(self, i: int, frame: np.ndarray, det: sv.Detections) -> None:
         fps, H, W = self.fps, frame.shape[0], frame.shape[1]
         step_sec = self.settings.interval_min * 60
@@ -2344,6 +2514,16 @@ class Stream:
                     od_spec = PLACE_OD_SPECS.get(pcode_up, {})
                     entry_only_set = set(od_spec.get("entry_only_arms") or [])
                     exit_only_set = set(od_spec.get("exit_only_arms") or [])
+                    uturn_arms = {
+                        k.split("->")[0].strip()
+                        for k in (od_spec.get("od_movements") or {})
+                        if "->" in k and k.split("->")[0].strip() == k.split("->")[1].strip()
+                    }
+                    o_now = t.get("origin_arm")
+                    if o_now and o_now in uturn_arms:
+                        o_poly = next((gp for ga, gp, _ in self.gate_polys if ga == o_now), None)
+                        if o_poly is not None:
+                            t["uturn_dev"] = max(float(t.get("uturn_dev") or 0.0), self._dist_to_poly(pt, o_poly))
                     for arm, g_poly, _g_lbl in self.gate_polys:
                         crossing_entry = self._segment_crossing_is_entry(prev_pt, pt, g_poly)
                         if crossing_entry is not None:
@@ -2352,6 +2532,7 @@ class Stream:
                                     continue
                                 t["origin_arm"] = arm
                                 t["origin_t"] = round(i / fps, 2)
+                                t["uturn_dev"] = 0.0
                                 break
                             if arm in entry_only_set:
                                 continue
@@ -2360,55 +2541,18 @@ class Stream:
                                 origin = self._infer_spawn_origin_arm(
                                     t["first_pt"], pt, arm, float(max(W, H))
                                 )
-                            if origin is None or arm == origin:
+                            if origin is None:
                                 break
+                            if arm == origin:
+                                # Same-arm U-turn (e.g. C3 M5/M6): require real travel into the junction, not stop-line jitter
+                                if arm not in uturn_arms:
+                                    break
+                                dwell = (i / fps) - float(t.get("origin_t") or (i / fps))
+                                if dwell < 2.0 or float(t.get("uturn_dev") or 0.0) < 0.10 * float(max(W, H)):
+                                    break
                             mv = classify_od_movement(pcode_up, origin, arm)
                             if mv:
-                                t["od_counted"] = True
-                                mtype = mv["type"]
-                                mid = mv["id"]
-                                od_to_dkey = {
-                                    "inbound": "in",
-                                    "outbound": "out",
-                                    "internal": "internal",
-                                    "external": "external",
-                                }
-                                dkey = od_to_dkey.get(mtype, "in")
-                                self.od_counts[mtype][cat] += 1
-                                self.od_movement_counts[mid] += 1
-                                t_sec = round(i / fps, 2)
-                                cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
-                                self.od_rows.append(
-                                    {
-                                        "name": footage_stem,
-                                        "camera_id": cam_id,
-                                        "place_code": p_code,
-                                        "place_name": p_name,
-                                        "time_s": t_sec,
-                                        "clock": clock(t_sec, self.job.get("start_time")),
-                                        "origin_arm": origin,
-                                        "dest_arm": arm,
-                                        "movement_id": mid,
-                                        "movement_type": mtype,
-                                        "category": cat,
-                                        "track_id": tid,
-                                    }
-                                )
-                                self.last_crossing_event = {
-                                    "cat": cat,
-                                    "dir": f"{mtype} ({mid} {origin}->{arm})",
-                                    "clock": clock(t_sec, self.job.get("start_time")),
-                                    "video_sec": t_sec,
-                                    "tid": tid,
-                                }
-                                # Record all 4 O-D movement types (Inbound/Outbound/Internal/External) into live & CLIP verifier
-                                if not t["counted"]:
-                                    t["counted"], t["dir"] = True, dkey
-                                    t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
-                                    t["time_s"] = t_sec
-                                    t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
-                                    t["shown"] = (int(t_sec // step_sec), dkey, cat)
-                                    self.live[t["shown"]] += 1
+                                self._record_od_crossing(tid, t, origin, arm, mv, cat, i)
                             break
 
                 if not t["counted"] and not self.gate_polys:
@@ -2451,6 +2595,8 @@ class Stream:
 
         for tid, t in list(self.tracks.items()):
             gone = (i - t["last"]) > 3 * fps
+            if gone and self.gate_polys and not t.get("od_counted") and not t.get("counted"):
+                self._try_recover_boundary_od_exit(tid, t, W, H)
             if t["counted"] and not t["done"] and (gone or (i / fps - t["time_s"]) >= 3):
                 self.finish_track(tid, t)
             if gone:
@@ -2560,7 +2706,11 @@ class Stream:
             self.set_state("failed" if state == "done" else state)
             return
 
+        w_close = int(self.w or self.job.get("width") or 2304)
+        h_close = int(self.h or self.job.get("height") or 1296)
         for tid, t in list(self.tracks.items()):
+            if self.gate_polys and not t.get("od_counted") and not t.get("counted"):
+                self._try_recover_boundary_od_exit(tid, t, w_close, h_close)
             if t["counted"] and not t["done"]:
                 self.finish_track(tid, t)
         self.tracks.clear()

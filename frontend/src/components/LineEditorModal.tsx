@@ -105,14 +105,30 @@ function getArmVisualRole(
   }
   if (entryOnly || (entersHere.length > 0 && exitsHere.length === 0)) {
     const enterTypes = Array.from(new Set(entersHere.map((m) => m.type)));
+    const idsStr = entersHere
+      .slice(0, 3)
+      .map((m) => m.id)
+      .join("/");
     if (enterTypes.length === 1 && enterTypes[0] === "inbound") {
       return {
-        roleTag: "INBOUND ENTRY",
+        roleTag: `INBOUND ENTRY ${idsStr}`.trim(),
         color: MOVEMENT_BADGE_COLORS.inbound,
         arrowDir: "inward",
       };
     }
-    return { roleTag: "ENTRY", color: "#FFD600", arrowDir: "inward" };
+    const zoneHere = gatesInfo.arm_zones?.[aUp] || "";
+    if (zoneHere === "outside") {
+      return {
+        roleTag: `CORDON ENTRY ${idsStr}`.trim(),
+        color: MOVEMENT_BADGE_COLORS.inbound,
+        arrowDir: "inward",
+      };
+    }
+    return {
+      roleTag: `ENTRY ${idsStr}`.trim(),
+      color: "#FFD600",
+      arrowDir: "inward",
+    };
   }
   if (exitsHere.length === 1 && entersHere.length === 1) {
     const exM = exitsHere[0];
