@@ -33,6 +33,7 @@ from .survey_presets import (
     PLACE_OD_SPECS,
     detect_default_gates_for_camera,
     get_presets_payload,
+    resolve_footage_stem,
 )
 from .vision import fit_inbound, line_geometry, moving_tracks, suggest_line
 
@@ -585,7 +586,20 @@ def create_app(hub: PipelineHub) -> FastAPI:
         p = hub.history.get_file_path(history_id, filename)
         if p is None:
             raise HTTPException(status_code=404, detail="File not found in history record")
-        return FileResponse(str(p), filename=f"{history_id}_{p.name}")
+        entry = hub.history.get_entry(history_id, include_events=False) or {}
+        stem = resolve_footage_stem(
+            str(entry.get("footage") or entry.get("name") or ""),
+            str(entry.get("source_url") or ""),
+            fallback=history_id,
+        )
+        name_map = {
+            "counts.csv": f"{stem}.csv",
+            "counts.txt": f"{stem}.txt",
+            "events.csv": f"{stem}_events.csv",
+            "od_counts.csv": f"{stem}_od_counts.csv",
+            "video.mp4": f"{stem}.mp4",
+        }
+        return FileResponse(str(p), filename=name_map.get(p.name, f"{stem}_{p.name}"))
 
     # ==================== Logs, Control, UI Customization & Exports ====================
 
@@ -730,6 +744,28 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     if p.is_file() and p.name not in seen:
                         seen.add(p.name)
                         zf.write(p, arcname=p.name)
+            # Include per-footage named CSV folder (e.g. csv/C2_Lens2_2026-12-17_14-00_to_15-00.csv)
+            named_csv_seen = set()
+            csv_root = work / "csv"
+            if csv_root.is_dir():
+                for cp_named in sorted(csv_root.glob("*.csv")):
+                    if cp_named.is_file():
+                        arc = f"csv/{cp_named.name}"
+                        named_csv_seen.add(arc)
+                        zf.write(cp_named, arcname=arc)
+            for h_item in hub.history.list_entries():
+                hid = str(h_item.get("id") or "")
+                h_csv = hub.history.get_file_path(hid, "counts.csv") if hid else None
+                if h_csv is not None and h_csv.is_file():
+                    h_stem = resolve_footage_stem(
+                        str(h_item.get("footage") or h_item.get("name") or ""),
+                        str(h_item.get("source_url") or ""),
+                        fallback=hid,
+                    )
+                    arc = f"csv/{h_stem}.csv"
+                    if arc not in named_csv_seen:
+                        named_csv_seen.add(arc)
+                        zf.write(h_csv, arcname=arc)
             # Also include all saved History CSVs & metadata + mid-run checkpoints!
             hist_root = work / "history"
             if hist_root.is_dir():
@@ -780,6 +816,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             (top == "history" and len(parts) == 3)
             or (top == "checkpoints" and len(parts) == 2)
             or (top == "frames" and len(parts) == 2 and parts[1].endswith(".jpg"))
+            or (top == "csv" and len(parts) == 2 and parts[1].endswith(".csv"))
         )
         if not (is_allowed_root_file or is_allowed_subdir):
             raise HTTPException(status_code=400, detail=f"Restore path not permitted: {norm}")
@@ -862,19 +899,40 @@ def create_app(hub: PipelineHub) -> FastAPI:
         )
         return {"ok": True, "history_count": cnt, "workspace_videos": ws_cnt}
 
+    def _friendly_stream_filename(clean_name: str) -> str:
+        for s in hub.streams:
+            stem = resolve_footage_stem(
+                str(s.job.get("name") or ""),
+                str(s.job.get("url") or ""),
+                fallback=f"video_{s.job['no']}",
+            )
+            mapping = {
+                f"counts_{s.tag}.csv": f"{stem}.csv",
+                f"counts_{s.tag}.txt": f"{stem}.txt",
+                f"events_{s.tag}.csv": f"{stem}_events.csv",
+                f"od_counts_{s.tag}.csv": f"{stem}_od_counts.csv",
+                f"preview_{s.tag}.mp4": f"{stem}.mp4",
+            }
+            if clean_name in mapping:
+                return mapping[clean_name]
+        return clean_name
+
     @app.get("/api/download/{filename}")
     def api_download(filename: str) -> FileResponse:
         work_root = hub.settings.work_dir.resolve()
         clean_name = Path(filename).name
         target = (work_root / clean_name).resolve()
         if target.parent == work_root and target.is_file():
-            return FileResponse(str(target), filename=target.name)
+            return FileResponse(str(target), filename=_friendly_stream_filename(target.name))
+        named_csv = (work_root / "csv" / clean_name).resolve()
+        if named_csv.parent == (work_root / "csv").resolve() and named_csv.is_file():
+            return FileResponse(str(named_csv), filename=named_csv.name)
         if clean_name.startswith("preview_") and clean_name.endswith(".mp4"):
             for s in hub.streams:
                 if f"preview_{s.tag}.mp4" == clean_name and s.last_history_id:
                     hist_mp4 = hub.history.get_file_path(s.last_history_id, "video.mp4")
                     if hist_mp4 is not None and hist_mp4.is_file():
-                        return FileResponse(str(hist_mp4), filename=clean_name)
+                        return FileResponse(str(hist_mp4), filename=_friendly_stream_filename(clean_name))
         raise HTTPException(status_code=404, detail="Output file not found")
 
     return app

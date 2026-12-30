@@ -528,26 +528,46 @@ export default function HistoryPanel({
                       </button>
 
                       <div className="flex flex-wrap items-center gap-1">
-                        {item.files.map((fname) => (
-                          <a
-                            key={fname}
-                            href={buildMediaUrl(
-                              config.backendUrl,
-                              `/api/history/${item.id}/download/${encodeURIComponent(fname)}`,
-                              true
-                            )}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:border-[#FFD600]"
-                            style={{
-                              backgroundColor: "var(--ui-surface-alt)",
-                              borderColor: "var(--ui-border)",
-                            }}
-                          >
-                            <Download className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
-                            {fname.replace("video.mp4", "MP4").replace("counts.", "").toUpperCase()}
-                          </a>
-                        ))}
+                        {item.files.map((fname) => {
+                          const stem = (
+                            item.footage ||
+                            (item.name || item.id).replace(/\.(mp4|mkv|avi|mov|webm|m4v)$/i, "")
+                          );
+                          const dlName =
+                            fname === "counts.csv"
+                              ? `${stem}.csv`
+                              : fname === "counts.txt"
+                              ? `${stem}.txt`
+                              : fname === "events.csv"
+                              ? `${stem}_events.csv`
+                              : fname === "od_counts.csv"
+                              ? `${stem}_od_counts.csv`
+                              : fname === "video.mp4"
+                              ? `${stem}.mp4`
+                              : `${stem}_${fname}`;
+                          return (
+                            <a
+                              key={fname}
+                              href={buildMediaUrl(
+                                config.backendUrl,
+                                `/api/history/${item.id}/download/${encodeURIComponent(fname)}`,
+                                true
+                              )}
+                              download={dlName}
+                              title={`Download ${dlName}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:border-[#FFD600]"
+                              style={{
+                                backgroundColor: "var(--ui-surface-alt)",
+                                borderColor: "var(--ui-border)",
+                              }}
+                            >
+                              <Download className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
+                              {fname.replace("video.mp4", "MP4").replace("counts.", "").toUpperCase()}
+                            </a>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>

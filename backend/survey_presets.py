@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
 
@@ -732,6 +733,26 @@ def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
         if v["name"].lower() == low:
             return v
     return None
+
+
+def resolve_footage_stem(name: str = "", url: str = "", fallback: str = "") -> str:
+    """
+    Resolves the canonical footage stem (e.g. 'C2_Lens2_2026-12-17_14-00_to_15-00')
+    without file extensions or internal 'counts_video...' / 'hist_...' prefixes.
+    """
+    matched = _lookup_default_video(name) or _lookup_default_video(url)
+    raw = str(matched["name"] if matched else (name or fallback or "")).strip()
+    if raw:
+        base = Path(raw).name
+        for ext in (".mp4", ".mkv", ".avi", ".mov", ".webm", ".ts", ".m4v", ".csv", ".txt"):
+            if base.lower().endswith(ext):
+                base = base[: -len(ext)]
+                break
+        clean = re.sub(r"[^A-Za-z0-9._\-]+", "_", base).strip("._-")
+        if clean:
+            return clean
+    fb = re.sub(r"[^A-Za-z0-9._\-]+", "_", str(fallback or "footage")).strip("._-")
+    return fb or "footage"
 
 
 def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]:

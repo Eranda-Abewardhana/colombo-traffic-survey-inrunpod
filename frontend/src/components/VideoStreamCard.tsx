@@ -892,25 +892,43 @@ export default function VideoStreamCard({
         {/* File Downloads & Collapsible 15-Min Interval Matrix */}
         {video.files.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {video.files.map((f) => (
-              <a
-                key={f.file}
-                href={buildMediaUrl(
-                  config.backendUrl,
-                  `/api/download/${encodeURIComponent(f.file)}`
-                )}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition hover:border-[#FFD600]"
-                style={{
-                  backgroundColor: "var(--ui-surface-alt)",
-                  borderColor: "var(--ui-border)",
-                }}
-              >
-                <Download className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
-                {f.label}
-              </a>
-            ))}
+            {video.files.map((f) => {
+              const stem = (video.name || `video_${video.no}`).replace(/\.(mp4|mkv|avi|mov|webm|m4v)$/i, "");
+              const dlName =
+                f.download_name ||
+                (f.label === "CSV"
+                  ? `${stem}.csv`
+                  : f.label === "TXT"
+                  ? `${stem}.txt`
+                  : f.label === "Events"
+                  ? `${stem}_events.csv`
+                  : f.label === "O-D CSV"
+                  ? `${stem}_od_counts.csv`
+                  : f.label === "MP4 Video"
+                  ? `${stem}.mp4`
+                  : f.file);
+              return (
+                <a
+                  key={f.file}
+                  href={buildMediaUrl(
+                    config.backendUrl,
+                    `/api/download/${encodeURIComponent(f.file)}`
+                  )}
+                  download={dlName}
+                  title={`Download ${dlName}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition hover:border-[#FFD600]"
+                  style={{
+                    backgroundColor: "var(--ui-surface-alt)",
+                    borderColor: "var(--ui-border)",
+                  }}
+                >
+                  <Download className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
+                  {f.label}
+                </a>
+              );
+            })}
           </div>
         )}
 

@@ -51,6 +51,7 @@ from .survey_presets import (
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
+    resolve_footage_stem,
 )
 from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, reset_live_dir, work_size, write_frames
 from .vision import (
@@ -1670,13 +1671,18 @@ class Stream:
     def public_snapshot(self) -> Dict[str, Any]:
         totals = self.direction_totals()
         pct, seen = self._progress_pct_and_sec()
+        footage_stem = resolve_footage_stem(
+            str(self.job.get("name") or ""),
+            str(self.job.get("url") or ""),
+            fallback=f"video_{self.job['no']}",
+        )
         files = []
-        for lbl, pat in [
-            ("CSV", f"counts_{self.tag}.csv"),
-            ("TXT", f"counts_{self.tag}.txt"),
-            ("Events", f"events_{self.tag}.csv"),
-            ("O-D CSV", f"od_counts_{self.tag}.csv"),
-            ("MP4 Video", f"preview_{self.tag}.mp4"),
+        for lbl, pat, dl_name in [
+            ("CSV", f"counts_{self.tag}.csv", f"{footage_stem}.csv"),
+            ("TXT", f"counts_{self.tag}.txt", f"{footage_stem}.txt"),
+            ("Events", f"events_{self.tag}.csv", f"{footage_stem}_events.csv"),
+            ("O-D CSV", f"od_counts_{self.tag}.csv", f"{footage_stem}_od_counts.csv"),
+            ("MP4 Video", f"preview_{self.tag}.mp4", f"{footage_stem}.mp4"),
         ]:
             exists_direct = (self.settings.work_dir / pat).is_file()
             exists_hist_mp4 = (
@@ -1685,10 +1691,11 @@ class Stream:
                 and self.hub.history.get_file_path(self.last_history_id, "video.mp4") is not None
             )
             if exists_direct or exists_hist_mp4:
-                files.append({"label": lbl, "file": pat})
+                files.append({"label": lbl, "file": pat, "download_name": dl_name})
         return {
             "no": self.job["no"],
             "name": self.job["name"],
+            "footage": footage_stem,
             "url": self.job.get("url", ""),
             "state": self.state,
             "speed": self.speed,
@@ -1822,6 +1829,7 @@ class Stream:
 
         self.hls, self.hq = None, None
         ev_fields = [
+            "name",
             "camera_id",
             "place_code",
             "place_name",
@@ -1838,7 +1846,7 @@ class Stream:
             "freight_prob",
         ]
         self.log = open(self.settings.work_dir / f"events_{self.tag}.csv", "w", newline="", encoding="utf-8")
-        self.events = csv.DictWriter(self.log, ev_fields)
+        self.events = csv.DictWriter(self.log, ev_fields, extrasaction="ignore")
         self.events.writeheader()
 
         step_sec = self.settings.interval_min * 60
@@ -1996,8 +2004,9 @@ class Stream:
             "external": "EXTERNAL",
         }
         step_sec = self.settings.interval_min * 60
-        cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
+        cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
         row = {
+            "name": footage_stem,
             "camera_id": cam_id,
             "place_code": p_code,
             "place_name": p_name,
@@ -2183,9 +2192,10 @@ class Stream:
                                 self.od_counts[mtype][cat] += 1
                                 self.od_movement_counts[mid] += 1
                                 t_sec = round(i / fps, 2)
-                                cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
+                                cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
                                 self.od_rows.append(
                                     {
+                                        "name": footage_stem,
                                         "camera_id": cam_id,
                                         "place_code": p_code,
                                         "place_name": p_name,
@@ -2485,9 +2495,10 @@ class Stream:
             if t.get("counted") and not t.get("done"):
                 cat = best_category(t, None)
                 if cat in COLUMNS:
-                    cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
+                    cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
                     self.rows.append(
                         {
+                            "name": footage_stem,
                             "camera_id": cam_id,
                             "place_code": p_code,
                             "place_name": p_name,
@@ -2527,18 +2538,18 @@ class Stream:
 def per_video_counts(results: List[Tuple[Dict[str, Any], List[Dict[str, Any]], pd.DataFrame, Optional[str], str]]) -> pd.DataFrame:
     enriched = []
     for job, _, table, _, _ in results:
-        cam_id, p_code, p_name, _, vid_file = resolve_video_identity(job)
+        cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(job)
         enriched.append(
             table.assign(
                 video=job["no"],
+                name=footage_stem,
                 camera_id=cam_id,
                 place_code=p_code,
                 place_name=p_name,
-                file=vid_file,
             )
         )
     t = pd.concat(enriched)
-    return t.groupby(["video", "camera_id", "place_code", "place_name", "file", "direction"], sort=False)[COLUMNS + ["Total"]].sum()
+    return t.groupby(["video", "name", "camera_id", "place_code", "place_name", "direction"], sort=False)[COLUMNS + ["Total"]].sum()
 
 
 def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
@@ -2567,7 +2578,15 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
             }
         )
 
-    everything = pd.concat([t.assign(file=job["name"], video=job["no"]) for job, _, t, _, _ in results])
+    everything = pd.concat(
+        [
+            t.assign(
+                name=resolve_footage_stem(str(job.get("name") or ""), str(job.get("url") or ""), fallback=f"video_{job['no']}"),
+                video=job["no"],
+            )
+            for job, _, t, _, _ in results
+        ]
+    )
     combined_csv_blocks = "\n\n".join(as_csv(t, settings, cfg=job).rstrip("\r\n") for job, _, t, _, _ in results) + "\n"
     (settings.work_dir / "counts_all_videos.csv").write_text(combined_csv_blocks, encoding="utf-8", newline="")
     everything.to_csv(settings.work_dir / "counts_all_videos_flat.csv", index=False)

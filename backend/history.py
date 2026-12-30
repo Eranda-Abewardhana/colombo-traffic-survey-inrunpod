@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from .config import COLUMNS, Settings
 from .log_manager import LOG
-from .survey_presets import PLACE_BY_CODE, detect_camera_id, detect_place_from_name
+from .survey_presets import PLACE_BY_CODE, detect_camera_id, detect_place_from_name, resolve_footage_stem
 
 
 class HistoryStore:
@@ -144,9 +144,10 @@ class HistoryStore:
         duration_s = round(max(0.0, processed_end_s - processed_start_s), 2)
         vid_name = str(job.get("name") or "")
         src_url = str(job.get("url") or "")
-        cam_id = str(job.get("camera_id") or detect_camera_id(vid_name) or detect_camera_id(src_url) or "")
+        footage_stem = resolve_footage_stem(vid_name, src_url, fallback=f"video_{job['no']}")
+        cam_id = str(job.get("camera_id") or detect_camera_id(footage_stem or vid_name) or detect_camera_id(src_url) or "")
         p_code = str(job.get("place_code") or "").strip().upper()
-        matched_p = PLACE_BY_CODE.get(p_code) or detect_place_from_name(vid_name) or detect_place_from_name(src_url)
+        matched_p = PLACE_BY_CODE.get(p_code) or detect_place_from_name(footage_stem or vid_name) or detect_place_from_name(src_url)
         if not p_code and matched_p:
             p_code = str(matched_p.get("place_code") or "")
         p_name = str(job.get("place_name") or (matched_p.get("name") if matched_p else "") or "")
@@ -157,6 +158,7 @@ class HistoryStore:
             "created_iso": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "video_no": job["no"],
             "name": job["name"],
+            "footage": footage_stem,
             "camera_id": cam_id,
             "place_code": p_code,
             "place_name": p_name,
@@ -220,9 +222,14 @@ class HistoryStore:
                 intervals = meta.get("intervals") or []
                 if not intervals:
                     continue
-                cam_id, p_code, p_name, _, _ = resolve_video_identity(meta)
+                cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(meta)
                 meta_dirty = False
-                for k_id, v_id in (("camera_id", cam_id), ("place_code", p_code), ("place_name", p_name)):
+                for k_id, v_id in (
+                    ("camera_id", cam_id),
+                    ("place_code", p_code),
+                    ("place_name", p_name),
+                    ("footage", footage_stem),
+                ):
                     if v_id and not meta.get(k_id):
                         meta[k_id] = v_id
                         meta_dirty = True
@@ -232,12 +239,17 @@ class HistoryStore:
                 need_csv_upgrade = True
                 if csv_p.is_file():
                     head_txt = csv_p.read_text(encoding="utf-8", errors="ignore")[:120]
-                    if head_txt.startswith("Camera ID,"):
+                    if head_txt.startswith("Name,"):
                         need_csv_upgrade = False
 
                 if need_csv_upgrade or meta_dirty:
                     df = pd.DataFrame(intervals)
-                    csv_p.write_text(as_csv(df, settings, cfg=meta), encoding="utf-8", newline="")
+                    csv_txt = as_csv(df, settings, cfg=meta)
+                    csv_p.write_text(csv_txt, encoding="utf-8", newline="")
+                    if footage_stem:
+                        named_csv_dir = self.root.parent / "csv"
+                        named_csv_dir.mkdir(parents=True, exist_ok=True)
+                        (named_csv_dir / f"{footage_stem}.csv").write_text(csv_txt, encoding="utf-8", newline="")
                     new_txt = as_text(df, settings, cfg=meta)
                     txt_p.write_text(new_txt + "\n", encoding="utf-8")
                     meta["summary_text"] = new_txt

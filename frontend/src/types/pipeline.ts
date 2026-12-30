@@ -32,6 +32,7 @@ export interface GpuStat {
 export interface VideoFileLink {
   label: string;
   file: string;
+  download_name?: string;
 }
 
 export interface IntervalRow {
@@ -186,6 +187,7 @@ export interface HistoryRecord {
   created_iso: string;
   video_no: number;
   name: string;
+  footage?: string;
   camera_id?: string;
   place_code?: string;
   place_name?: string;

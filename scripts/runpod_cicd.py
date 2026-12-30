@@ -1208,6 +1208,8 @@ def restore_pod_history_if_needed(backend_url: str, backup_work_dir: Path) -> No
                     break
         if ok_file:
             restored_n += 1
+            if path.suffix.lower() == ".mp4":
+                path.unlink(missing_ok=True)
 
     try:
         reload_r = requests.post(

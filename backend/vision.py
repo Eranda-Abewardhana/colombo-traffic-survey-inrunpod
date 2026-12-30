@@ -21,7 +21,13 @@ from ultralytics import YOLO
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
 from .log_manager import LOG
-from .survey_presets import PLACE_BY_CODE, describe_arm_role, detect_camera_id, detect_place_from_name
+from .survey_presets import (
+    PLACE_BY_CODE,
+    describe_arm_role,
+    detect_camera_id,
+    detect_place_from_name,
+    resolve_footage_stem,
+)
 
 FREIGHT_PROMPTS = [
     "a photo of a lorry carrying goods",
@@ -1020,20 +1026,23 @@ class ClipVanFreightVerifier:
 # ==================== 15-Minute Tables, CSV Block Matrix & Text Formatting ====================
 
 def resolve_video_identity(cfg: Optional[Dict[str, Any]]) -> Tuple[str, str, str, str, str]:
-    """Returns (camera_id, place_code, place_name, place_display, video_file) for any job, history entry, or table row."""
+    """Returns (camera_id, place_code, place_name, place_display, footage_stem) for any job, history entry, or table row."""
     cfg = cfg or {}
-    vid_file = str(cfg.get("name") or cfg.get("file") or "").strip()
+    raw_name = str(cfg.get("footage") or cfg.get("name") or cfg.get("file") or "").strip()
     src_url = str(cfg.get("url") or cfg.get("source_url") or "").strip()
+    fb = f"video_{cfg['no']}" if cfg.get("no") is not None else (f"video_{cfg['video_no']}" if cfg.get("video_no") is not None else "")
+    footage_stem = resolve_footage_stem(raw_name, src_url, fallback=fb) if (raw_name or src_url or fb) else ""
+
     cam_id = str(cfg.get("camera_id") or "").strip()
     if not cam_id:
-        cam_id = detect_camera_id(vid_file) or detect_camera_id(src_url) or ""
-    if not cam_id and vid_file:
-        m_cam = re.match(r"^([A-Za-z]+\d+)", vid_file)
+        cam_id = detect_camera_id(footage_stem or raw_name) or detect_camera_id(src_url) or ""
+    if not cam_id and (footage_stem or raw_name):
+        m_cam = re.match(r"^([A-Za-z]+\d+)", footage_stem or raw_name)
         if m_cam:
             cam_id = m_cam.group(1).upper()
 
     p_code = str(cfg.get("place_code") or "").strip().upper()
-    place = PLACE_BY_CODE.get(p_code) or detect_place_from_name(vid_file) or detect_place_from_name(src_url)
+    place = PLACE_BY_CODE.get(p_code) or detect_place_from_name(footage_stem or raw_name) or detect_place_from_name(src_url)
     if not p_code and place:
         p_code = str(place.get("place_code") or "").strip()
     p_name = str(cfg.get("place_name") or (place.get("name") if place else "") or "").strip()
@@ -1042,14 +1051,14 @@ def resolve_video_identity(cfg: Optional[Dict[str, Any]]) -> Tuple[str, str, str
         place_display = f"{p_code} - {p_name}"
     else:
         place_display = p_name or p_code
-    return cam_id, p_code, p_name, place_display, vid_file
+    return cam_id, p_code, p_name, place_display, footage_stem
 
 
 def _identity_from_table_or_cfg(table: pd.DataFrame, cfg: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str, str, str]:
     merged: Dict[str, Any] = {}
     if not table.empty:
         first_row = table.iloc[0]
-        for k in ("camera_id", "place_code", "place_name", "file"):
+        for k in ("camera_id", "place_code", "place_name", "footage", "file"):
             if k in table.columns and pd.notna(first_row[k]) and str(first_row[k]).strip():
                 merged[k] = str(first_row[k]).strip()
     if cfg:
@@ -1117,8 +1126,10 @@ def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any
     if table.empty:
         return ""
     to_in, to_out, txt_heads, _, _ = settings.direction_Info()
-    cam_id, _, _, place_disp, vid_file = _identity_from_table_or_cfg(table, cfg)
+    cam_id, _, _, place_disp, footage_stem = _identity_from_table_or_cfg(table, cfg)
     meta_parts = []
+    if footage_stem:
+        meta_parts.append(f"Name: {footage_stem}")
     if cam_id:
         meta_parts.append(f"Camera ID: {cam_id}")
     if place_disp:
@@ -1126,11 +1137,8 @@ def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any
     meta_suffix = ("  |  " + "  |  ".join(meta_parts)) if meta_parts else ""
 
     blocks: List[str] = []
-    if cam_id or place_disp or vid_file:
-        top_parts = list(meta_parts)
-        if vid_file:
-            top_parts.append(f"Video: {vid_file}")
-        blocks.append("  |  ".join(top_parts))
+    if meta_parts:
+        blocks.append("  |  ".join(meta_parts))
 
     row_keys = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 and "CO2_kg" in table.columns else [])
     for (date, start, end), g in table.groupby(["date", "from", "to"], sort=False):
@@ -1155,23 +1163,23 @@ def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any
 def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]] = None) -> str:
     """
     Formats 15-minute counts as clean Excel-ready interval matrix blocks matching the survey layout:
-      - Camera ID & Place Name header + per-interval metadata
+      - Footage Name (e.g. C2_Lens2_2026-12-17_14-00_to_15-00), Camera ID & Place Name header
       - Columns: [, INBOUND, OUTBOUND, Internal, External, Total]
       - Rows: Van, Car, Bus, Motorbike, Freight, Three wheel, Total
     """
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
     to_in, to_out, txt_heads, _, _ = settings.direction_Info()
-    cam_id, _, _, place_disp, vid_file = _identity_from_table_or_cfg(table, cfg)
+    cam_id, _, _, place_disp, footage_stem = _identity_from_table_or_cfg(table, cfg)
 
     writer.writerow(
         [
+            "Name",
+            footage_stem or "-",
             "Camera ID",
             cam_id or "-",
             "Place",
             place_disp or "-",
-            "Video File",
-            vid_file or "-",
         ]
     )
     writer.writerow([])
@@ -1188,9 +1196,9 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
         writer.writerow(
             [
                 span_str,
+                footage_stem or "",
                 f"Camera ID: {cam_id}" if cam_id else "",
                 f"Place: {place_disp}" if place_disp else "",
-                "",
                 "",
                 "",
             ]
@@ -1215,9 +1223,9 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
         writer.writerow(
             [
                 f"{first_date} {first_start} to {last_end} (Full Video Total)".strip(),
+                footage_stem or "",
                 f"Camera ID: {cam_id}" if cam_id else "",
                 f"Place: {place_disp}" if place_disp else "",
-                "",
                 "",
                 "",
             ]
@@ -1240,11 +1248,17 @@ def save_counts(
     settings: Settings,
     cfg: Optional[Dict[str, Any]] = None,
 ) -> None:
+    csv_txt = as_csv(table, settings, cfg=cfg)
     (settings.work_dir / f"counts_{tag}.csv").write_text(
-        as_csv(table, settings, cfg=cfg),
+        csv_txt,
         encoding="utf-8",
         newline="",
     )
+    _, _, _, _, footage_stem = _identity_from_table_or_cfg(table, cfg)
+    if footage_stem:
+        csv_dir = settings.work_dir / "csv"
+        csv_dir.mkdir(parents=True, exist_ok=True)
+        (csv_dir / f"{footage_stem}.csv").write_text(csv_txt, encoding="utf-8", newline="")
     (settings.work_dir / f"counts_{tag}.txt").write_text(
         as_text(table, settings, cfg=cfg) + "\n",
         encoding="utf-8",
