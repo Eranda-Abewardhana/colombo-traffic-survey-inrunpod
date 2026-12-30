@@ -1,0 +1,192 @@
+name: Deploy & Run Day 4 on RunPod GPU (scattered_indigo_goose)
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: "Deployment mode: 'deploy_live' (deploy, auto-start 71 Day 4 videos, print live URLs & keep running), 'deploy_and_attach', or 'terminate_pod'"
+        required: true
+        type: choice
+        options:
+          - deploy_live
+          - deploy_and_attach
+          - terminate_pod
+        default: deploy_live
+      pod_id:
+        description: "Day 4 RunPod Pod ID (defaults strictly to 'czwmhtrr6ivvk2' / scattered_indigo_goose)"
+        required: false
+        default: "czwmhtrr6ivvk2"
+      auto_start:
+        description: "Automatically load & start queueing all 71 Day 4 (2026-12-19) videos"
+        required: false
+        type: boolean
+        default: true
+      gpu_type:
+        description: "RunPod GPU fallback type if provisioning a fresh Pod"
+        required: true
+        type: choice
+        options:
+          - NVIDIA GeForce RTX 4090
+          - NVIDIA GeForce RTX 5090
+          - auto_fallback
+          - NVIDIA L40S
+          - NVIDIA A40
+          - NVIDIA L4
+        default: NVIDIA GeForce RTX 4090
+      session_max_min:
+        description: "Max attached session minutes (used only in 'deploy_and_attach' mode)"
+        required: false
+        default: "180"
+      interval_min:
+        description: "Reporting interval in minutes"
+        required: false
+        default: "15"
+      verify_van_freight:
+        description: "Enable GPU CLIP Van vs Freight verification"
+        required: false
+        type: boolean
+        default: true
+      cleanup_action:
+        description: "Pod action after 'deploy_and_attach' finishes"
+        required: false
+        type: choice
+        options:
+          - keep
+          - stop
+          - terminate
+        default: keep
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "Dockerfile"
+      - ".github/workflows/runpod-day4-pod.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runpod-gpu-deploy-day4-czwmhtrr6ivvk2
+  cancel-in-progress: true
+
+jobs:
+  validate-frontend:
+    name: Validate & Build Next.js Frontend UI (Day 4 Pod)
+    if: ${{ inputs.deployment_mode != 'terminate_pod' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install & Build Next.js UI (CI Verification)
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+  deploy-day4-to-runpod:
+    name: Deploy Day 4 (71 Videos) to scattered_indigo_goose (czwmhtrr6ivvk2)
+    runs-on: ubuntu-latest
+    needs: [validate-frontend]
+    if: ${{ always() && (needs.validate-frontend.result == 'success' || needs.validate-frontend.result == 'skipped') }}
+    timeout-minutes: 360
+    outputs:
+      pod_id: ${{ steps.deploy.outputs.pod_id }}
+      frontend_url: ${{ steps.deploy.outputs.frontend_url }}
+      backend_url: ${{ steps.deploy.outputs.backend_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install orchestrator dependencies
+        run: python -m pip install --upgrade pip requests
+
+      - name: Deploy Day 4 onto Pod czwmhtrr6ivvk2 (Isolated from Pod 3q71awa0qy8bbg)
+        id: deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'deploy_live' }}
+
+          # Strictly target Day 4 Pod scattered_indigo_goose (czwmhtrr6ivvk2) — never touches Pod 3q71awa0qy8bbg!
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          RUNPOD_POD_ID: ${{ inputs.pod_id || 'czwmhtrr6ivvk2' }}
+          RUNPOD_GPU_TYPES: ${{ inputs.gpu_type || secrets.RUNPOD_GPU_TYPES || 'NVIDIA GeForce RTX 4090' }}
+          RUNPOD_CLOUD_TYPE: ${{ secrets.RUNPOD_CLOUD_TYPE }}
+          RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
+          RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
+          RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
+
+          # Auto-seed & start all 71 Day 4 (2026-12-19) videos (C12, C15, C4, C14, C18, C16)
+          SURVEY_DATASET: "day4"
+          AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
+          VIDEO_LINKS: ""
+
+          # Model & Drive credentials from GitHub Secrets
+          MODEL_LINK: ${{ secrets.MODEL_LINK }}
+          MODEL_FILE: ${{ secrets.MODEL_FILE || 'best_yolo26n_camera.pt' }}
+          CLASS_OVERRIDE: ${{ secrets.CLASS_OVERRIDE }}
+          DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'down' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RCLONE_REMOTE: ${{ secrets.RCLONE_REMOTE || 'gdrive' }}
+          DASHBOARD_PIN: ${{ secrets.DASHBOARD_PIN }}
+          API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
+
+          # Survey & runtime parameters
+          SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
+          INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
+          VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || secrets.VERIFY_VAN_FREIGHT || 'true' }}
+          UI_TITLE: "Colombo Traffic Survey — Day 4 (scattered_indigo_goose)"
+          UI_SUBTITLE: "71 Videos (Dec 19: C12 · C15 · C4 · C14 · C18 · C16) · Zero-Delay GPU Telemetry"
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
+            echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY and MODEL_LINK in Settings -> Secrets and variables -> Actions."
+            exit 0
+          fi
+          python -u scripts/runpod_cicd.py
+
+      - name: Print Day 4 Pod Live Backend & Frontend URLs
+        if: ${{ steps.deploy.outputs.frontend_url != '' }}
+        run: |
+          echo "=============================================================================="
+          echo " DAY 4 RUNPOD POD (scattered_indigo_goose) IS LIVE (POD 1 UNTOUCHED)"
+          echo "------------------------------------------------------------------------------"
+          echo " Pod ID       : ${{ steps.deploy.outputs.pod_id }}"
+          echo " Frontend URL : ${{ steps.deploy.outputs.frontend_url }}"
+          echo " Backend URL  : ${{ steps.deploy.outputs.backend_url }}"
+          echo "=============================================================================="
+
+      - name: Cleanup Check (Leaves Live Deployed Day 4 Pod Running)
+        if: always() && inputs.deployment_mode != 'terminate_pod' && env.RUNPOD_API_KEY != ''
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python -u scripts/runpod_cicd.py --cleanup-only
+
+      - name: Upload Day 4 Build & Pre-Deploy Backup Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runpod-day4-artifacts-${{ github.run_number }}
+          path: cicd_artifacts/
+          if-no-files-found: ignore
+          retention-days: 30

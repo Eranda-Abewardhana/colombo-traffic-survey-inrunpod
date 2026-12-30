@@ -42,6 +42,8 @@ from .downloader import (
 from .history import HistoryStore
 from .log_manager import LOG
 from .survey_presets import (
+    ALL_PRESET_VIDEOS,
+    DAY4_VIDEOS,
     DEFAULT_VIDEOS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
@@ -176,6 +178,7 @@ class PipelineHub:
         self.history = HistoryStore(settings.work_dir)
         self._prefetch_wake = threading.Event()
         self._priority_prefetch_nos: List[int] = []
+        self._camera_auto_lines: Dict[str, Dict[str, Any]] = {}
         self._clean_frames_dir: Path = settings.video_dir / "_clean_frames"
         self._clean_frames_dir.mkdir(parents=True, exist_ok=True)
         self._startup_disk_cleanup()
@@ -324,10 +327,19 @@ class PipelineHub:
                 st.job["named_minutes"] = (int(h2) * 60 + int(m2) - int(h1) * 60 - int(m1)) % 1440
 
             probe_gpu_video([st.job], self.settings, self.num_gpus)
+            cam_key = st._camera_view_key()
             if st.job.get("needs_auto_line") and self.pool is not None:
-                if st.job.get("line_source") != "manually positioned in Next.js UI":
-                    st.job["line"] = None
-                resolve_counting_lines([st.job], self.pool, self.settings)
+                cached_cam_line = self._camera_auto_lines.get(cam_key) if cam_key else None
+                if cached_cam_line and st.job.get("line_source") != "manually positioned in Next.js UI":
+                    st.job["line"] = [list(p) for p in cached_cam_line["line"]]
+                    st.job["inbound"] = cached_cam_line["inbound"]
+                    st.job["line_source"] = cached_cam_line["line_source"]
+                else:
+                    if st.job.get("line_source") != "manually positioned in Next.js UI":
+                        st.job["line"] = None
+                    resolve_counting_lines([st.job], self.pool, self.settings)
+                    if cam_key and st.job.get("line") and "auto-detected" in str(st.job.get("line_source") or ""):
+                        self._record_and_propagate_camera_auto_line(cam_key, st.job, exclude_no=st.job["no"])
             st.job["needs_auto_line"] = False
 
             if st.cap is None:
@@ -402,6 +414,36 @@ class PipelineHub:
                 except Exception as exc:
                     LOG.warn("PREVIEW", f"Background preview frame seed skipped for Video {unseen.job['no']}: {exc}")
                     unseen._has_real_preview_frame = True
+
+    def _record_and_propagate_camera_auto_line(
+        self,
+        cam_key: str,
+        source_job: Dict[str, Any],
+        exclude_no: int = -1,
+    ) -> None:
+        """Shares a newly auto-detected yellow boundary across sibling hours of the same fixed camera-day."""
+        if not cam_key or not source_job.get("line"):
+            return
+        cached = {
+            "line": [list(p) for p in source_job["line"]],
+            "inbound": str(source_job.get("inbound") or "down"),
+            "line_source": str(source_job.get("line_source") or "auto-detected yellow road boundary"),
+        }
+        self._camera_auto_lines[cam_key] = cached
+        for s in list(self.streams):
+            if s.job["no"] == exclude_no or s.cap is not None or s.done >= s.first:
+                continue
+            if s._camera_view_key() == cam_key and s.job.get("needs_auto_line"):
+                if s.job.get("line_source") == "manually positioned in Next.js UI":
+                    continue
+                s.job["line"] = [list(p) for p in cached["line"]]
+                s.job["inbound"] = cached["inbound"]
+                s.job["line_source"] = cached["line_source"]
+                s.job["needs_auto_line"] = False
+                try:
+                    s.render_initial_preview()
+                except Exception:
+                    pass
 
     def refresh_sibling_camera_previews(self, cam_key: str, exclude_no: int = -1) -> None:
         if not cam_key:
@@ -641,10 +683,25 @@ class PipelineHub:
                     if not job.get("gates"):
                         job["gates"] = detect_default_gates_for_camera(job["name"]) or detect_default_gates_for_camera(job.get("url", ""))
                     task_state["message"] = (
-                        f"Preparing {job.get('place_code') or 'Video'} {job['no']} ({job['name']})..."
+                        f"Preparing {job.get('place_code') or job.get('camera_id') or 'Video'} {job['no']} ({job['name']})..."
                     )
-                    if not job.get("deferred_download") or not job.get("needs_auto_line"):
+                    m_ck = re.match(r"^(C\d+_Lens\d+_\d{4}-\d\d-\d\d)", str(job.get("name") or ""), flags=re.I)
+                    ck = m_ck.group(1).upper() if m_ck else ""
+                    if job.get("needs_auto_line") and ck and ck in self._camera_auto_lines:
+                        cached_cl = self._camera_auto_lines[ck]
+                        job["line"] = [list(p) for p in cached_cl["line"]]
+                        job["inbound"] = cached_cl["inbound"]
+                        job["line_source"] = cached_cl["line_source"]
+                        job["needs_auto_line"] = False
+                    elif not job.get("deferred_download") or not job.get("needs_auto_line"):
                         resolve_counting_lines([job], self.pool, self.settings)
+                        if ck and job.get("line") and "auto-detected" in str(job.get("line_source") or ""):
+                            self._camera_auto_lines[ck] = {
+                                "line": [list(p) for p in job["line"]],
+                                "inbound": str(job.get("inbound") or "down"),
+                                "line_source": str(job.get("line_source") or "auto-detected yellow road boundary"),
+                            }
+                            self._record_and_propagate_camera_auto_line(ck, job, exclude_no=job["no"])
                     st = Stream(job, self, self.review_dir)
                     if auto_start:
                         st.set_state("queued")
@@ -697,6 +754,35 @@ class PipelineHub:
         LOG.info("VIDEO", f"Removed Video {no} ({target.job['name']}) from active workspace.")
         return True
 
+    def seed_dataset_if_empty(self, dataset: str = "", auto_start: bool = True) -> Dict[str, Any]:
+        """Idempotently loads and queues a preset dataset (e.g. 'day4' = 71 videos) when the Pod workspace is empty."""
+        ds = (dataset or self.settings.survey_dataset or "").strip().lower()
+        with self.lock:
+            active_ingests = [
+                t for t in self.ingest_tasks.values() if t.get("status") in ("downloading", "detecting_line")
+            ]
+            if self.streams or active_ingests:
+                return {
+                    "ok": True,
+                    "seeded": False,
+                    "dataset": ds,
+                    "reason": "workspace_already_populated",
+                    "existing_videos": len(self.streams),
+                }
+        if ds == "day4":
+            targets = DAY4_VIDEOS
+        elif ds in ("day1_3", "day1", "cordon"):
+            targets = DEFAULT_VIDEOS
+        else:
+            return {"ok": False, "seeded": False, "dataset": ds, "reason": f"unknown_dataset:{ds}"}
+
+        task = self.enqueue_video_urls(items=targets, auto_start=auto_start)
+        LOG.ok(
+            "DATASET",
+            f"Auto-seeded {len(targets)} '{ds.upper()}' preset videos into Live Workspace (auto_start={auto_start})!",
+        )
+        return {"ok": True, "seeded": True, "dataset": ds, "count": len(targets), "task": task}
+
     def save_workspace_state(self) -> None:
         """Atomically persists all Live Workspace cards & latest card JPEGs so container updates/restarts lose zero UI state."""
         try:
@@ -748,7 +834,7 @@ class PipelineHub:
             except Exception:
                 pass
 
-        default_url_by_name = {v["name"].lower(): v["url"] for v in DEFAULT_VIDEOS}
+        default_url_by_name = {v["name"].lower(): v["url"] for v in ALL_PRESET_VIDEOS}
         restored_jobs: List[Dict[str, Any]] = []
         restored_streams: List["Stream"] = []
         max_no = int(ws_data.get("next_video_no") or 1)
@@ -2726,6 +2812,12 @@ def run_pipeline(hub: PipelineHub) -> None:
             # Probe NVENC once even with empty initial video list & restore any persisted Live Workspace
             hub.nvenc_ok = probe_gpu_video([], settings, hub.num_gpus)
             hub.restore_workspace_from_disk()
+            if (
+                not hub.streams
+                and settings.survey_dataset in ("day4", "day1_3")
+                and not os.environ.get("DEPLOY_SHA", "").strip()
+            ):
+                hub.seed_dataset_if_empty(settings.survey_dataset, auto_start=settings.auto_start)
 
         rm = ResourceManager(hub)
 

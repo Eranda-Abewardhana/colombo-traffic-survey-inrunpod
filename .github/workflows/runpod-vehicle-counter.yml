@@ -50,21 +50,12 @@ on:
           - stop
           - keep
         default: terminate
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "scripts/**"
-      - "Dockerfile"
-      - ".github/workflows/runpod-vehicle-counter.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: runpod-gpu-deploy-${{ github.ref }}
+  group: runpod-gpu-deploy-pod1-3q71awa0qy8bbg
   cancel-in-progress: true
 
 jobs:

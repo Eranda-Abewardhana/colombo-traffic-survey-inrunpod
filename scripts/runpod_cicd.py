@@ -95,6 +95,7 @@ def normalize_gpu_id(raw: str) -> str:
 
 FORWARDED_ENV_KEYS = [
     "DEPLOY_SHA",
+    "SURVEY_DATASET",
     "MODEL_LINK",
     "MODEL_FILE",
     "CLASS_OVERRIDE",
@@ -1357,9 +1358,11 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
         backed_up_files = 0
         if existing_pod_id:
             pod_id = existing_pod_id
+            log("TARGET", f"Isolated deployment target: Pod {pod_id} (all other running Pods remain untouched)")
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
             backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
-            client.cleanup_stale_ci_pods(keep_pod_id=pod_id, preferred_gpus=gpu_types)
+            if os.environ.get("CLEANUP_STALE_CI_PODS", "").strip().lower() == "true":
+                client.cleanup_stale_ci_pods(keep_pod_id=pod_id, preferred_gpus=gpu_types)
             allocated_gpu = client.configure_and_deploy_existing_pod(
                 pod_id=pod_id,
                 default_image=image,
@@ -1417,6 +1420,33 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             # 1b. Automatically restore pre-deploy Detection History, MP4s, gates, lines & checkpoints
             if backed_up_files > 0:
                 restore_pod_history_if_needed(backend_url, backup_work_dir)
+
+            # 1c. If SURVEY_DATASET (e.g. 'day4') is configured on this Pod and workspace is empty, auto-seed & start!
+            survey_ds = os.environ.get("SURVEY_DATASET", "").strip().lower()
+            if survey_ds in ("day4", "day1_3"):
+                auto_st = os.environ.get("AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
+                try:
+                    sr = requests.post(
+                        f"{backend_url}/api/videos/seed-dataset",
+                        json={"dataset": survey_ds, "auto_start": auto_st},
+                        headers=_ci_backend_auth_headers(),
+                        timeout=30,
+                    )
+                    if sr.status_code == 200:
+                        sj = sr.json()
+                        if sj.get("seeded"):
+                            log(
+                                "DATASET",
+                                f"Auto-seeded {sj.get('count')} '{survey_ds.upper()}' video(s) on Pod {pod_id} "
+                                f"(auto_start={auto_st})!",
+                            )
+                        else:
+                            log(
+                                "DATASET",
+                                f"Pod {pod_id} workspace already has {sj.get('existing_videos', '?')} video(s) — skipped duplicate seed.",
+                            )
+                except Exception as exc:
+                    log("WARN", f"Dataset auto-seed request warning: {exc}")
 
             # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
             wait_for_frontend_ready(nextjs_url, timeout_s=180)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
@@ -589,6 +590,7 @@ def _make_video(
     cam_gates = _C2_DEC12_GATES if is_c2_fort_dec12 else CAMERA_DEFAULT_GATES.get(camera_id.upper())
     return {
         "id": f"{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
+        "dataset": "day1_3",
         "place_code": place_code,
         "place_name": place["name"],
         "camera_id": camera_id,
@@ -602,6 +604,34 @@ def _make_video(
         "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
         "line_source": cam_line["line_source"] if cam_line else "",
         "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in cam_gates] if cam_gates else [],
+    }
+
+
+def _make_day4_video(
+    camera_id: str,
+    lens: str,
+    date: str,
+    hour_start: int,
+    file_id: str,
+) -> Dict[str, Any]:
+    h1 = f"{hour_start:02d}"
+    h2 = f"{hour_start + 1:02d}"
+    return {
+        "id": f"day4_{camera_id.lower()}_{lens.lower()}_{date.replace('-', '')}_{h1}_{h2}",
+        "dataset": "day4",
+        "place_code": "",
+        "place_name": f"Day 4 Survey · {camera_id} ({lens})",
+        "camera_id": camera_id,
+        "lens": lens,
+        "date": date,
+        "name": f"{camera_id}_{lens}_{date}_{h1}-00_to_{h2}-00.mp4",
+        "time_slot": f"{h1}:00 – {h2}:00",
+        "url": f"https://drive.google.com/file/d/{file_id}/view",
+        "count_mode": "both",
+        "line": None,
+        "inbound": "down",
+        "line_source": "",
+        "gates": [],
     }
 
 
@@ -692,10 +722,93 @@ DEFAULT_VIDEOS: List[Dict[str, Any]] = [
     _make_video("C11", "C2", "Lens2", "2026-12-17", 19, "1TxphLQUWrLkqQ-Dr5oHaSU3bXgzXW7-i"),
 ]
 
-_DEFAULT_BY_URL = {v["url"]: v for v in DEFAULT_VIDEOS}
+# Day 4 Survey Dataset (2026-12-19) — 71 MP4 videos across C12, C15, C4, C14, C18, and C16
+DAY4_VIDEOS: List[Dict[str, Any]] = [
+    # 1. C12 — Lens 1 (12 files, 07:00 to 19:00)
+    _make_day4_video("C12", "Lens1", "2026-12-19", 7, "1lPEG2G_M9LEQSwhTcvPPsjZjEeUt28YA"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 8, "1aCzzhhWfI29Bs8e_uuLnjWSsv1zzNl3p"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 9, "1RbDCFK7vc4iN5nNQyWCGQr5bj73lIE1Q"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 10, "17sO56CneO-X8pTbberFMjfyXjWZruRWi"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 11, "1aBLa3PXuQMEAceuoExHFmnApdpIAVL2P"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 12, "1ksHX0AlWAy_oObanbGK46Ny6ihBanrx8"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 13, "1eCsbyJuKNg_bG41Z9d34-AcaSOgl5U_r"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 14, "131jd6fyqtKFVEfU4Po40aA9csC8fifNz"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 15, "1hd9xIdp0Xdz0NOWBXf8_HOq6-uYEhULF"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 16, "16aIYHwlUfBj26-_S8-AtYQVU4PhGjZOD"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 17, "1ihj54Px3HD8HMNb44hd51uYIv_wtJlMF"),
+    _make_day4_video("C12", "Lens1", "2026-12-19", 18, "1JcqTD360DCURK8u9Wvf9g9lJ4neLav__"),
+    # 2. C15 — Lens 1 (12 files, 07:00 to 19:00)
+    _make_day4_video("C15", "Lens1", "2026-12-19", 7, "18KIhd2C_bWSuD6N8e5o5KQTC1g8t_l4h"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 8, "1WrePK3QWHjuNmB14LD1DhRpHCRBGE_01"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 9, "1hDPkVVmFX6klkDqmIHWUaBH7Kq7AR3eD"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 10, "1aimeQjF0a3W1EDl96mcrOEKhd5lDBzUR"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 11, "15tM8Jyv822Lt_z3zqualLb_8gP1Qc3jr"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 12, "1JLGMR4HNz8DQft9mH4GrpbVT2zWwGzk0"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 13, "1PhLVV90ypxERIfC1Sp22Eq5td6oDRktH"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 14, "1azk7bqsN9THkCB5JbF7yDdwREvtHQN1a"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 15, "1E_luUjThJl1SpSkUcqZfD-Ey4SY_rD-I"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 16, "1rzo_jRIniLXudDZfKRr67d13OMtsNuxy"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 17, "1NUvz_HvYOTXpmDs0yr6r214UEslop1xY"),
+    _make_day4_video("C15", "Lens1", "2026-12-19", 18, "1_vQ6v8Upmoly1E7cAzrZ4ig3Kd3wnrdP"),
+    # 3. C4 — Lens 1 (11 files, 07:00 to 18:00)
+    _make_day4_video("C4", "Lens1", "2026-12-19", 7, "1eGOoHy8BOtQfzYbRjPArMhsbkcPpJaUV"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 8, "1E_gXmpMKueBrJhxrohm1TbBukhqA76K1"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 9, "1OEmNXuFDYL9uiRaHuJCwL2knIlRcm40k"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 10, "1tc4bMmki1iklVInIBjuomH61jdXqEVEo"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 11, "1pvmLX5MppgdqVQSt4LFnhZgazV18367r"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 12, "1wILD5MNlVsvAs_gsGxZ06euZ80O-c2Mg"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 13, "1VrmBwow2H-Oorhv6UPPc8raF-AuulXQJ"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 14, "1mzC1vc2KPcXaD-ZpvYQtLqofgCm7fqLg"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 15, "1_GQoLdf3TklmPahWiuP3IW1TKnqLLBIJ"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 16, "1YZqSyxdGlyL_q7E9l7SIFqgraMbFISrQ"),
+    _make_day4_video("C4", "Lens1", "2026-12-19", 17, "1fJUWGZnLLetXXdN_L3YaYqYImbNbXpuS"),
+    # 4. C14 — Lens 2 (12 files, 07:00 to 19:00)
+    _make_day4_video("C14", "Lens2", "2026-12-19", 7, "1a4Yntj3QNxeL_CUTgid598FhVIg7k3Dt"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 8, "14ONRwvMZ-FJeQY48CaNqHtzmDjCQNMTT"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 9, "14eGVLC6qOpSmXU3mG4zs6Pg8FYlNSofY"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 10, "1SfEv0lK-04VWP3wobn8zDlhJF6SsKRay"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 11, "1L_XBtCicnvXyG2qFxM5mjQBmy2Agc8TQ"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 12, "11KwcUdYil-py6L311FwaiTb8IrRDrtnz"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 13, "1iXarnCGPJ7UIGY3TRk_GN2z14Y9UkOJT"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 14, "19veLbUWdXK82xolhjEiiS_BS-i8RmZp-"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 15, "17tPvnejIiELt-baysd1CyVBbi4QfoXdW"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 16, "15wN9Qk3tL4ogAWj7oreNIM9pzFRLeQcB"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 17, "1gN9gQF82KZcohKxRARaQdymlnI1-lHBE"),
+    _make_day4_video("C14", "Lens2", "2026-12-19", 18, "1QnNvyvkfuFILGuM1yqjym0Gh-9p67NNf"),
+    # 5. C18 — Lens 2 (12 files, 07:00 to 19:00)
+    _make_day4_video("C18", "Lens2", "2026-12-19", 7, "1bcL8qtfOhbWFNpnFFxkSBaGF1zsPiZDj"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 8, "1hjDtzd2sjYJb45ZytmvVzLbXq5KeZfTS"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 9, "1S9r86-s1XdLitXdpNO8U7DA8fF1B40-2"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 10, "1PgGffnj5SORtl9mC-83P4mlzQMD15NlZ"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 11, "1BoCsFOIfD038fyDDp48QlRX2VbvjjsTv"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 12, "1mRe0Vgpnr-GrbDpkKs_yCGmjyFPLSBUB"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 13, "1jieHveUytcUBF7RB_Q9RIhqWLUgnVt-V"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 14, "1t3XdfSbMa2NcO7aCYCWhLagTqc4Mz5cU"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 15, "1iNFD68KImEuyZ90xPh3y4BrbzKi7G-Z9"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 16, "1Q8SOdpA6cwy6McJS8m22--Nflcl-VFe1"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 17, "1a7VNCuDkiOIFLBQGezrhsfySEKZcQM80"),
+    _make_day4_video("C18", "Lens2", "2026-12-19", 18, "1GRkOemksFp_XvAapZMwFQohv_mAY3uiK"),
+    # 6. C16 — Lens 1 (12 files, 07:00 to 19:00)
+    _make_day4_video("C16", "Lens1", "2026-12-19", 7, "1FTZ7vNUeqGNkDDvnn6LD6zbvodaIeLVj"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 8, "1HXcA0EezTVZVw9YTFl9XljHiwOXAvNhU"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 9, "11w2Rr6hlaOLM8C1ckoJxCx7uPOgkq9zp"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 10, "1aGGY-1dzp9WhRlI--AkPWNDKQKa-7fjy"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 11, "1bOCmiBRxybg8E8QEH-3tNCXwdLj-lAjH"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 12, "1lEOXriuV34zWuFn1PBUwIRe6quB3exbd"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 13, "1o4oPoyX0PcWZJKiVkU6lGLfmyFXrx_hZ"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 14, "1fZPb1LN-WKDi520eIZDYDmiP8xRxjvfi"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 15, "1Fwn_t_eON_6T025ZlW9yZxxV1KWYatw2"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 16, "14wW2v7ZGIskZdNgaaQFEQfGmMAz-PSPh"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 17, "1hSNjP3vQAw-XnU2WrjwJHNr-blzW9_Rx"),
+    _make_day4_video("C16", "Lens1", "2026-12-19", 18, "1Yeb05KgaHGuiexYLk0n9tlE5jU4Xacx6"),
+]
+
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS
+
+_DEFAULT_BY_URL = {v["url"]: v for v in ALL_PRESET_VIDEOS}
 _DEFAULT_BY_ID = {
     m.group(1): v
-    for v in DEFAULT_VIDEOS
+    for v in ALL_PRESET_VIDEOS
     if (m := re.search(r"/d/([a-zA-Z0-9_\-]+)", v["url"]))
 }
 
@@ -709,9 +822,9 @@ def detect_camera_id(name_or_url: str) -> Optional[str]:
     if m_id and m_id.group(1) in _DEFAULT_BY_ID:
         return _DEFAULT_BY_ID[m_id.group(1)]["camera_id"]
 
-    # Match explicit Camera ID tokens (2-digit IDs first so C11/C18/C21/C24/C36 don't match C1/C2)
+    # Match explicit Camera ID tokens (e.g. C1, C2, C4, C11, C12, C14, C15, C16, C18, C21, C24, C36)
     m = re.search(
-        r"(?:^|[_\-\s/])(?:cam(?:era)?[_\-\s]*|c)0*(36|24|21|18|11|2|1)(?:[_\-\s.]|$)",
+        r"(?:^|[_\-\s/])(?:cam(?:era)?[_\-\s]*|c)0*(\d{1,3})(?:[_\-\s.]|$)",
         name_or_url,
         re.I,
     )
@@ -728,9 +841,10 @@ def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
     m_id = re.search(r"/d/([a-zA-Z0-9_\-]+)", name_or_url)
     if m_id and m_id.group(1) in _DEFAULT_BY_ID:
         return _DEFAULT_BY_ID[m_id.group(1)]
-    low = name_or_url.lower()
-    for v in DEFAULT_VIDEOS:
-        if v["name"].lower() == low:
+    low = Path(name_or_url).name.lower()
+    for v in ALL_PRESET_VIDEOS:
+        v_low = v["name"].lower()
+        if v_low == low or Path(v_low).stem == low:
             return v
     return None
 
@@ -765,6 +879,8 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
                 "line_source": matched_vid.get("line_source", "preset yellow boundary"),
             }
         return None
+    if "2026-12-19" in (name_or_url or ""):
+        return None
     cam_id = detect_camera_id(name_or_url)
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
         return dict(_C2_DEC12_LINE_INFO)
@@ -779,6 +895,8 @@ def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
     if matched_vid is not None:
         raw_g = matched_vid.get("gates") or []
         return [dict(g, line=[list(p) for p in g["line"]]) for g in raw_g]
+    if "2026-12-19" in (name_or_url or ""):
+        return []
     cam_id = detect_camera_id(name_or_url)
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
         return [dict(g, line=[list(p) for p in g["line"]]) for g in _C2_DEC12_GATES]
@@ -788,16 +906,40 @@ def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
 
 
 def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
-    """Matches a camera filename or Google Drive URL to its Survey Place (C5-C11)."""
+    """Matches a camera filename or Google Drive URL to its Survey Place (C5-C11) or Day 4 Camera label."""
+    matched_vid = _lookup_default_video(name_or_url)
+    if matched_vid is not None:
+        pcode = str(matched_vid.get("place_code") or "").strip().upper()
+        if pcode and pcode in PLACE_BY_CODE:
+            return PLACE_BY_CODE[pcode]
+        if matched_vid.get("dataset") == "day4":
+            return {
+                "place_code": "",
+                "name": str(matched_vid.get("place_name") or ""),
+                "default_count_mode": str(matched_vid.get("count_mode") or "both"),
+                "default_inbound": str(matched_vid.get("inbound") or "down"),
+            }
+    if "2026-12-19" in (name_or_url or ""):
+        cid = detect_camera_id(name_or_url) or "CAM"
+        return {
+            "place_code": "",
+            "name": f"Day 4 Survey · {cid}",
+            "default_count_mode": "both",
+            "default_inbound": "down",
+        }
     cam_id = detect_camera_id(name_or_url)
     if cam_id and cam_id in CAMERA_TO_PLACE:
         return CAMERA_TO_PLACE[cam_id]
     return None
 
 
-def get_presets_payload() -> Dict[str, Any]:
+def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
+    ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
+    active_ds = "day4" if ds == "day4" else "day1_3"
+    ordered_videos = (DAY4_VIDEOS + DEFAULT_VIDEOS) if active_ds == "day4" else (DEFAULT_VIDEOS + DAY4_VIDEOS)
     return {
+        "active_dataset": active_ds,
         "places": SURVEY_PLACES,
         "folders": DEFAULT_FOLDERS,
-        "videos": DEFAULT_VIDEOS,
+        "videos": ordered_videos,
     }

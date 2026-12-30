@@ -144,6 +144,7 @@ class Settings:
     class_override: Dict[Any, str] = field(default_factory=dict)
 
     # Video sources & counting line defaults (can be added dynamically from Next.js frontend)
+    survey_dataset: str = ""  # "" | "day1_3" | "day4"
     video_links: List[str] = field(default_factory=list)
     default_line: Optional[List[List[float]]] = None
     default_inbound: str = "left"
@@ -330,6 +331,7 @@ def load_settings() -> Settings:
         model_link=os.environ.get("MODEL_LINK", "").strip(),
         model_file=os.environ.get("MODEL_FILE", "best_yolo26n_camera.pt").strip(),
         class_override=parse_json_dict(os.environ.get("CLASS_OVERRIDE")),
+        survey_dataset=os.environ.get("SURVEY_DATASET", "").strip().lower(),
         video_links=parse_video_links(os.environ.get("VIDEO_LINKS", "")),
         default_line=default_line,
         default_inbound=os.environ.get("DEFAULT_INBOUND", "left").strip() or "left",

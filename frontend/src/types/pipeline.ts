@@ -341,6 +341,7 @@ export interface DefaultFolderPreset {
 
 export interface DefaultVideoPreset {
   id: string;
+  dataset?: "day1_3" | "day4" | string;
   place_code: string;
   place_name: string;
   camera_id: string;
@@ -357,6 +358,7 @@ export interface DefaultVideoPreset {
 }
 
 export interface PresetsPayload {
+  active_dataset?: "day1_3" | "day4" | string;
   places: SurveyPlacePreset[];
   folders: DefaultFolderPreset[];
   videos: DefaultVideoPreset[];

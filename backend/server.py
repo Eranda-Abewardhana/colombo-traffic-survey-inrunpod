@@ -133,9 +133,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
         return st
 
     @app.get("/api/presets")
-    def api_presets() -> Dict[str, Any]:
-        """Returns C5-C11/S6 place-to-camera mappings, direction modes, and all 78 default Colombo Survey video URLs."""
-        return get_presets_payload()
+    def api_presets(dataset: str = Query("")) -> Dict[str, Any]:
+        """Returns C5-C11/S6 & Day 4 survey presets (ordered by active SURVEY_DATASET on this Pod)."""
+        return get_presets_payload(dataset=dataset or hub.settings.survey_dataset)
 
     @app.get("/api/health")
     def api_health() -> Dict[str, Any]:
@@ -212,6 +212,14 @@ def create_app(hub: PipelineHub) -> FastAPI:
         }
 
     # ==================== Dynamic Video URL Addition & Per-Video Mode ====================
+
+    @app.post("/api/videos/seed-dataset")
+    async def api_seed_dataset(req: Request) -> Dict[str, Any]:
+        body = await req.json() if req.headers.get("content-type", "").startswith("application/json") else {}
+        _verify_mutation_auth(hub, req, body)
+        ds = str(body.get("dataset") or hub.settings.survey_dataset or "day4").strip().lower()
+        auto_start = bool(body.get("auto_start", hub.settings.auto_start))
+        return hub.seed_dataset_if_empty(dataset=ds, auto_start=auto_start)
 
     @app.post("/api/videos/add")
     async def api_add_videos(req: Request) -> Dict[str, Any]:

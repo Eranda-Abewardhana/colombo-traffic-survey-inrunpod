@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -38,43 +38,93 @@ interface GroupDef {
   match: (v: DefaultVideoPreset) => boolean;
 }
 
+const isDay4 = (v: DefaultVideoPreset) =>
+  v.dataset === "day4" || v.date === "2026-12-19";
+
 const VIDEO_GROUPS: GroupDef[] = [
-  { id: "ALL", label: "All 78", sublabel: "Complete Dataset", match: () => true },
+  {
+    id: "DAY4_ALL",
+    label: "Day 4 · All 71",
+    sublabel: "Dec 19 · C12/C15/C4/C14/C18/C16",
+    match: (v) => isDay4(v),
+  },
+  {
+    id: "D4_C12",
+    label: "Day 4 · C12",
+    sublabel: "Lens 1 · Dec 19 (12 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C12",
+  },
+  {
+    id: "D4_C15",
+    label: "Day 4 · C15",
+    sublabel: "Lens 1 · Dec 19 (12 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C15",
+  },
+  {
+    id: "D4_C4",
+    label: "Day 4 · C4",
+    sublabel: "Lens 1 · Dec 19 (11 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C4",
+  },
+  {
+    id: "D4_C14",
+    label: "Day 4 · C14",
+    sublabel: "Lens 2 · Dec 19 (12 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C14",
+  },
+  {
+    id: "D4_C18",
+    label: "Day 4 · C18",
+    sublabel: "Lens 2 · Dec 19 (12 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C18",
+  },
+  {
+    id: "D4_C16",
+    label: "Day 4 · C16",
+    sublabel: "Lens 1 · Dec 19 (12 files)",
+    match: (v) => isDay4(v) && v.camera_id === "C16",
+  },
+  {
+    id: "ALL",
+    label: "Day 1–3 · All 78",
+    sublabel: "C5–C11 / S6 Cordon Dataset",
+    match: (v) => !isDay4(v),
+  },
   {
     id: "C5_C1",
     label: "C5 · C1",
     sublabel: "Lens 1 · Dec 17 · 4-WAY O–D (In/Out/Int/Ext)",
-    match: (v) => v.camera_id === "C1",
+    match: (v) => !isDay4(v) && v.camera_id === "C1",
   },
   {
     id: "C5_C11",
     label: "C5 · C11",
     sublabel: "Lens 1 · Dec 17 · BOTH",
-    match: (v) => v.camera_id === "C11",
+    match: (v) => !isDay4(v) && v.camera_id === "C11",
   },
   {
     id: "C7_C18",
     label: "C7 · C18",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Inbound/Internal)",
-    match: (v) => v.camera_id === "C18",
+    match: (v) => !isDay4(v) && v.camera_id === "C18",
   },
   {
     id: "C9_C36",
     label: "C9/S6 · C36",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => v.camera_id === "C36",
+    match: (v) => !isDay4(v) && v.camera_id === "C36",
   },
   {
     id: "C11_C2_1212",
     label: "C11 · C2 (Dec 12)",
     sublabel: "Lens 2 · Dec 12 · O–D GATES (Outbound/Internal)",
-    match: (v) => v.camera_id === "C2" && v.date === "2026-12-12",
+    match: (v) => !isDay4(v) && v.camera_id === "C2" && v.date === "2026-12-12",
   },
   {
     id: "C11_C2_1217",
     label: "C11 · C2 (Dec 17)",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => v.camera_id === "C2" && v.date === "2026-12-17",
+    match: (v) => !isDay4(v) && v.camera_id === "C2" && v.date === "2026-12-17",
   },
 ];
 
@@ -109,7 +159,14 @@ export default function SurveyPresetsPanel({
   onToast,
 }: SurveyPresetsPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<string>("C5_C1");
+  const [activeGroup, setActiveGroup] = useState<string>(
+    presets?.active_dataset === "day4" ? "DAY4_ALL" : "C5_C1"
+  );
+  useEffect(() => {
+    if (presets?.active_dataset === "day4") {
+      setActiveGroup((prev) => (prev === "C5_C1" ? "DAY4_ALL" : prev));
+    }
+  }, [presets?.active_dataset]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedPlace, setExpandedPlace] = useState<string | null>("C5");
   const [startMin, setStartMin] = useState<string>("0");
