@@ -134,14 +134,17 @@ def within_line_span(pt: np.ndarray, P: np.ndarray) -> bool:
 
 
 def fit_inbound(line: List[List[float]], want: str, W: int, H: int) -> str:
-    other = {"left": "down", "right": "up", "down": "left", "up": "right"}.get(want, "down")
-    for d in (want, other):
+    w_norm = str(want or "down").lower().strip()
+    if w_norm not in ("left", "right", "up", "down"):
+        w_norm = "down"
+    other = {"left": "down", "right": "up", "down": "left", "up": "right"}[w_norm]
+    for d in (w_norm, other, "down", "left"):
         try:
             line_geometry({"line": line, "inbound": d}, W, H)
             return d
-        except ValueError:
+        except (ValueError, KeyError):
             pass
-    return want
+    return w_norm
 
 
 # ==================== HUD & Bounding Box Drawing ====================
@@ -823,7 +826,8 @@ def resolve_counting_lines(jobs: List[Dict[str, Any]], pool: DetectorPool, setti
             job.update(saved_entry, line_source="saved from Next.js UI")
             job.setdefault("auto_line", None)
         elif job.get("line"):
-            # Preset boundary line already calibrated (e.g. C5 Old Moor St / Dam St) — instant ready, zero scan delay!
+            # Preset boundary line already calibrated — ensure inbound axis is perpendicular & instant ready!
+            job["inbound"] = fit_inbound(job["line"], job.get("inbound") or settings.default_inbound, W, H)
             job.setdefault("line_source", "preset yellow boundary")
             if not job.get("line_source"):
                 job["line_source"] = "preset yellow boundary"

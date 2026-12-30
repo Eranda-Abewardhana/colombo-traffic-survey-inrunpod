@@ -69,6 +69,7 @@ from .vision import (
     draw_panel,
     draw_vehicle_box,
     encode_jpg,
+    fit_inbound,
     interval_table,
     late_crossing,
     line_geometry,
@@ -815,22 +816,29 @@ class PipelineHub:
                 cam_line = detect_default_line_for_camera(name) or detect_default_line_for_camera(url)
                 cam_gates = detect_default_gates_for_camera(name) or detect_default_gates_for_camera(url)
 
-                # For unstarted videos without manual UI gate edits, upgrade to the latest calibrated O-D gates
+                # For unstarted videos without manual UI gate edits, upgrade to the latest calibrated O-D gates & matching line axis
                 has_manual_gates = name in saved_gates_names
                 if pct <= 0.0 and not has_manual_gates and cam_gates:
                     use_gates = cam_gates
                     use_line = cam_line["line"] if cam_line else (v.get("line") or None)
+                    use_inbound = cam_line["inbound"] if cam_line else str(v.get("inbound") or "down")
                     use_line_src = cam_line["line_source"] if cam_line else str(v.get("line_source") or "")
                 else:
                     use_gates = v.get("gates") if isinstance(v.get("gates"), list) and v.get("gates") else cam_gates
                     use_line = v.get("line") if isinstance(v.get("line"), list) and len(v.get("line")) >= 2 else (cam_line["line"] if cam_line else None)
+                    use_inbound = str(v.get("inbound") or (cam_line["inbound"] if cam_line else "down"))
                     use_line_src = str(v.get("line_source") or (cam_line["line_source"] if cam_line else ""))
+
+                w_est = int(v.get("width") or 2304)
+                h_est = int(v.get("height") or 1296)
+                if use_line and len(use_line) >= 2:
+                    use_inbound = fit_inbound(use_line, use_inbound, w_est, h_est)
 
                 spec = {
                     "url": url,
                     "name": name,
                     "count_mode": str(v.get("count_mode") or (place["default_count_mode"] if place else "both")),
-                    "inbound": str(v.get("inbound") or (cam_line["inbound"] if cam_line else "left")),
+                    "inbound": use_inbound,
                     "line": use_line,
                     "line_source": use_line_src,
                     "gates": use_gates or [],
@@ -844,8 +852,8 @@ class PipelineHub:
                 job = build_deferred_job(spec, no, self.settings)
                 job["minutes"] = float(v.get("total_min") or job.get("minutes") or 60.0)
                 job["fps"] = float(v.get("fps") or job.get("fps") or 20.0)
-                job["width"] = int(v.get("width") or job.get("width") or 2304)
-                job["height"] = int(v.get("height") or job.get("height") or 1296)
+                job["width"] = w_est
+                job["height"] = h_est
                 if use_line:
                     job["needs_auto_line"] = False
 
@@ -859,7 +867,9 @@ class PipelineHub:
                 if v.get("speed") in SPEEDS:
                     st.speed = int(v["speed"])
                 st.last_history_id = v.get("last_history_id")
-                st.last_error = v.get("last_error")
+                prev_err = str(v.get("last_error") or "")
+                was_axis_err = "parallel to the inbound direction" in prev_err
+                st.last_error = None if (pct <= 0.0 and was_axis_err) else (v.get("last_error") or None)
 
                 saved_frame_path = self.settings.work_dir / "frames" / f"frame_v{no}.jpg"
                 saved_frame_img = cv2.imread(str(saved_frame_path)) if saved_frame_path.is_file() else None
@@ -934,8 +944,10 @@ class PipelineHub:
                         st._publish_ws_packet(saved_frame_img, video_sec=seen_s)
                 else:
                     st.render_initial_preview()
-                    if orig_state in ("running", "queued", "throttled"):
+                    if orig_state in ("running", "queued", "throttled") or (orig_state == "failed" and was_axis_err):
                         st.state = "queued"
+                    elif orig_state == "failed":
+                        st.state = "failed"
                     else:
                         st.state = "waiting"
                     _, seen_s = st._progress_pct_and_sec()
@@ -1547,6 +1559,13 @@ class Stream:
             )
             draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
         else:
+            if self.job.get("line") and len(self.job["line"]) >= 2:
+                self.job["inbound"] = fit_inbound(
+                    self.job["line"],
+                    self.job.get("inbound", "down"),
+                    frame.shape[1],
+                    frame.shape[0],
+                )
             draw_line(
                 frame,
                 *line_geometry(self.job, frame.shape[1], frame.shape[0]),
@@ -1784,8 +1803,23 @@ class Stream:
             resuming = False
 
         self.w, self.h = work_size(W, H, self.settings.work_width)
-        self.P, self.N = line_geometry(self.job, self.w, self.h)
         self.gate_polys = self._compile_gate_polys(self.w, self.h)
+        if not self.job.get("line") or len(self.job["line"]) < 2:
+            self.job["line"] = [[0.10, 0.60], [0.90, 0.60]]
+        self.job["inbound"] = fit_inbound(
+            self.job["line"],
+            self.job.get("inbound", "down"),
+            self.w,
+            self.h,
+        )
+        try:
+            self.P, self.N = line_geometry(self.job, self.w, self.h)
+        except ValueError:
+            if self.gate_polys:
+                self.P = np.array([[0.10 * self.w, 0.60 * self.h], [0.90 * self.w, 0.60 * self.h]], dtype=float)
+                self.N = np.array([[0.0, 1.0]], dtype=float)
+            else:
+                raise
         self.max_gap = max(6, round(1.5 * fps))
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
         self.live_fps = max(1.0, min(fps / self.settings.frame_stride, float(play_fps)))

@@ -428,7 +428,12 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 raise ValueError("Place between 2 and 20 points inside the video frame")
             if any(np.hypot(b[0] - a[0], b[1] - a[1]) < 0.004 for a, b in zip(line, line[1:])):
                 raise ValueError("Two anchor points overlap")
-            inbound = str(body.get("inbound", j.get("inbound", "left"))).lower()
+            inbound = fit_inbound(
+                line,
+                str(body.get("inbound", j.get("inbound", "left"))).lower(),
+                j["width"],
+                j["height"],
+            )
             count_mode = str(body.get("count_mode", j.get("count_mode", "both"))).lower()
             if count_mode not in ("both", "inbound", "outbound"):
                 count_mode = "both"

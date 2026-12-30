@@ -301,6 +301,7 @@ def build_deferred_job(v: Dict[str, Any], number: int, settings: Settings) -> Di
     if not job.get("line"):
         job["needs_auto_line"] = True
         job["line"] = [[0.10, 0.60], [0.90, 0.60]]
+        job["inbound"] = "down"
         job["line_source"] = "queued in rolling cache (auto-detects on download)"
     return job
 
