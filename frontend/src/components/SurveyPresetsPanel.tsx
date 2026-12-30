@@ -67,7 +67,7 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "C11_C2_1212",
     label: "C11 · C2 (Dec 12)",
-    sublabel: "Lens 2 · Dec 12 · OUTBOUND",
+    sublabel: "Lens 2 · Dec 12 · O–D GATES (Outbound/Internal)",
     match: (v) => v.camera_id === "C2" && v.date === "2026-12-12",
   },
   {
@@ -201,7 +201,7 @@ export default function SurveyPresetsPanel({
 
   return (
     <section
-      className="rounded-2xl border-2 p-4 sm:p-5"
+      className="rounded-2xl border-2 p-3 sm:p-5"
       style={{
         backgroundColor: "var(--ui-surface)",
         borderColor: "var(--ui-accent)",
@@ -424,7 +424,7 @@ export default function SurveyPresetsPanel({
             </div>
 
             {/* Camera / Lens / Date Tabs */}
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
               {VIDEO_GROUPS.map((g) => {
                 const count = presets.videos.filter(g.match).length;
                 const active = activeGroup === g.id;
@@ -433,7 +433,7 @@ export default function SurveyPresetsPanel({
                     key={g.id}
                     type="button"
                     onClick={() => setActiveGroup(g.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-black transition"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-black transition sm:py-1.5"
                     style={{
                       backgroundColor: active ? "var(--ui-accent)" : "var(--ui-surface)",
                       borderColor: active ? "var(--ui-accent)" : "var(--ui-border)",
@@ -530,12 +530,12 @@ export default function SurveyPresetsPanel({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <button
                   type="button"
                   disabled={selectedIds.length === 0 || loadingIds.length > 0}
                   onClick={handleLoadSelected}
-                  className="inline-flex items-center gap-1 rounded-lg border-2 px-3 py-1.5 font-black uppercase transition disabled:opacity-40"
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border-2 px-3 py-2 font-black uppercase transition disabled:opacity-40 sm:flex-initial sm:py-1.5"
                   style={{
                     backgroundColor: "#000000",
                     borderColor: "var(--ui-accent)",
@@ -549,7 +549,7 @@ export default function SurveyPresetsPanel({
                   type="button"
                   disabled={loadingIds.length > 0 || visibleUnloaded.length === 0}
                   onClick={handleLoadGroup}
-                  className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black uppercase text-black transition hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-2 font-black uppercase text-black transition hover:opacity-90 disabled:opacity-40 sm:flex-initial sm:py-1.5"
                   style={{ backgroundColor: "var(--ui-accent)" }}
                 >
                   {loadingIds.length > 0 ? (
@@ -575,7 +575,7 @@ export default function SurveyPresetsPanel({
                 return (
                   <div
                     key={v.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition sm:flex-nowrap"
                     style={{
                       backgroundColor: "var(--ui-surface)",
                       borderColor: loaded

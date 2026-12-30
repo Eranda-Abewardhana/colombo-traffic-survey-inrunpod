@@ -6,12 +6,14 @@ import {
   Download,
   FastForward,
   History,
+  Loader2,
   Maximize2,
   Pause,
   Play,
   Rewind,
   Square,
   Trash2,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
@@ -19,6 +21,7 @@ import {
   buildMediaUrl,
   deleteHistoryRecord,
   fetchHistoryDetail,
+  uploadHistoryBackupZip,
 } from "@/lib/api";
 import { CANONICAL_CATEGORIES } from "@/lib/defaults";
 import {
@@ -73,6 +76,8 @@ export default function HistoryPanel({
 }: HistoryPanelProps) {
   const [activeReplay, setActiveReplay] = useState<HistoryRecord | null>(null);
   const [loadingReplay, setLoadingReplay] = useState(false);
+  const [restoringZip, setRestoringZip] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   // Replay Video State
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -247,43 +252,106 @@ export default function HistoryPanel({
     }
   };
 
+  const handleRestoreZip = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setRestoringZip(true);
+    try {
+      const res = await uploadHistoryBackupZip(config.backendUrl, config.authPinOrToken, file);
+      onToast(
+        `Restored ${res.restored_files} backup file(s) — ${res.history_count} History run(s) active!`
+      );
+      onRefreshHistory();
+    } catch (err: unknown) {
+      onToast(err instanceof Error ? err.message : "Failed to restore History backup ZIP");
+    } finally {
+      setRestoringZip(false);
+    }
+  };
+
   const visibleCats = config.categoryOrder.filter(
     (c) => !config.hiddenCategories.includes(c)
   );
+  const backupZipUrl = buildMediaUrl(config.backendUrl, "/api/download_all.zip?include_previews=false");
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header Banner */}
       <div
-        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4"
+        className="flex flex-col justify-between gap-3 rounded-2xl border-2 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:p-4"
         style={{
           backgroundColor: "var(--ui-surface)",
           borderColor: "var(--ui-accent)",
         }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3 sm:items-center">
           <div
-            className="flex h-10 w-10 items-center justify-center rounded-xl font-black text-black"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-black text-black sm:h-10 sm:w-10"
             style={{ backgroundColor: "var(--ui-accent)" }}
           >
-            <History className="h-5 w-5 stroke-[2.5]" />
+            <History className="h-4 w-4 stroke-[2.5] sm:h-5 sm:w-5" />
           </div>
-          <div>
-            <h2 className="text-base font-black uppercase tracking-wide">
-              Processed Video History & Zero-Delay Replay
+          <div className="min-w-0">
+            <h2 className="text-sm font-black uppercase tracking-wide sm:text-base">
+              Processed Video History &amp; Zero-Delay Replay
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              Every finished video is stored with its full annotated MP4, Final Count Summary, and 60fps moment-by-moment playback counter.
+              Preserved automatically across CI/CD runs — plus 1-click Backup &amp; Restore ZIP for archiving across Pods.
             </p>
           </div>
         </div>
 
-        <span
-          className="rounded-lg px-3 py-1.5 font-mono text-xs font-black text-black"
-          style={{ backgroundColor: "var(--ui-accent)" }}
-        >
-          {items.length} Saved Run{items.length === 1 ? "" : "s"}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <a
+            href={backupZipUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 font-bold transition hover:border-[#FFD600] sm:flex-initial sm:py-1.5"
+            style={{
+              backgroundColor: "var(--ui-surface-alt)",
+              borderColor: "var(--ui-border)",
+            }}
+            title="Download portable History & O-D CSV backup ZIP"
+          >
+            <Download className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} />
+            Backup ZIP
+          </a>
+
+          <input
+            ref={restoreInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            onChange={handleRestoreZip}
+          />
+          <button
+            type="button"
+            disabled={restoringZip}
+            onClick={() => restoreInputRef.current?.click()}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border-2 px-2.5 py-2 font-black transition hover:opacity-90 disabled:opacity-50 sm:flex-initial sm:py-1.5"
+            style={{
+              backgroundColor: "#000000",
+              borderColor: "var(--ui-accent)",
+              color: "var(--ui-accent)",
+            }}
+            title="Restore previously downloaded History Backup ZIP onto this Pod"
+          >
+            {restoringZip ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            {restoringZip ? "Restoring..." : "Restore ZIP"}
+          </button>
+
+          <span
+            className="rounded-lg px-3 py-2 font-mono text-xs font-black text-black sm:py-1.5"
+            style={{ backgroundColor: "var(--ui-accent)" }}
+          >
+            {items.length} Saved Run{items.length === 1 ? "" : "s"}
+          </span>
+        </div>
       </div>
 
       {/* Empty State */}
@@ -346,8 +414,23 @@ export default function HistoryPanel({
                   {/* Final Count Summary & Actions */}
                   <div className="flex flex-col justify-between gap-3 p-4 sm:col-span-7">
                     <div>
+                      {(item.place_code || item.camera_id) && (
+                        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                          {item.camera_id && (
+                            <span className="rounded bg-[#FFD600] px-1.5 py-0.5 font-mono text-[10px] font-black text-black">
+                              {item.camera_id}
+                            </span>
+                          )}
+                          {item.place_code && (
+                            <span className="rounded border border-[#FFD600] bg-black px-1.5 py-0.5 font-mono text-[10px] font-black text-[#FFD600]">
+                              {item.place_code}
+                              {item.place_name ? ` · ${item.place_name}` : ""}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="truncate text-sm font-black" title={item.name}>
+                        <h3 className="break-all text-xs font-black sm:truncate sm:text-sm" title={item.name}>
                           {item.name}
                         </h3>
                         <button
@@ -437,11 +520,11 @@ export default function HistoryPanel({
                       <button
                         disabled={!item.has_video || loadingReplay}
                         onClick={() => openReplay(item.id)}
-                        className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-black text-black shadow transition hover:opacity-90 disabled:opacity-40"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 font-black text-black shadow transition hover:opacity-90 disabled:opacity-40 sm:w-auto"
                         style={{ backgroundColor: "var(--ui-accent)" }}
                       >
                         <Play className="h-3.5 w-3.5 fill-black" />
-                        Play & Watch Moment Count
+                        Play &amp; Watch Moment Count
                       </button>
 
                       <div className="flex flex-wrap items-center gap-1">
@@ -477,29 +560,29 @@ export default function HistoryPanel({
 
       {/* ==================== Interactive Synchronized Replay Studio Modal ==================== */}
       {activeReplay && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-3 backdrop-blur-sm sm:p-5">
-          <div className="flex max-h-[96vh] w-full max-w-[1560px] flex-col overflow-hidden rounded-2xl border-2 border-[#FFD600] bg-[#080808] text-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-1.5 backdrop-blur-sm sm:p-5">
+          <div className="flex max-h-[98dvh] w-full max-w-[1560px] flex-col overflow-hidden rounded-2xl border-2 border-[#FFD600] bg-[#080808] text-white shadow-2xl sm:max-h-[96vh]">
             {/* Modal Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex items-center gap-1 rounded bg-[#FFD600] px-2.5 py-1 text-[11px] font-black uppercase text-black">
-                  <Zap className="h-3.5 w-3.5 fill-black" /> 0ms Frame-Synced Replay
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-neutral-800 px-3 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5">
+              <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center sm:gap-2.5">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#FFD600] px-2 py-0.5 text-[10px] font-black uppercase text-black sm:px-2.5 sm:py-1 sm:text-[11px]">
+                  <Zap className="h-3 w-3 fill-black sm:h-3.5 sm:w-3.5" /> 0ms Sync
                 </span>
-                <div>
-                  <h3 className="text-sm font-black sm:text-base">{activeReplay.name}</h3>
-                  <p className="text-[11px] text-neutral-400">
+                <div className="min-w-0">
+                  <h3 className="break-all text-xs font-black sm:truncate sm:text-base">{activeReplay.name}</h3>
+                  <p className="hidden text-[11px] text-neutral-400 sm:block">
                     Mode: <b className="text-[#FFD600]">{activeReplay.count_mode.toUpperCase()}</b> ·{" "}
                     {activeReplay.event_count} vehicle crossings indexed · Scrub or change speed up to 4× with zero counting delay
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <button
                   onClick={() => handleDelete(activeReplay)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 px-3 py-1.5 text-xs font-bold text-white hover:border-[#FFD600] hover:text-[#FFD600]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 px-2.5 py-1.5 text-xs font-bold text-white hover:border-[#FFD600] hover:text-[#FFD600] sm:px-3"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete History
+                  <Trash2 className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Delete History</span>
                 </button>
                 <button
                   onClick={() => setActiveReplay(null)}
@@ -511,7 +594,7 @@ export default function HistoryPanel({
             </div>
 
             {/* Main Replay Body: Left = Video Player & Transport Controls, Right = Moment Counter + Final Count Summary */}
-            <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-12">
+            <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-2.5 sm:gap-4 sm:p-4 lg:grid-cols-12">
               {/* Left 7 cols: Smooth HTML5 Range Video Player */}
               <div className="flex flex-col gap-3 lg:col-span-7">
                 <div
@@ -734,7 +817,7 @@ export default function HistoryPanel({
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-xs">
+                    <table className="w-full min-w-[420px] border-collapse whitespace-nowrap text-xs">
                       <thead>
                         <tr className="border-b border-neutral-800 text-[#FFD600]">
                           <th className="py-1.5 text-left">Category</th>

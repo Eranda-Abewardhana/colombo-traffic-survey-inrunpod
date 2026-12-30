@@ -361,6 +361,29 @@ export async function deleteHistoryRecord(
   }
 }
 
+export async function uploadHistoryBackupZip(
+  backendUrl: string,
+  authPinOrToken: string,
+  zipFile: File
+): Promise<{ restored_files: number; history_count: number }> {
+  const hdrs: Record<string, string> = { "Content-Type": "application/zip" };
+  const val = authPinOrToken.trim();
+  if (val) {
+    hdrs["Authorization"] = `Bearer ${val}`;
+    hdrs["X-Dashboard-Pin"] = val;
+  }
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/backup/restore-zip`, {
+    method: "POST",
+    headers: hdrs,
+    body: zipFile,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Restore failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function fetchAtomicLivePacket(
   backendUrl: string,
   videoNo: number

@@ -16,8 +16,11 @@ _C18_INBOUND = "down"
 _C36_LINE = [[0.025, 0.720], [0.555, 0.895]]
 _C36_INBOUND = "up"
 
-_C2_LINE = [[0.105, 0.565], [0.145, 0.985]]
+_C2_LINE = [[0.120, 0.712], [0.195, 0.998]]
 _C2_INBOUND = "right"
+
+_C2_DEC12_LINE = [[0.130, 0.525], [0.390, 0.535]]
+_C2_DEC12_INBOUND = "down"
 
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
@@ -51,6 +54,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "outside"},
         "entry_only_arms": [],
+        "exit_only_arms": [],
         "od_movements": {
             "A->B": {"id": "M1", "type": "internal"},
             "A->C": {"id": "M2", "type": "outbound"},
@@ -74,6 +78,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         # A, B, E are inside study area; C, D are outside cordon roads. A and C are one-way into junction.
         "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "outside", "E": "inside"},
         "entry_only_arms": ["A", "C"],
+        "exit_only_arms": [],
         "od_movements": {
             "A->B": {"id": "M1", "type": "internal"},
             "A->D": {"id": "M2", "type": "outbound"},
@@ -99,6 +104,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "inside", "B": "inside", "C": "outside", "D": "inside"},
         "entry_only_arms": ["A"],
+        "exit_only_arms": ["C"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "outbound"},
             "A->D": {"id": "M2", "type": "internal"},
@@ -117,6 +123,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "outside", "B": "inside", "C": "inside"},
         "entry_only_arms": ["A"],
+        "exit_only_arms": ["C"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "inbound"},
             "A->B": {"id": "M2", "type": "inbound"},
@@ -132,6 +139,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "inside", "B": "inside", "C": "outside"},
         "entry_only_arms": ["A"],
+        "exit_only_arms": ["C"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "outbound"},
             "A->B": {"id": "M2", "type": "internal"},
@@ -148,6 +156,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "inside", "B": "outside", "C": "inside", "D": "inside"},
         "entry_only_arms": ["B"],
+        "exit_only_arms": ["D"],
         "od_movements": {
             "A->C": {"id": "M1", "type": "internal"},
             "A->D": {"id": "M2", "type": "internal"},
@@ -167,6 +176,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         },
         "arm_zones": {"A": "inside", "B": "outside", "C": "inside"},
         "entry_only_arms": ["A"],
+        "exit_only_arms": ["B", "C"],
         "od_movements": {
             "A->B": {"id": "M1", "type": "outbound"},
             "A->C": {"id": "M2", "type": "internal"},
@@ -221,11 +231,23 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
     ],
     "C2": [
-        {"arm": "A", "line": [[0.725, 0.670], [0.775, 0.985]], "label": _C11_ARM_LABELS["A"]},
-        {"arm": "B", "line": [[0.105, 0.565], [0.145, 0.985]], "label": _C11_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.140, 0.545], [0.685, 0.650]], "label": _C11_ARM_LABELS["C"]},
+        {"arm": "A", "line": [[0.680, 0.675], [0.745, 0.998]], "label": _C11_ARM_LABELS["A"]},
+        {"arm": "B", "line": [[0.120, 0.712], [0.195, 0.998]], "label": _C11_ARM_LABELS["B"]},
+        {"arm": "C", "line": [[0.255, 0.575], [0.620, 0.585]], "label": _C11_ARM_LABELS["C"]},
     ],
 }
+
+_C2_DEC12_LINE_INFO: Dict[str, Any] = {
+    "line": _C2_DEC12_LINE,
+    "inbound": _C2_DEC12_INBOUND,
+    "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+}
+
+_C2_DEC12_GATES: List[Dict[str, Any]] = [
+    {"arm": "A", "line": [[0.350, 0.685], [0.965, 0.730]], "label": "Approach (Entry)"},
+    {"arm": "B", "line": [[0.130, 0.525], [0.390, 0.535]], "label": "York St Exit (Outbound)"},
+    {"arm": "C", "line": [[0.680, 0.435], [0.730, 0.528]], "label": "Roundabout Branch (Internal)"},
+]
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C4-C11).
 SURVEY_PLACES: List[Dict[str, Any]] = [
@@ -380,6 +402,8 @@ for _place in SURVEY_PLACES:
     _place["arms"] = _od.get("arms", ["A", "B", "C", "D", "E"])
     _place["arm_labels"] = _od.get("arm_labels", {})
     _place["arm_zones"] = _od.get("arm_zones", {})
+    _place["entry_only_arms"] = _od.get("entry_only_arms", [])
+    _place["exit_only_arms"] = _od.get("exit_only_arms", [])
     _place["od_movements"] = _od.get("od_movements", {})
     PLACE_BY_CODE[_place["place_code"]] = _place
     for _cam in _place["camera_ids"]:
@@ -391,7 +415,7 @@ def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Opt
     Maps (place_code, origin_arm, dest_arm) -> {'id': 'M6', 'type': 'inbound'|'outbound'|'internal'|'external'}.
     Uses exact survey diagram movement IDs first, then applies the universal Colombo study-area cordon rule
     (outside->inside = inbound, inside->outside = outbound, inside->inside = internal, outside->outside = external)
-    while rejecting exits into one-way entry-only arms.
+    while rejecting origins from one-way exit-only arms and exits into one-way entry-only arms.
     """
     spec = PLACE_OD_SPECS.get((place_code or "").upper())
     if not spec:
@@ -400,18 +424,120 @@ def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Opt
     d_arm = dest_arm.upper().strip()
     if not o_arm or not d_arm or o_arm == d_arm:
         return None
+    if o_arm in (spec.get("exit_only_arms") or []):
+        return None
+    if d_arm in (spec.get("entry_only_arms") or []):
+        return None
     key = f"{o_arm}->{d_arm}"
     exact = spec["od_movements"].get(key)
     if exact:
         return exact
-    if d_arm in (spec.get("entry_only_arms") or []):
-        return None
     zones = spec.get("arm_zones") or {}
     if o_arm in zones and d_arm in zones:
         mtype = ZONE_PAIR_TO_TYPE.get((zones[o_arm], zones[d_arm]))
         if mtype:
             return {"id": f"{o_arm}->{d_arm}", "type": mtype}
     return None
+
+
+def describe_arm_role(place_code: str, arm: str) -> Dict[str, str]:
+    """
+    Returns diagram-accurate visual metadata for an O-D arm gate:
+      - role_tag: e.g. 'ENTRY', 'OUTBOUND M1', 'INTERNAL M2', 'INBOUND ENTRY'
+      - movement_type: 'inbound' | 'outbound' | 'internal' | 'external' | 'entry' | 'mixed'
+      - color_hex: hex color matching the survey diagram legend
+      - arrow_dir: 'inward' | 'outward' | 'both'
+    """
+    a_up = (arm or "").upper().strip()
+    spec = PLACE_OD_SPECS.get((place_code or "").upper())
+    if not spec or not a_up:
+        return {
+            "role_tag": "",
+            "movement_type": "mixed",
+            "color_hex": "#FFD600",
+            "arrow_dir": "inward",
+        }
+
+    entry_only = a_up in (spec.get("entry_only_arms") or [])
+    exit_only = a_up in (spec.get("exit_only_arms") or [])
+    od_mvs: Dict[str, Dict[str, str]] = spec.get("od_movements") or {}
+
+    exits_here: List[Dict[str, str]] = []
+    enters_here: List[Dict[str, str]] = []
+    for pair, mv in od_mvs.items():
+        if "->" not in pair:
+            continue
+        o_a, d_a = pair.split("->", 1)
+        if d_a.strip().upper() == a_up:
+            exits_here.append(mv)
+        if o_a.strip().upper() == a_up:
+            enters_here.append(mv)
+
+    if exit_only or (exits_here and not enters_here and not entry_only):
+        types_ord = list(dict.fromkeys(m["type"] for m in exits_here))
+        ids_str = "/".join(m["id"] for m in exits_here[:3])
+        if len(types_ord) == 1:
+            mtype = types_ord[0]
+            return {
+                "role_tag": f"{mtype.upper()} {ids_str}".strip(),
+                "movement_type": mtype,
+                "color_hex": MOVEMENT_COLORS.get(mtype, "#FFD600"),
+                "arrow_dir": "outward",
+            }
+        primary = types_ord[0] if types_ord else "inbound"
+        short_map = {"inbound": "IN", "outbound": "OUT", "internal": "INT", "external": "EXT"}
+        combo = "/".join(f"{m['id']}({short_map.get(m['type'], m['type'][:3].upper())})" for m in exits_here[:3])
+        return {
+            "role_tag": f"EXIT {combo}".strip(),
+            "movement_type": primary,
+            "color_hex": MOVEMENT_COLORS.get(primary, "#FFD600"),
+            "arrow_dir": "outward",
+        }
+
+    if entry_only or (enters_here and not exits_here):
+        enter_types = list(dict.fromkeys(m["type"] for m in enters_here))
+        if len(enter_types) == 1 and enter_types[0] == "inbound":
+            return {
+                "role_tag": "INBOUND ENTRY",
+                "movement_type": "inbound",
+                "color_hex": MOVEMENT_COLORS["inbound"],
+                "arrow_dir": "inward",
+            }
+        return {
+            "role_tag": "ENTRY",
+            "movement_type": "entry",
+            "color_hex": "#FFD600",
+            "arrow_dir": "inward",
+        }
+
+    # Two-way arm (vehicles both enter from and exit into this road)
+    exit_types = list(dict.fromkeys(m["type"] for m in exits_here))
+    if len(exits_here) == 1 and len(enters_here) == 1:
+        ex_m, en_m = exits_here[0], enters_here[0]
+        short_map = {"inbound": "IN", "outbound": "OUT", "internal": "INT", "external": "EXT"}
+        p_type = ex_m["type"]
+        return {
+            "role_tag": f"{short_map.get(ex_m['type'], 'EX')} {ex_m['id']} / {short_map.get(en_m['type'], 'EN')} {en_m['id']}",
+            "movement_type": p_type,
+            "color_hex": MOVEMENT_COLORS.get(p_type, "#3B82F6"),
+            "arrow_dir": "both",
+        }
+    zone = (spec.get("arm_zones") or {}).get(a_up, "")
+    if zone == "outside":
+        return {
+            "role_tag": "IN/OUT CORDON",
+            "movement_type": "outbound",
+            "color_hex": MOVEMENT_COLORS["outbound"],
+            "arrow_dir": "both",
+        }
+    fallback_type = exit_types[0] if len(exit_types) == 1 else "mixed"
+    arm_palette = {"A": "#38BDF8", "B": "#22C55E", "C": "#FFD600", "D": "#F97316", "E": "#A855F7"}
+    return {
+        "role_tag": "2-WAY",
+        "movement_type": fallback_type,
+        "color_hex": MOVEMENT_COLORS.get(fallback_type, arm_palette.get(a_up, "#FFD600")),
+        "arrow_dir": "both",
+    }
 
 DEFAULT_FOLDERS: List[Dict[str, Any]] = [
     {
@@ -456,10 +582,10 @@ def _make_video(
     place = PLACE_BY_CODE[place_code]
     h1 = f"{hour_start:02d}"
     h2 = f"{hour_start + 1:02d}"
-    # Note: On 2026-12-12 DVR C2 recorded Colombo Fort; on 2026-12-17 DVR C2 recorded Place C11 (Sea St / St Paul's Mw).
+    # Note: On 2026-12-12 DVR C2 recorded Colombo Fort (York St roundabout); on 2026-12-17 DVR C2 recorded Place C11 (Sea St / St Paul's Mw).
     is_c2_fort_dec12 = camera_id.upper() == "C2" and date == "2026-12-12"
-    cam_line = None if is_c2_fort_dec12 else CAMERA_DEFAULT_LINES.get(camera_id.upper())
-    cam_gates = None if is_c2_fort_dec12 else CAMERA_DEFAULT_GATES.get(camera_id.upper())
+    cam_line = _C2_DEC12_LINE_INFO if is_c2_fort_dec12 else CAMERA_DEFAULT_LINES.get(camera_id.upper())
+    cam_gates = _C2_DEC12_GATES if is_c2_fort_dec12 else CAMERA_DEFAULT_GATES.get(camera_id.upper())
     return {
         "id": f"{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
         "place_code": place_code,
@@ -620,7 +746,7 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
         return None
     cam_id = detect_camera_id(name_or_url)
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
-        return None
+        return dict(_C2_DEC12_LINE_INFO)
     if cam_id and cam_id in CAMERA_DEFAULT_LINES:
         return CAMERA_DEFAULT_LINES[cam_id]
     return None
@@ -634,7 +760,7 @@ def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
         return [dict(g, line=[list(p) for p in g["line"]]) for g in raw_g]
     cam_id = detect_camera_id(name_or_url)
     if cam_id == "C2" and "2026-12-12" in (name_or_url or ""):
-        return []
+        return [dict(g, line=[list(p) for p in g["line"]]) for g in _C2_DEC12_GATES]
     if cam_id and cam_id in CAMERA_DEFAULT_GATES:
         return [dict(g, line=[list(p) for p in g["line"]]) for g in CAMERA_DEFAULT_GATES[cam_id]]
     return []

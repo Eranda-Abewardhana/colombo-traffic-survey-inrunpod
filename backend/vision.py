@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import re
 import threading
 from collections import Counter
 from pathlib import Path
@@ -18,6 +21,7 @@ from ultralytics import YOLO
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
 from .log_manager import LOG
+from .survey_presets import PLACE_BY_CODE, describe_arm_role, detect_camera_id, detect_place_from_name
 
 FREIGHT_PROMPTS = [
     "a photo of a lorry carrying goods",
@@ -199,12 +203,24 @@ _OD_BGR_COLORS: Dict[str, Tuple[int, int, int]] = {
 }
 
 
+def _hex_to_bgr(hex_col: str, fallback: Tuple[int, int, int] = (0, 214, 255)) -> Tuple[int, int, int]:
+    h = (hex_col or "").strip().lstrip("#")
+    if len(h) == 6:
+        try:
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return (b, g, r)
+        except ValueError:
+            pass
+    return fallback
+
+
 def draw_gates(
     img: np.ndarray,
     gate_polys: List[Tuple[str, np.ndarray, str]],
     gate_center: Optional[np.ndarray] = None,
+    place_code: str = "",
 ) -> None:
-    """Draws color-coded Arm Gate lines (A/B/C/D/E) with junction-inward pointers for O-D movement tracking."""
+    """Draws diagram-matched Arm Gate lines (A/B/C/D/E) with Outbound/Internal/Inbound role labels & directional arrows."""
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     black_bgr = (10, 10, 10)
@@ -214,11 +230,18 @@ def draw_gates(
         else (np.mean([p.mean(axis=0) for _, p, _ in gate_polys], axis=0) if gate_polys else np.array([W / 2.0, H / 2.0]))
     )
     for arm, P, label in gate_polys:
-        col = _ARM_BGR_COLORS.get(arm.upper(), (0, 214, 255))
+        role = describe_arm_role(place_code, arm) if place_code else {}
+        role_tag = role.get("role_tag", "")
+        arrow_dir = role.get("arrow_dir", "inward")
+        col = (
+            _hex_to_bgr(role["color_hex"])
+            if role.get("color_hex") and role_tag
+            else _ARM_BGR_COLORS.get(arm.upper(), (0, 214, 255))
+        )
         pts = P.astype(np.int32)
-        cv2.polylines(img, [pts], False, black_bgr, max(4, round(5.2 * z)), cv2.LINE_AA)
-        cv2.polylines(img, [pts], False, col, max(2, round(3.0 * z)), cv2.LINE_AA)
-        rad = max(5, round(5.5 * z))
+        cv2.polylines(img, [pts], False, black_bgr, max(4, round(5.4 * z)), cv2.LINE_AA)
+        cv2.polylines(img, [pts], False, col, max(2, round(3.2 * z)), cv2.LINE_AA)
+        rad = max(5, round(5.8 * z))
         for px, py in pts:
             cv2.circle(img, (int(px), int(py)), rad + 2, black_bgr, -1, cv2.LINE_AA)
             cv2.circle(img, (int(px), int(py)), rad, col, -1, cv2.LINE_AA)
@@ -232,22 +255,33 @@ def draw_gates(
         vec = center - mid_f
         v_norm = float(np.hypot(vec[0], vec[1]))
         if v_norm > 4.0:
-            tip_f = mid_f + (vec / v_norm) * (H * 0.045)
+            unit_in = vec / v_norm
+            arrow_len = H * (0.042 if arrow_dir == "both" else 0.048)
             m_i = (int(round(mid_f[0])), int(round(mid_f[1])))
-            t_i = (int(round(tip_f[0])), int(round(tip_f[1])))
-            cv2.arrowedLine(img, m_i, t_i, black_bgr, max(3, round(4.2 * z)), cv2.LINE_AA, tipLength=0.32)
-            cv2.arrowedLine(img, m_i, t_i, col, max(2, round(2.4 * z)), cv2.LINE_AA, tipLength=0.32)
+            dirs = [1.0, -1.0] if arrow_dir == "both" else ([-1.0] if arrow_dir == "outward" else [1.0])
+            for sgn in dirs:
+                tip_f = mid_f + sgn * unit_in * arrow_len
+                t_i = (
+                    int(np.clip(round(tip_f[0]), 6, W - 7)),
+                    int(np.clip(round(tip_f[1]), 6, H - 7)),
+                )
+                cv2.arrowedLine(img, m_i, t_i, black_bgr, max(3, round(4.4 * z)), cv2.LINE_AA, tipLength=0.32)
+                cv2.arrowedLine(img, m_i, t_i, col, max(2, round(2.5 * z)), cv2.LINE_AA, tipLength=0.32)
 
         mid = mid_f.astype(int)
-        short_lbl = label.split("(")[0].strip()[:16] if label else ""
-        tag = f"GATE {arm.upper()}" + (f" · {short_lbl}" if short_lbl else "")
-        fs = 0.50 * z
+        short_lbl = label.split("(")[0].strip()[:18] if label else ""
+        tag = f"GATE {arm.upper()}"
+        if role_tag:
+            tag += f": {role_tag}"
+        if short_lbl:
+            tag += f" ({short_lbl})"
+        fs = 0.48 * z
         ft = max(1, round(1.5 * z))
         (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
         tx = int(np.clip(mid[0] - tw / 2, 6, W - tw - 10))
-        ty = int(np.clip(mid[1] - 10, th + 6, H - 8))
-        cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), black_bgr, -1)
-        cv2.rectangle(img, (tx - 5, ty - th - 5), (tx + tw + 5, ty + 5), col, 1)
+        ty = int(np.clip(mid[1] - int(12 * z), th + 8, H - 10))
+        cv2.rectangle(img, (tx - 6, ty - th - 6), (tx + tw + 6, ty + 6), black_bgr, -1)
+        cv2.rectangle(img, (tx - 6, ty - th - 6), (tx + tw + 6, ty + 6), col, max(1, round(1.4 * z)))
         cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
 
 
@@ -983,13 +1017,54 @@ class ClipVanFreightVerifier:
         return float(p[:, : len(FREIGHT_PROMPTS)].sum(-1).mean())
 
 
-# ==================== 15-Minute Tables & Text Formatting ====================
+# ==================== 15-Minute Tables, CSV Block Matrix & Text Formatting ====================
+
+def resolve_video_identity(cfg: Optional[Dict[str, Any]]) -> Tuple[str, str, str, str, str]:
+    """Returns (camera_id, place_code, place_name, place_display, video_file) for any job, history entry, or table row."""
+    cfg = cfg or {}
+    vid_file = str(cfg.get("name") or cfg.get("file") or "").strip()
+    src_url = str(cfg.get("url") or cfg.get("source_url") or "").strip()
+    cam_id = str(cfg.get("camera_id") or "").strip()
+    if not cam_id:
+        cam_id = detect_camera_id(vid_file) or detect_camera_id(src_url) or ""
+    if not cam_id and vid_file:
+        m_cam = re.match(r"^([A-Za-z]+\d+)", vid_file)
+        if m_cam:
+            cam_id = m_cam.group(1).upper()
+
+    p_code = str(cfg.get("place_code") or "").strip().upper()
+    place = PLACE_BY_CODE.get(p_code) or detect_place_from_name(vid_file) or detect_place_from_name(src_url)
+    if not p_code and place:
+        p_code = str(place.get("place_code") or "").strip()
+    p_name = str(cfg.get("place_name") or (place.get("name") if place else "") or "").strip()
+
+    if p_code and p_name and not p_name.upper().startswith(p_code.upper()):
+        place_display = f"{p_code} - {p_name}"
+    else:
+        place_display = p_name or p_code
+    return cam_id, p_code, p_name, place_display, vid_file
+
+
+def _identity_from_table_or_cfg(table: pd.DataFrame, cfg: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str, str, str]:
+    merged: Dict[str, Any] = {}
+    if not table.empty:
+        first_row = table.iloc[0]
+        for k in ("camera_id", "place_code", "place_name", "file"):
+            if k in table.columns and pd.notna(first_row[k]) and str(first_row[k]).strip():
+                merged[k] = str(first_row[k]).strip()
+    if cfg:
+        for k, v in cfg.items():
+            if v is not None and str(v).strip():
+                merged[k] = v
+    return resolve_video_identity(merged)
+
 
 def interval_table(
     rows: List[Dict[str, Any]], cfg: Dict[str, Any], start_s: float, end_s: float, settings: Settings
 ) -> pd.DataFrame:
     step = settings.interval_min * 60
     _, _, _, dir_label, _ = settings.direction_Info()
+    cam_id, p_code, p_name, _, vid_file = resolve_video_identity(cfg)
     k0 = int(start_s // step)
     k1 = max(k0, int(max(start_s, end_s - 1) // step))
     counts: Counter = Counter()
@@ -1015,6 +1090,10 @@ def interval_table(
         b = max(a, end_s) if k == k1 else (k + 1) * step
         for d in included_dirs:
             row: Dict[str, Any] = {
+                "camera_id": cam_id,
+                "place_code": p_code,
+                "place_name": p_name,
+                "file": vid_file,
                 "date": cfg.get("date", ""),
                 "from": clock(a, cfg.get("start_time")),
                 "to": clock(b, cfg.get("start_time")),
@@ -1028,39 +1107,145 @@ def interval_table(
     return pd.DataFrame(table)
 
 
-def as_text(table: pd.DataFrame, settings: Settings) -> str:
+def _fmt_cell_val(c: str, val: Any) -> Any:
+    if c == "CO2_kg":
+        return round(float(val or 0.0), 2)
+    return int(round(float(val or 0)))
+
+
+def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]] = None) -> str:
+    if table.empty:
+        return ""
     to_in, to_out, txt_heads, _, _ = settings.direction_Info()
-    has_od = (not table.empty) and any(d in ("INTERNAL", "EXTERNAL") for d in table["direction"].unique())
+    cam_id, _, _, place_disp, vid_file = _identity_from_table_or_cfg(table, cfg)
+    meta_parts = []
+    if cam_id:
+        meta_parts.append(f"Camera ID: {cam_id}")
+    if place_disp:
+        meta_parts.append(f"Place: {place_disp}")
+    meta_suffix = ("  |  " + "  |  ".join(meta_parts)) if meta_parts else ""
+
     blocks: List[str] = []
+    if cam_id or place_disp or vid_file:
+        top_parts = list(meta_parts)
+        if vid_file:
+            top_parts.append(f"Video: {vid_file}")
+        blocks.append("  |  ".join(top_parts))
+
+    row_keys = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 and "CO2_kg" in table.columns else [])
     for (date, start, end), g in table.groupby(["date", "from", "to"], sort=False):
         g = g.set_index("direction")
-        if has_od:
-            lines = [
-                f"{date} {start} to {end}".strip(),
-                f"{'':<13}{txt_heads[0]:>13}{txt_heads[1]:>13}{'Internal':>12}{'External':>12}{'Total':>9}",
-            ]
-            for c in COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else []):
-                v_in = g.at[to_in, c] if to_in in g.index else 0
-                v_out = g.at[to_out, c] if to_out in g.index else 0
-                v_int = g.at["INTERNAL", c] if "INTERNAL" in g.index else 0
-                v_ext = g.at["EXTERNAL", c] if "EXTERNAL" in g.index else 0
-                tot = round(v_in + v_out + v_int + v_ext, 2)
-                lines.append(
-                    f"{settings.display_label.get(c, c):<13}{v_in:>13}{v_out:>13}{v_int:>12}{v_ext:>12}{tot:>9}"
-                )
-        else:
-            lines = [
-                f"{date} {start} to {end}".strip(),
-                f"{'':<13}{txt_heads[0]:>16}{txt_heads[1]:>16}{'Total':>9}",
-            ]
-            for c in COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else []):
-                a = g.at[to_in, c] if to_in in g.index else 0
-                b = g.at[to_out, c] if to_out in g.index else 0
-                lines.append(f"{settings.display_label.get(c, c):<13}{a:>16}{b:>16}{round(a + b, 2):>9}")
+        lines = [
+            f"{date} {start} to {end}".strip() + meta_suffix,
+            f"{'':<13}{txt_heads[0]:>13}{txt_heads[1]:>13}{'Internal':>12}{'External':>12}{'Total':>9}",
+        ]
+        for c in row_keys:
+            v_in = _fmt_cell_val(c, g.at[to_in, c] if to_in in g.index else 0)
+            v_out = _fmt_cell_val(c, g.at[to_out, c] if to_out in g.index else 0)
+            v_int = _fmt_cell_val(c, g.at["INTERNAL", c] if "INTERNAL" in g.index else 0)
+            v_ext = _fmt_cell_val(c, g.at["EXTERNAL", c] if "EXTERNAL" in g.index else 0)
+            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
+            lines.append(
+                f"{settings.display_label.get(c, c):<13}{v_in:>13}{v_out:>13}{v_int:>12}{v_ext:>12}{tot:>9}"
+            )
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 
-def save_counts(table: pd.DataFrame, tag: str, settings: Settings) -> None:
-    table.to_csv(settings.work_dir / f"counts_{tag}.csv", index=False)
-    (settings.work_dir / f"counts_{tag}.txt").write_text(as_text(table, settings) + "\n", encoding="utf-8")
+def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Formats 15-minute counts as clean Excel-ready interval matrix blocks matching the survey layout:
+      - Camera ID & Place Name header + per-interval metadata
+      - Columns: [, INBOUND, OUTBOUND, Internal, External, Total]
+      - Rows: Van, Car, Bus, Motorbike, Freight, Three wheel, Total
+    """
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    to_in, to_out, txt_heads, _, _ = settings.direction_Info()
+    cam_id, _, _, place_disp, vid_file = _identity_from_table_or_cfg(table, cfg)
+
+    writer.writerow(
+        [
+            "Camera ID",
+            cam_id or "-",
+            "Place",
+            place_disp or "-",
+            "Video File",
+            vid_file or "-",
+        ]
+    )
+    writer.writerow([])
+
+    if table.empty:
+        return buf.getvalue()
+
+    row_keys = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 and "CO2_kg" in table.columns else [])
+    grouped = list(table.groupby(["date", "from", "to"], sort=False))
+
+    for idx, ((date, start, end), g) in enumerate(grouped):
+        g_idx = g.set_index("direction")
+        span_str = f"{date} {start} to {end}".strip()
+        writer.writerow(
+            [
+                span_str,
+                f"Camera ID: {cam_id}" if cam_id else "",
+                f"Place: {place_disp}" if place_disp else "",
+                "",
+                "",
+                "",
+            ]
+        )
+        writer.writerow(["", txt_heads[0], txt_heads[1], "Internal", "External", "Total"])
+        for c in row_keys:
+            v_in = _fmt_cell_val(c, g_idx.at[to_in, c] if to_in in g_idx.index else 0)
+            v_out = _fmt_cell_val(c, g_idx.at[to_out, c] if to_out in g_idx.index else 0)
+            v_int = _fmt_cell_val(c, g_idx.at["INTERNAL", c] if "INTERNAL" in g_idx.index else 0)
+            v_ext = _fmt_cell_val(c, g_idx.at["EXTERNAL", c] if "EXTERNAL" in g_idx.index else 0)
+            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
+            writer.writerow([settings.display_label.get(c, c), v_in, v_out, v_int, v_ext, tot])
+        if idx < len(grouped) - 1:
+            writer.writerow([])
+
+    # Append Full-Video Total block when multiple 15-minute intervals exist
+    if len(grouped) > 1:
+        first_date, first_start, _ = grouped[0][0]
+        _, _, last_end = grouped[-1][0]
+        by_dir = table.groupby("direction", sort=False)[row_keys].sum()
+        writer.writerow([])
+        writer.writerow(
+            [
+                f"{first_date} {first_start} to {last_end} (Full Video Total)".strip(),
+                f"Camera ID: {cam_id}" if cam_id else "",
+                f"Place: {place_disp}" if place_disp else "",
+                "",
+                "",
+                "",
+            ]
+        )
+        writer.writerow(["", txt_heads[0], txt_heads[1], "Internal", "External", "Total"])
+        for c in row_keys:
+            v_in = _fmt_cell_val(c, by_dir.at[to_in, c] if to_in in by_dir.index else 0)
+            v_out = _fmt_cell_val(c, by_dir.at[to_out, c] if to_out in by_dir.index else 0)
+            v_int = _fmt_cell_val(c, by_dir.at["INTERNAL", c] if "INTERNAL" in by_dir.index else 0)
+            v_ext = _fmt_cell_val(c, by_dir.at["EXTERNAL", c] if "EXTERNAL" in by_dir.index else 0)
+            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
+            writer.writerow([settings.display_label.get(c, c), v_in, v_out, v_int, v_ext, tot])
+
+    return buf.getvalue()
+
+
+def save_counts(
+    table: pd.DataFrame,
+    tag: str,
+    settings: Settings,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> None:
+    (settings.work_dir / f"counts_{tag}.csv").write_text(
+        as_csv(table, settings, cfg=cfg),
+        encoding="utf-8",
+        newline="",
+    )
+    (settings.work_dir / f"counts_{tag}.txt").write_text(
+        as_text(table, settings, cfg=cfg) + "\n",
+        encoding="utf-8",
+    )

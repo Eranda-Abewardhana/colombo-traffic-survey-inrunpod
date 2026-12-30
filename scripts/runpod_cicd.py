@@ -926,6 +926,307 @@ def download_results(backend_url: str, include_previews: bool = True) -> Tuple[L
     return extracted, report_data, history_items
 
 
+def _ci_backend_auth_headers() -> Dict[str, str]:
+    hdrs: Dict[str, str] = {}
+    tok = os.environ.get("API_AUTH_TOKEN", "").strip()
+    pin = os.environ.get("DASHBOARD_PIN", "").strip()
+    if tok:
+        hdrs["Authorization"] = f"Bearer {tok}"
+    if pin:
+        hdrs["X-Dashboard-Pin"] = pin
+    return hdrs
+
+
+def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
+    """
+    Snapshots all Detection History (metadata, 60fps events, O-D CSVs, MP4 replay videos),
+    calibrated gates/lines, UI config, and mid-run checkpoints from an active Pod BEFORE
+    podEditJob recreates the container (preserving 100% of History even when volumeInGb == 0!).
+    Compatible with both existing v2/v3 backends and new backends.
+    """
+    try:
+        hr = requests.get(f"{backend_url}/api/health", timeout=10)
+        if hr.status_code != 200:
+            log("BACKUP", f"Existing pod HTTP API not active (HTTP {hr.status_code}) — skipping pre-deploy HTTP snapshot.")
+            return 0
+    except Exception:
+        log("BACKUP", "Existing pod HTTP API unreachable (pod may be stopped) — skipping pre-deploy HTTP snapshot.")
+        return 0
+
+    backup_work_dir.mkdir(parents=True, exist_ok=True)
+    pre_status: Dict[str, Any] = {}
+    pre_states: Dict[int, str] = {}
+    # Snapshot pre-stop Live Workspace states & finalize any actively running streams so zero counts are lost!
+    try:
+        st_r = requests.get(f"{backend_url}/api/status", timeout=12)
+        if st_r.status_code == 200:
+            pre_status = st_r.json()
+            for v in pre_status.get("videos") or []:
+                if "no" in v:
+                    pre_states[int(v["no"])] = str(v.get("state") or "waiting")
+            n_act = int(pre_status.get("n_running") or 0)
+            if n_act > 0:
+                log("BACKUP", f"Finalizing {n_act} active stream(s) to disk & History before container update...")
+                requests.post(
+                    f"{backend_url}/api/control",
+                    json={"action": "stop_all"},
+                    headers=_ci_backend_auth_headers(),
+                    timeout=20,
+                )
+                for _ in range(18):
+                    time.sleep(1.0)
+                    chk = requests.get(f"{backend_url}/api/status", timeout=10)
+                    if chk.status_code == 200:
+                        pre_status = chk.json()
+                        if int(pre_status.get("n_running") or 0) == 0:
+                            break
+    except Exception as exc:
+        log("WARN", f"Pre-backup active stream finalize check warning: {exc}")
+
+    # Persist full Live Workspace snapshot (all loaded cards, pre-deploy states, intervals & counts) + card frames
+    post_status = pre_status
+    try:
+        st_after = requests.get(f"{backend_url}/api/status", timeout=12)
+        if st_after.status_code == 200:
+            post_status = st_after.json()
+    except Exception:
+        pass
+
+    ws_videos = list(post_status.get("videos") or [])
+    if ws_videos:
+        for v in ws_videos:
+            vno = int(v.get("no", 0))
+            if vno in pre_states:
+                v["pre_deploy_state"] = pre_states[vno]
+        ws_payload = {
+            "saved_at": time.time(),
+            "videos": ws_videos,
+        }
+        ws_bytes = json.dumps(ws_payload, indent=2).encode("utf-8")
+        (backup_work_dir / "workspace_state.json").write_bytes(ws_bytes)
+        log("BACKUP", f"Snapshotted Live Workspace state ({len(ws_videos)} video card(s)).")
+
+        frames_dir = backup_work_dir / "frames"
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        for v in ws_videos:
+            vno = int(v.get("no", 0))
+            if vno <= 0:
+                continue
+            try:
+                rf = requests.get(f"{backend_url}/api/frame/{vno}.jpg", timeout=8)
+                if rf.status_code == 200 and len(rf.content) > 512:
+                    (frames_dir / f"frame_v{vno}.jpg").write_bytes(rf.content)
+            except Exception:
+                pass
+
+    hist_items: List[Dict[str, Any]] = []
+    try:
+        r_hist = requests.get(f"{backend_url}/api/history", timeout=20)
+        if r_hist.status_code == 200:
+            hist_items = r_hist.json().get("items") or []
+    except Exception as exc:
+        log("WARN", f"Could not query /api/history before deploy: {exc}")
+
+    log("BACKUP", f"Snapshotting existing Pod state & {len(hist_items)} Detection History run(s) before redeploy...")
+    saved_files = 1 if (backup_work_dir / "workspace_state.json").is_file() else 0
+    total_bytes = (
+        (backup_work_dir / "workspace_state.json").stat().st_size
+        if (backup_work_dir / "workspace_state.json").is_file()
+        else 0
+    )
+    if (backup_work_dir / "frames").is_dir():
+        for fp_jpg in (backup_work_dir / "frames").glob("frame_v*.jpg"):
+            saved_files += 1
+            total_bytes += fp_jpg.stat().st_size
+
+    # 1. Fast metadata + CSV + lines.json + gates.json bundle (exclude process.log)
+    try:
+        with requests.get(
+            f"{backend_url}/api/download_all.zip",
+            params={"include_previews": "false", "include_review": "false"},
+            stream=True,
+            timeout=120,
+        ) as rz:
+            if rz.status_code == 200:
+                zpath = backup_work_dir.parent / "pre_deploy_meta.zip"
+                with open(zpath, "wb") as fp:
+                    for chunk in rz.iter_content(chunk_size=256 * 1024):
+                        if chunk:
+                            fp.write(chunk)
+                with zipfile.ZipFile(zpath, "r") as zf:
+                    for member in zf.infolist():
+                        if member.is_dir() or Path(member.filename).name == "process.log":
+                            continue
+                        dest = (backup_work_dir / member.filename).resolve()
+                        if backup_work_dir.resolve() not in dest.parents:
+                            continue
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        with zf.open(member, "r") as src_f, open(dest, "wb") as dst_f:
+                            data = src_f.read()
+                            dst_f.write(data)
+                            total_bytes += len(data)
+                            saved_files += 1
+                ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+                try:
+                    zpath.replace(ARTIFACTS_DIR / "pre_deploy_history_backup.zip")
+                except Exception:
+                    pass
+    except Exception as exc:
+        log("WARN", f"Metadata ZIP backup warning: {exc}")
+
+    # 2. UI customization config fallback
+    ui_dest = backup_work_dir / "ui_config.json"
+    if not ui_dest.is_file():
+        try:
+            rui = requests.get(f"{backend_url}/api/ui-config", timeout=10)
+            if rui.status_code == 200:
+                raw_ui = json.dumps(rui.json(), indent=2).encode("utf-8")
+                ui_dest.write_bytes(raw_ui)
+                total_bytes += len(raw_ui)
+                saved_files += 1
+        except Exception:
+            pass
+
+    # 3. Stream each History entry's annotated MP4 video individually (zero RAM spike!)
+    mp4_items = [it for it in hist_items if it.get("id") and it.get("has_video")]
+    for idx, it in enumerate(mp4_items, start=1):
+        hid = str(it["id"])
+        mp4_dest = backup_work_dir / "history" / hid / "video.mp4"
+        if mp4_dest.is_file() and mp4_dest.stat().st_size > 1024:
+            continue
+        mp4_dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with requests.get(f"{backend_url}/api/history/{hid}/video.mp4", stream=True, timeout=(15, 300)) as rv:
+                if rv.status_code in (200, 206):
+                    sz = 0
+                    with open(mp4_dest, "wb") as fp:
+                        for chunk in rv.iter_content(chunk_size=512 * 1024):
+                            if chunk:
+                                fp.write(chunk)
+                                sz += len(chunk)
+                    if sz > 1024:
+                        total_bytes += sz
+                        saved_files += 1
+                        log("BACKUP", f"Backed up History replay MP4 [{idx}/{len(mp4_items)}]: {hid} ({sz / 1e6:.1f} MB)")
+                    else:
+                        mp4_dest.unlink(missing_ok=True)
+        except Exception as exc:
+            mp4_dest.unlink(missing_ok=True)
+            log("WARN", f"Could not back up MP4 for {hid}: {exc}")
+
+    if saved_files > 0:
+        log(
+            "BACKUP",
+            f"Snapshot complete: {len(hist_items)} History run(s), {saved_files} file(s), "
+            f"{total_bytes / 1e6:.1f} MB safely staged for post-deploy restore.",
+        )
+    return saved_files
+
+
+def restore_pod_history_if_needed(backend_url: str, backup_work_dir: Path) -> None:
+    """Restores pre-deploy History, MP4s, gates, lines & checkpoints onto the newly deployed container in 20MB chunks."""
+    if not backup_work_dir.is_dir():
+        return
+    all_files = [p for p in backup_work_dir.rglob("*") if p.is_file()]
+    if not all_files:
+        return
+
+    # Check which History records already exist on disk (e.g. if a persistent volume preserved them)
+    existing_complete_hids = set()
+    try:
+        rh = requests.get(f"{backend_url}/api/history", timeout=15)
+        if rh.status_code == 200:
+            for it in rh.json().get("items") or []:
+                hid = str(it.get("id") or "")
+                if not hid:
+                    continue
+                need_mp4 = (backup_work_dir / "history" / hid / "video.mp4").is_file()
+                if not need_mp4 or it.get("has_video"):
+                    existing_complete_hids.add(hid)
+    except Exception:
+        pass
+
+    # Upload metadata.json and workspace_state.json LAST so History & Live Workspace rehydrate after all CSVs/frames arrive
+    def _sort_key(p: Path) -> Tuple[int, str]:
+        if p.name == "workspace_state.json":
+            return (2, p.as_posix())
+        if p.name == "metadata.json":
+            return (1, p.as_posix())
+        return (0, p.as_posix())
+
+    to_upload: List[Tuple[str, Path]] = []
+    for p in sorted(all_files, key=_sort_key):
+        rel = p.relative_to(backup_work_dir).as_posix()
+        parts = rel.split("/")
+        if parts[0] == "history" and len(parts) >= 2 and parts[1] in existing_complete_hids:
+            continue
+        to_upload.append((rel, p))
+
+    if not to_upload:
+        log("RESTORE", f"All {len(existing_complete_hids)} Detection History run(s) already intact on persistent volume.")
+        return
+
+    log("RESTORE", f"Restoring {len(to_upload)} backed-up History & configuration file(s) onto deployed Pod...")
+    chunk_bytes = 20 * 1024 * 1024  # 20 MB chunks stay safely below Cloudflare 100 MB proxy cap
+    hdrs = {"Content-Type": "application/octet-stream", **_ci_backend_auth_headers()}
+    restored_n = 0
+
+    for rel, path in to_upload:
+        fsize = path.stat().st_size
+        ok_file = True
+        with open(path, "rb") as fp:
+            offset = 0
+            first_chunk = True
+            while True:
+                data = fp.read(chunk_bytes)
+                if not data and not first_chunk:
+                    break
+                append_flag = "false" if first_chunk else "true"
+                sent = False
+                for attempt in range(1, 4):
+                    try:
+                        rr = requests.post(
+                            f"{backend_url}/api/backup/restore-file",
+                            params={"rel_path": rel, "append": append_flag},
+                            data=data,
+                            headers=hdrs,
+                            timeout=120,
+                        )
+                        if rr.status_code == 200:
+                            sent = True
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(2 * attempt)
+                if not sent:
+                    log("WARN", f"Failed to restore chunk for {rel} at offset {offset}/{fsize}")
+                    ok_file = False
+                    break
+                offset += len(data)
+                first_chunk = False
+                if not data:
+                    break
+        if ok_file:
+            restored_n += 1
+
+    try:
+        reload_r = requests.post(
+            f"{backend_url}/api/backup/reload-state",
+            headers=_ci_backend_auth_headers(),
+            timeout=30,
+        )
+        rj = reload_r.json() if reload_r.status_code == 200 else {}
+        h_cnt = rj.get("history_count", "?")
+        w_cnt = rj.get("workspace_videos", "?")
+    except Exception:
+        h_cnt, w_cnt = "?", "?"
+    log(
+        "RESTORE",
+        f"Restored {restored_n}/{len(to_upload)} file(s) — {h_cnt} Detection History run(s) & "
+        f"{w_cnt} Live Workspace card(s) active on Pod!",
+    )
+
+
 def save_active_pod_state(pod_id: str, created_by_ci: bool, cleanup_action: str, deployed_keep_live: bool = False) -> None:
     STATE_FILE.write_text(
         json.dumps(
@@ -1050,8 +1351,12 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                     f"Found your already-running Pod '{found_pod.get('name')}' ({existing_pod_id}) — deploying onto it!",
                 )
 
+        backup_work_dir = tmp_dir / "pod_history_backup"
+        backed_up_files = 0
         if existing_pod_id:
             pod_id = existing_pod_id
+            pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
+            backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
             client.cleanup_stale_ci_pods(keep_pod_id=pod_id, preferred_gpus=gpu_types)
             allocated_gpu = client.configure_and_deploy_existing_pod(
                 pod_id=pod_id,
@@ -1106,6 +1411,10 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                 expected_sha=expected_sha,
                 on_stale_cb=(lambda: client.restart_or_start_pod(pod_id)) if existing_pod_id else None,
             )
+
+            # 1b. Automatically restore pre-deploy Detection History, MP4s, gates, lines & checkpoints
+            if backed_up_files > 0:
+                restore_pod_history_if_needed(backend_url, backup_work_dir)
 
             # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
             wait_for_frontend_ready(nextjs_url, timeout_s=180)

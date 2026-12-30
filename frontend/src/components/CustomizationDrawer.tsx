@@ -116,7 +116,7 @@ export default function CustomizationDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/80 backdrop-blur-sm">
       <div
-        className="flex h-full w-full max-w-xl flex-col border-l-2 shadow-2xl"
+        className="flex h-[100dvh] w-full max-w-xl flex-col border-l-2 shadow-2xl"
         style={{
           backgroundColor: "var(--ui-surface)",
           borderColor: "var(--ui-accent)",

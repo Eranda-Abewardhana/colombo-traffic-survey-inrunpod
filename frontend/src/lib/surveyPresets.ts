@@ -46,6 +46,8 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "C": "outside",
         "D": "outside"
       },
+      "entry_only_arms": [],
+      "exit_only_arms": [],
       "od_movements": {
         "A->B": {
           "id": "M1",
@@ -220,6 +222,11 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "D": "outside",
         "E": "inside"
       },
+      "entry_only_arms": [
+        "A",
+        "C"
+      ],
+      "exit_only_arms": [],
       "od_movements": {
         "A->B": {
           "id": "M1",
@@ -313,6 +320,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "C": "outside",
         "D": "inside"
       },
+      "entry_only_arms": [
+        "A"
+      ],
+      "exit_only_arms": [
+        "C"
+      ],
       "od_movements": {
         "A->C": {
           "id": "M1",
@@ -429,6 +442,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "inside",
         "C": "inside"
       },
+      "entry_only_arms": [
+        "A"
+      ],
+      "exit_only_arms": [
+        "C"
+      ],
       "od_movements": {
         "A->C": {
           "id": "M1",
@@ -533,6 +552,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "inside",
         "C": "outside"
       },
+      "entry_only_arms": [
+        "A"
+      ],
+      "exit_only_arms": [
+        "C"
+      ],
       "od_movements": {
         "A->C": {
           "id": "M1",
@@ -591,6 +616,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "C": "inside",
         "D": "inside"
       },
+      "entry_only_arms": [
+        "B"
+      ],
+      "exit_only_arms": [
+        "D"
+      ],
       "od_movements": {
         "A->C": {
           "id": "M1",
@@ -641,12 +672,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "note": "There is no inbound movement at this point. M2 goes into St Paul's Mawatha (LK067).",
       "default_line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "default_inbound": "right",
@@ -656,12 +687,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -670,12 +701,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -684,12 +715,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -710,6 +741,13 @@ export const DEFAULT_PRESETS: PresetsPayload = {
         "B": "outside",
         "C": "inside"
       },
+      "entry_only_arms": [
+        "A"
+      ],
+      "exit_only_arms": [
+        "B",
+        "C"
+      ],
       "od_movements": {
         "A->B": {
           "id": "M1",
@@ -4140,10 +4178,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "08:00 – 09:00",
       "url": "https://drive.google.com/file/d/12j5di6ldgeIM_Qjdq8OEoIGS5n6Uw6OD/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_09_10",
@@ -4156,10 +4246,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "09:00 – 10:00",
       "url": "https://drive.google.com/file/d/1lOhH8WCwQWFM66z84UAYE0siBnsdzUGn/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_10_11",
@@ -4172,10 +4314,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "10:00 – 11:00",
       "url": "https://drive.google.com/file/d/18-UtxC9wUr5JJNQn-QbXWBSgATisuB2s/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_11_12",
@@ -4188,10 +4382,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "11:00 – 12:00",
       "url": "https://drive.google.com/file/d/1TRh3GbHsgDtpn_b05nEONq8Pvp3KRLoR/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_12_13",
@@ -4204,10 +4450,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "12:00 – 13:00",
       "url": "https://drive.google.com/file/d/1ng1w4FKD-h1wJFSXPyVXhsBaOGJPcvUA/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_13_14",
@@ -4220,10 +4518,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "13:00 – 14:00",
       "url": "https://drive.google.com/file/d/1vTjXiOG28m4NsA5Z9qpIY8tgbTG31CHi/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_14_15",
@@ -4236,10 +4586,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "14:00 – 15:00",
       "url": "https://drive.google.com/file/d/1nRUZZ74PQuKeCxrFmNm6K443BPkLhKP4/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_15_16",
@@ -4252,10 +4654,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "15:00 – 16:00",
       "url": "https://drive.google.com/file/d/1U9ci0Hv9aeEeuRjip5ngET77kDd8fu3P/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_16_17",
@@ -4268,10 +4722,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "16:00 – 17:00",
       "url": "https://drive.google.com/file/d/1Fi1-bXjh-2lXlTbaF1d0qC36kN23nVMb/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_17_18",
@@ -4284,10 +4790,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "17:00 – 18:00",
       "url": "https://drive.google.com/file/d/1ZkP5ai-bjwkXbSzQXwq9xoTbyGeS8rai/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_18_19",
@@ -4300,10 +4858,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "18:00 – 19:00",
       "url": "https://drive.google.com/file/d/11mwLKtf78u4BleEqxgFhKWeWxFDkwxfh/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261212_19_20",
@@ -4316,10 +4926,62 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "time_slot": "19:00 – 20:00",
       "url": "https://drive.google.com/file/d/16vBozRTvqe2roQScexKTscZzFh6WpDXS/view",
       "count_mode": "outbound",
-      "line": null,
-      "inbound": "right",
-      "line_source": "",
-      "gates": []
+      "line": [
+        [
+          0.13,
+          0.525
+        ],
+        [
+          0.39,
+          0.535
+        ]
+      ],
+      "inbound": "down",
+      "line_source": "C11 / C2_Lens2 (Dec 12) 3-Arm O-D Gates (Outbound/Internal)",
+      "gates": [
+        {
+          "arm": "A",
+          "line": [
+            [
+              0.35,
+              0.685
+            ],
+            [
+              0.965,
+              0.73
+            ]
+          ],
+          "label": "Approach (Entry)"
+        },
+        {
+          "arm": "B",
+          "line": [
+            [
+              0.13,
+              0.525
+            ],
+            [
+              0.39,
+              0.535
+            ]
+          ],
+          "label": "York St Exit (Outbound)"
+        },
+        {
+          "arm": "C",
+          "line": [
+            [
+              0.68,
+              0.435
+            ],
+            [
+              0.73,
+              0.528
+            ]
+          ],
+          "label": "Roundabout Branch (Internal)"
+        }
+      ]
     },
     {
       "id": "c11_c2_20261217_07_08",
@@ -4334,12 +4996,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4349,12 +5011,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4363,12 +5025,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4377,12 +5039,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4402,12 +5064,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4417,12 +5079,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4431,12 +5093,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4445,12 +5107,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4470,12 +5132,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4485,12 +5147,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4499,12 +5161,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4513,12 +5175,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4538,12 +5200,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4553,12 +5215,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4567,12 +5229,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4581,12 +5243,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4606,12 +5268,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4621,12 +5283,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4635,12 +5297,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4649,12 +5311,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4674,12 +5336,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4689,12 +5351,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4703,12 +5365,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4717,12 +5379,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4742,12 +5404,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4757,12 +5419,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4771,12 +5433,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4785,12 +5447,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4810,12 +5472,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4825,12 +5487,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4839,12 +5501,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4853,12 +5515,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4878,12 +5540,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4893,12 +5555,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4907,12 +5569,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4921,12 +5583,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -4946,12 +5608,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -4961,12 +5623,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -4975,12 +5637,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -4989,12 +5651,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -5014,12 +5676,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -5029,12 +5691,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -5043,12 +5705,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -5057,12 +5719,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -5082,12 +5744,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -5097,12 +5759,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -5111,12 +5773,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -5125,12 +5787,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"
@@ -5150,12 +5812,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
       "count_mode": "outbound",
       "line": [
         [
-          0.105,
-          0.565
+          0.12,
+          0.712
         ],
         [
-          0.145,
-          0.985
+          0.195,
+          0.998
         ]
       ],
       "inbound": "right",
@@ -5165,12 +5827,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "A",
           "line": [
             [
-              0.725,
-              0.67
+              0.68,
+              0.675
             ],
             [
-              0.775,
-              0.985
+              0.745,
+              0.998
             ]
           ],
           "label": "Sea St south (LK066)"
@@ -5179,12 +5841,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "B",
           "line": [
             [
-              0.105,
-              0.565
+              0.12,
+              0.712
             ],
             [
-              0.145,
-              0.985
+              0.195,
+              0.998
             ]
           ],
           "label": "Sea St north (LK069)"
@@ -5193,12 +5855,12 @@ export const DEFAULT_PRESETS: PresetsPayload = {
           "arm": "C",
           "line": [
             [
-              0.14,
-              0.545
+              0.255,
+              0.575
             ],
             [
-              0.685,
-              0.65
+              0.62,
+              0.585
             ]
           ],
           "label": "St Paul's Mw (LK067)"

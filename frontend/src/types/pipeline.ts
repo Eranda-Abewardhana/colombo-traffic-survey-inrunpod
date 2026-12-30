@@ -186,6 +186,9 @@ export interface HistoryRecord {
   created_iso: string;
   video_no: number;
   name: string;
+  camera_id?: string;
+  place_code?: string;
+  place_name?: string;
   source_url: string;
   count_mode: CountMode;
   line: [number, number][];
@@ -283,6 +286,8 @@ export interface PlaceOdSpecSummary {
   arms: string[];
   arm_labels: Record<string, string>;
   arm_zones?: Record<string, "inside" | "outside" | string>;
+  entry_only_arms?: string[];
+  exit_only_arms?: string[];
   od_movements: Record<string, OdMovementSpec>;
 }
 
@@ -292,6 +297,8 @@ export interface GatesInfo {
   arms: string[];
   arm_labels: Record<string, string>;
   arm_zones?: Record<string, "inside" | "outside" | string>;
+  entry_only_arms?: string[];
+  exit_only_arms?: string[];
   od_movements: Record<string, OdMovementSpec>;
   movement_colors: Record<string, string>;
   gates: ArmGate[];
@@ -317,6 +324,8 @@ export interface SurveyPlacePreset {
   arms?: string[];
   arm_labels?: Record<string, string>;
   arm_zones?: Record<string, "inside" | "outside" | string>;
+  entry_only_arms?: string[];
+  exit_only_arms?: string[];
   od_movements?: Record<string, OdMovementSpec>;
 }
 

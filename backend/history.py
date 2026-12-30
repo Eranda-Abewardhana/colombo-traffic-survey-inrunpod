@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from .config import COLUMNS, Settings
 from .log_manager import LOG
+from .survey_presets import PLACE_BY_CODE, detect_camera_id, detect_place_from_name
 
 
 class HistoryStore:
@@ -141,6 +142,14 @@ class HistoryStore:
         )
 
         duration_s = round(max(0.0, processed_end_s - processed_start_s), 2)
+        vid_name = str(job.get("name") or "")
+        src_url = str(job.get("url") or "")
+        cam_id = str(job.get("camera_id") or detect_camera_id(vid_name) or detect_camera_id(src_url) or "")
+        p_code = str(job.get("place_code") or "").strip().upper()
+        matched_p = PLACE_BY_CODE.get(p_code) or detect_place_from_name(vid_name) or detect_place_from_name(src_url)
+        if not p_code and matched_p:
+            p_code = str(matched_p.get("place_code") or "")
+        p_name = str(job.get("place_name") or (matched_p.get("name") if matched_p else "") or "")
 
         metadata: Dict[str, Any] = {
             "id": history_id,
@@ -148,7 +157,10 @@ class HistoryStore:
             "created_iso": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "video_no": job["no"],
             "name": job["name"],
-            "source_url": job.get("url", ""),
+            "camera_id": cam_id,
+            "place_code": p_code,
+            "place_name": p_name,
+            "source_url": src_url,
             "count_mode": count_mode,
             "line": job.get("line", []),
             "inbound": job.get("inbound", "left"),
@@ -187,6 +199,60 @@ class HistoryStore:
             f"(mode={count_mode.upper()}, total={counts_both['Total']}, events={len(compact_events)}, video={has_video})",
         )
         return metadata
+
+    def upgrade_csv_exports(self, settings: Settings) -> int:
+        """Upgrades legacy flat History counts.csv/counts.txt files into the 15-min block matrix with Camera ID & Place Name."""
+        if not self.root.is_dir():
+            return 0
+        try:
+            import pandas as pd
+            from .vision import as_csv, as_text, resolve_video_identity
+        except Exception:
+            return 0
+
+        upgraded = 0
+        for entry_dir in sorted(self.root.iterdir()):
+            meta_p = entry_dir / "metadata.json"
+            if not entry_dir.is_dir() or not meta_p.is_file():
+                continue
+            try:
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                intervals = meta.get("intervals") or []
+                if not intervals:
+                    continue
+                cam_id, p_code, p_name, _, _ = resolve_video_identity(meta)
+                meta_dirty = False
+                for k_id, v_id in (("camera_id", cam_id), ("place_code", p_code), ("place_name", p_name)):
+                    if v_id and not meta.get(k_id):
+                        meta[k_id] = v_id
+                        meta_dirty = True
+
+                csv_p = entry_dir / "counts.csv"
+                txt_p = entry_dir / "counts.txt"
+                need_csv_upgrade = True
+                if csv_p.is_file():
+                    head_txt = csv_p.read_text(encoding="utf-8", errors="ignore")[:120]
+                    if head_txt.startswith("Camera ID,"):
+                        need_csv_upgrade = False
+
+                if need_csv_upgrade or meta_dirty:
+                    df = pd.DataFrame(intervals)
+                    csv_p.write_text(as_csv(df, settings, cfg=meta), encoding="utf-8", newline="")
+                    new_txt = as_text(df, settings, cfg=meta)
+                    txt_p.write_text(new_txt + "\n", encoding="utf-8")
+                    meta["summary_text"] = new_txt
+                    files = list(meta.get("files") or [])
+                    for fn in ("counts.csv", "counts.txt"):
+                        if fn not in files:
+                            files.append(fn)
+                    meta["files"] = files
+                    meta_p.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+                    upgraded += 1
+            except Exception as exc:
+                LOG.warn("HISTORY", f"Could not upgrade CSV format for {entry_dir.name}: {exc}")
+        if upgraded > 0:
+            LOG.ok("HISTORY", f"Upgraded {upgraded} saved History run(s) to 15-min block CSV format with Camera ID & Place Name.")
+        return upgraded
 
     def list_entries(self) -> List[Dict[str, Any]]:
         entries: List[Dict[str, Any]] = []

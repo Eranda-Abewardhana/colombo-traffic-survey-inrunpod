@@ -34,7 +34,7 @@ export default function FleetSummaryCards({ config, status }: FleetSummaryCardsP
       : "p-3.5";
 
   return (
-    <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
+    <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-7">
       {visibleCats.map((cat) => {
         const label = config.categoryLabels[cat] || status.labels?.[cat] || cat;
         const vIn = status.totals_in?.[cat] || 0;
@@ -65,7 +65,7 @@ export default function FleetSummaryCards({ config, status }: FleetSummaryCardsP
               </span>
             </div>
 
-            <div className="mt-1.5 text-2xl font-black tracking-tight">
+            <div className="mt-1.5 text-xl font-black tracking-tight sm:text-2xl">
               {vSum.toLocaleString()}
             </div>
 
@@ -96,7 +96,7 @@ export default function FleetSummaryCards({ config, status }: FleetSummaryCardsP
 
       {/* High-Contrast Yellow Grand Total Card */}
       <div
-        className={`rounded-xl border-2 transition ${padClass}`}
+        className={`col-span-2 rounded-xl border-2 transition sm:col-span-1 ${padClass}`}
         style={{
           backgroundColor: "var(--ui-accent)",
           borderColor: "#000000",
@@ -110,7 +110,7 @@ export default function FleetSummaryCards({ config, status }: FleetSummaryCardsP
           <span className="font-mono text-[11px] font-bold text-black/80">100%</span>
         </div>
 
-        <div className="mt-1.5 text-2xl font-black tracking-tight text-black">
+        <div className="mt-1.5 text-xl font-black tracking-tight text-black sm:text-2xl">
           {(grandIn + grandOut).toLocaleString()}
         </div>
 

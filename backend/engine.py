@@ -31,8 +31,10 @@ import torch
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
 from .downloader import (
     VideoDownloader,
-     download_video_specs,
+    build_deferred_job,
+    download_video_specs,
     fetch_model,
+    find_cached_or_local_video,
     free_disk_gb,
     prepare_video_jobs,
     video_meta,
@@ -40,9 +42,12 @@ from .downloader import (
 from .history import HistoryStore
 from .log_manager import LOG
 from .survey_presets import (
+    DEFAULT_VIDEOS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
+    PLACE_OD_SPECS,
     classify_od_movement,
+    detect_camera_id,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
@@ -51,6 +56,7 @@ from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, res
 from .vision import (
     ClipVanFreightVerifier,
     DetectorPool,
+    as_csv,
     as_text,
     best_category,
     box_iou,
@@ -66,6 +72,7 @@ from .vision import (
     late_crossing,
     line_geometry,
     resolve_counting_lines,
+    resolve_video_identity,
     same_vehicle_already_counted,
     save_counts,
     smooth_track_box,
@@ -170,6 +177,7 @@ class PipelineHub:
         self._clean_frames_dir: Path = settings.video_dir / "_clean_frames"
         self._clean_frames_dir.mkdir(parents=True, exist_ok=True)
         self._startup_disk_cleanup()
+        self.history.upgrade_csv_exports(settings)
 
     def _startup_disk_cleanup(self) -> None:
         """Frees transient review JPEGs, stale preview MP4s, and excess cached raw MP4s while preserving History."""
@@ -374,6 +382,59 @@ class PipelineHub:
                     if target_stream.state in ("queued", "throttled"):
                         target_stream.set_state("failed")
                     time.sleep(2.0)
+                continue
+
+            # Seed real road reference frames for any deferred camera view still showing a placeholder canvas
+            unseen = next(
+                (
+                    s
+                    for s in streams
+                    if s.state not in FINISHED and not s._has_real_preview_frame and not s.is_source_ready()
+                ),
+                None,
+            )
+            if unseen is not None and free_disk_gb(self.settings.video_dir) >= 3.0:
+                try:
+                    self.seed_camera_preview_frame(unseen)
+                    self._prefetch_wake.set()
+                except Exception as exc:
+                    LOG.warn("PREVIEW", f"Background preview frame seed skipped for Video {unseen.job['no']}: {exc}")
+                    unseen._has_real_preview_frame = True
+
+    def refresh_sibling_camera_previews(self, cam_key: str, exclude_no: int = -1) -> None:
+        if not cam_key:
+            return
+        for s in list(self.streams):
+            if s.job["no"] == exclude_no or s.cap is not None or s._has_real_preview_frame:
+                continue
+            if s._camera_view_key() == cam_key:
+                try:
+                    s.render_initial_preview()
+                except Exception:
+                    pass
+
+    def seed_camera_preview_frame(self, st: "Stream") -> None:
+        """Fetches 1 representative clip to populate real road preview JPEGs for a camera group without filling disk."""
+        self.materialize_stream_source(st)
+        st.ensure_clean_thumb_saved()
+        cam_key = st._camera_view_key()
+        if cam_key:
+            self.refresh_sibling_camera_previews(cam_key, exclude_no=st.job["no"])
+        streams = list(self.streams)
+        ready_non_fin = sum(1 for s in streams if s.state not in FINISHED and s.is_source_ready())
+        want_ready = max(4, self.effective_parallel + 2)
+        if st.cap is None and st.state != "running" and (ready_non_fin > want_ready or free_disk_gb(self.settings.video_dir) < 16.0):
+            p_str = str(st.job.get("path") or "")
+            if p_str and self._is_managed_cache_path(p_str):
+                try:
+                    p = Path(p_str)
+                    p.unlink(missing_ok=True)
+                    if p.parent != self.settings.video_dir.resolve() and p.parent.is_dir() and not any(p.parent.iterdir()):
+                        p.parent.rmdir()
+                    st.job["path"] = ""
+                    st.job["deferred_download"] = True
+                except OSError:
+                    pass
 
     def allocate_video_no(self, count: int = 1) -> int:
         with self.lock:
@@ -568,6 +629,8 @@ class PipelineHub:
                             job["place_code"] = place["place_code"]
                         if not job.get("place_name"):
                             job["place_name"] = place["name"]
+                    if not job.get("camera_id"):
+                        job["camera_id"] = detect_camera_id(job["name"]) or detect_camera_id(job.get("url", "")) or ""
                     if (not job.get("line") or job.get("needs_auto_line")) and cam_line:
                         job["line"] = cam_line["line"]
                         job["inbound"] = cam_line["inbound"]
@@ -587,6 +650,7 @@ class PipelineHub:
                         self.jobs.append(job)
                         self.streams.append(st)
                     added_nos.append(job["no"])
+                self.save_workspace_state()
                 self._prefetch_wake.set()
 
                 task_state["status"] = "ready"
@@ -615,6 +679,7 @@ class PipelineHub:
         with self.lock:
             self.streams = [s for s in self.streams if s.job["no"] != no]
             self.jobs = [j for j in self.jobs if j["no"] != no]
+        self.save_workspace_state()
         clean_thumb.unlink(missing_ok=True)
         if old_path and self._is_managed_cache_path(old_path):
             still_used = any(str(s.job.get("path") or "") == old_path for s in self.streams)
@@ -629,6 +694,282 @@ class PipelineHub:
         self._prefetch_wake.set()
         LOG.info("VIDEO", f"Removed Video {no} ({target.job['name']}) from active workspace.")
         return True
+
+    def save_workspace_state(self) -> None:
+        """Atomically persists all Live Workspace cards & latest card JPEGs so container updates/restarts lose zero UI state."""
+        try:
+            streams = list(self.streams)
+            ws_path = self.settings.work_dir / "workspace_state.json"
+            frames_dir = self.settings.work_dir / "frames"
+            frames_dir.mkdir(parents=True, exist_ok=True)
+            snaps = []
+            for s in streams:
+                snaps.append(s.public_snapshot())
+                jpg = s.still_cache[1]
+                if jpg and s._has_real_preview_frame:
+                    f_dest = frames_dir / f"frame_v{s.job['no']}.jpg"
+                    if not f_dest.is_file() or s.state in ("done", "paused", "failed", "stopped"):
+                        f_dest.write_bytes(jpg)
+            payload = {
+                "saved_at": time.time(),
+                "next_video_no": self.next_video_no,
+                "videos": snaps,
+            }
+            tmp = ws_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.replace(tmp, ws_path)
+        except Exception:
+            pass
+
+    def restore_workspace_from_disk(self) -> int:
+        """Rehydrates Live Workspace cards (completed 100% cards, mid-run checkpoints, and queued videos) from disk."""
+        if self.streams:
+            return len(self.streams)
+        ws_path = self.settings.work_dir / "workspace_state.json"
+        if not ws_path.is_file():
+            return 0
+        try:
+            ws_data = json.loads(ws_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            LOG.warn("RESTORE", f"Could not parse workspace_state.json: {exc}")
+            return 0
+
+        raw_videos = ws_data.get("videos") or []
+        if not raw_videos:
+            return 0
+
+        saved_gates_names: set = set()
+        gates_file = self.settings.work_dir / "gates.json"
+        if gates_file.is_file():
+            try:
+                saved_gates_names = set(json.loads(gates_file.read_text(encoding="utf-8")).keys())
+            except Exception:
+                pass
+
+        default_url_by_name = {v["name"].lower(): v["url"] for v in DEFAULT_VIDEOS}
+        restored_jobs: List[Dict[str, Any]] = []
+        restored_streams: List["Stream"] = []
+        max_no = int(ws_data.get("next_video_no") or 1)
+
+        def _read_event_csvs(st_obj: "Stream") -> None:
+            ev_candidates = [self.settings.work_dir / f"events_{st_obj.tag}.csv"]
+            if st_obj.last_history_id:
+                hp = self.history.get_file_path(st_obj.last_history_id, "events.csv")
+                if hp is not None:
+                    ev_candidates.append(hp)
+            for ep in ev_candidates:
+                if ep.is_file():
+                    try:
+                        with open(ep, "r", encoding="utf-8", newline="") as fp:
+                            rows = []
+                            for r in csv.DictReader(fp):
+                                rows.append(
+                                    {
+                                        **r,
+                                        "playback_s": float(r.get("playback_s") or 0.0),
+                                        "time_s": float(r.get("time_s") or 0.0),
+                                        "co2_kg": float(r.get("co2_kg") or 0.0),
+                                        "track_id": int(float(r.get("track_id") or 0)),
+                                    }
+                                )
+                            if rows:
+                                st_obj.rows = rows
+                                break
+                    except Exception:
+                        pass
+
+            od_candidates = [self.settings.work_dir / f"od_counts_{st_obj.tag}.csv"]
+            if st_obj.last_history_id:
+                ohp = self.history.get_file_path(st_obj.last_history_id, "od_counts.csv")
+                if ohp is not None:
+                    od_candidates.append(ohp)
+            for op in od_candidates:
+                if op.is_file():
+                    try:
+                        with open(op, "r", encoding="utf-8", newline="") as fp:
+                            od_rows = []
+                            for r in csv.DictReader(fp):
+                                od_rows.append(
+                                    {
+                                        **r,
+                                        "time_s": float(r.get("time_s") or 0.0),
+                                        "track_id": int(float(r.get("track_id") or 0)),
+                                    }
+                                )
+                            if od_rows:
+                                st_obj.od_rows = od_rows
+                                break
+                    except Exception:
+                        pass
+
+        for v in raw_videos:
+            try:
+                no = int(v["no"])
+                name = str(v.get("name") or f"video_{no}.mp4")
+                url = str(v.get("url") or "").strip() or default_url_by_name.get(name.lower(), "")
+                pct = float(v.get("pct") or 0.0)
+                orig_state = str(v.get("pre_deploy_state") or v.get("state") or "waiting").lower()
+
+                place = PLACE_BY_CODE.get(str(v.get("place_code") or "").upper()) or detect_place_from_name(name) or detect_place_from_name(url)
+                cam_line = detect_default_line_for_camera(name) or detect_default_line_for_camera(url)
+                cam_gates = detect_default_gates_for_camera(name) or detect_default_gates_for_camera(url)
+
+                # For unstarted videos without manual UI gate edits, upgrade to the latest calibrated O-D gates
+                has_manual_gates = name in saved_gates_names
+                if pct <= 0.0 and not has_manual_gates and cam_gates:
+                    use_gates = cam_gates
+                    use_line = cam_line["line"] if cam_line else (v.get("line") or None)
+                    use_line_src = cam_line["line_source"] if cam_line else str(v.get("line_source") or "")
+                else:
+                    use_gates = v.get("gates") if isinstance(v.get("gates"), list) and v.get("gates") else cam_gates
+                    use_line = v.get("line") if isinstance(v.get("line"), list) and len(v.get("line")) >= 2 else (cam_line["line"] if cam_line else None)
+                    use_line_src = str(v.get("line_source") or (cam_line["line_source"] if cam_line else ""))
+
+                spec = {
+                    "url": url,
+                    "name": name,
+                    "count_mode": str(v.get("count_mode") or (place["default_count_mode"] if place else "both")),
+                    "inbound": str(v.get("inbound") or (cam_line["inbound"] if cam_line else "left")),
+                    "line": use_line,
+                    "line_source": use_line_src,
+                    "gates": use_gates or [],
+                    "place_code": str(v.get("place_code") or (place["place_code"] if place else "")),
+                    "place_name": str(v.get("place_name") or (place["name"] if place else "")),
+                    "camera_id": detect_camera_id(name) or detect_camera_id(url) or "",
+                    "start_min": 0.0,
+                    "end_min": None,
+                    "start_time": None,
+                }
+                job = build_deferred_job(spec, no, self.settings)
+                job["minutes"] = float(v.get("total_min") or job.get("minutes") or 60.0)
+                job["fps"] = float(v.get("fps") or job.get("fps") or 20.0)
+                job["width"] = int(v.get("width") or job.get("width") or 2304)
+                job["height"] = int(v.get("height") or job.get("height") or 1296)
+                if use_line:
+                    job["needs_auto_line"] = False
+
+                local_hit = find_cached_or_local_video(url, name, self.settings)
+                if local_hit:
+                    job["path"] = local_hit
+                    job["deferred_download"] = False
+
+                st = Stream(job, self, self.review_dir)
+                st.fps = float(job["fps"] or 20.0)
+                if v.get("speed") in SPEEDS:
+                    st.speed = int(v["speed"])
+                st.last_history_id = v.get("last_history_id")
+                st.last_error = v.get("last_error")
+
+                saved_frame_path = self.settings.work_dir / "frames" / f"frame_v{no}.jpg"
+                saved_frame_img = cv2.imread(str(saved_frame_path)) if saved_frame_path.is_file() else None
+
+                is_completed = orig_state == "done" or pct >= 99.8
+                if is_completed:
+                    if not st.rows:
+                        _read_event_csvs(st)
+                    st._rebuild_counters_from_rows()
+                    if not st.rows:
+                        od_snap = v.get("od_counts") or {}
+                        for mtype, dkey in (("inbound", "in"), ("outbound", "out"), ("internal", "internal"), ("external", "external")):
+                            for cat, cnt in (od_snap.get(mtype) or {}).items():
+                                if cat in COLUMNS and int(cnt or 0) > 0:
+                                    st.live[(0, dkey, cat)] += int(cnt)
+                                    st.od_counts[mtype][cat] += int(cnt)
+                        if not any(st.live.values()):
+                            for dkey, src_k in (("in", "counts_in"), ("out", "counts_out")):
+                                for cat, cnt in (v.get(src_k) or {}).items():
+                                    if cat in COLUMNS and int(cnt or 0) > 0:
+                                        st.live[(0, dkey, cat)] += int(cnt)
+                        for mid, mcnt in (v.get("od_movement_counts") or {}).items():
+                            if int(mcnt or 0) > 0:
+                                st.od_movement_counts[str(mid)] = int(mcnt)
+                    st.first = int(st.start_min * 60 * st.fps)
+                    tot_frames = max(st.first + 2, int(round(float(job["minutes"]) * 60.0 * st.fps)))
+                    st.expected = tot_frames
+                    st.done = tot_frames - 1
+                    st._resume_pending = False
+                    st._clear_checkpoint()
+                    st._archived_current_run = bool(st.last_history_id)
+                    st.state = "done"
+                    tbl = st.table(st.done + 1)
+                    if st.rows:
+                        st.intervals_cache = tbl.to_dict("records")
+                        self._safe_disk_write(lambda: save_counts(tbl, st.tag, self.settings, cfg=st.job))
+                        self.results[:] = [r for r in self.results if r[0]["no"] != no]
+                        self.results.append((st.job, st.rows, tbl, None, st.tag))
+                    elif v.get("intervals"):
+                        st.intervals_cache = list(v["intervals"])
+                    if saved_frame_img is not None:
+                        st.last_img = saved_frame_img
+                        st._has_real_preview_frame = True
+                        st.frame_ver += 1
+                        st._publish_ws_packet(saved_frame_img, video_sec=(st.done + 1) / st.fps)
+                elif pct > 0.0:
+                    if not st._resume_pending:
+                        _read_event_csvs(st)
+                        st._rebuild_counters_from_rows()
+                        st.first = int(st.start_min * 60 * st.fps)
+                        tot_frames = max(st.first + 100, int(round(float(job["minutes"]) * 60.0 * st.fps)))
+                        max_row_f = max([int(float(r.get("time_s") or 0.0) * st.fps) for r in st.rows] + [0])
+                        pct_f = st.first + int(round((pct / 100.0) * max(1, tot_frames - st.first))) - 1
+                        st.expected = max(tot_frames, max_row_f + 2)
+                        st.done = max(st.first, pct_f, max_row_f)
+                        st.intervals_cache = st.table(st.done + 1).to_dict("records")
+                        st._resume_pending = True
+                        self._safe_disk_write(lambda: st._save_checkpoint())
+                    if orig_state in ("running", "queued", "throttled"):
+                        st.state = "queued"
+                        if not st.is_source_ready():
+                            self.request_priority_prefetch(no)
+                    elif orig_state == "failed":
+                        st.state = "failed"
+                    else:
+                        st.state = "paused"
+                    if saved_frame_img is not None:
+                        st.last_img = saved_frame_img
+                        st._has_real_preview_frame = True
+                        st.frame_ver += 1
+                        _, seen_s = st._progress_pct_and_sec()
+                        st._publish_ws_packet(saved_frame_img, video_sec=seen_s)
+                else:
+                    st.render_initial_preview()
+                    if orig_state in ("running", "queued", "throttled"):
+                        st.state = "queued"
+                    else:
+                        st.state = "waiting"
+                    _, seen_s = st._progress_pct_and_sec()
+                    if st.last_img is not None:
+                        st._publish_ws_packet(st.last_img, video_sec=seen_s)
+
+                restored_jobs.append(job)
+                restored_streams.append(st)
+                max_no = max(max_no, no + 1)
+            except Exception as exc:
+                LOG.warn("RESTORE", f"Skipped restoring workspace video {v.get('no')}: {exc}")
+
+        if not restored_streams:
+            return 0
+
+        with self.lock:
+            self.jobs.extend(restored_jobs)
+            self.streams.extend(restored_streams)
+            self.next_video_no = max(self.next_video_no, max_no)
+
+        if self.results:
+            try:
+                self.final_report = build_final_reports(self)
+            except Exception:
+                pass
+        self._prefetch_wake.set()
+        n_done = sum(1 for s in restored_streams if s.state == "done")
+        n_res = sum(1 for s in restored_streams if s._resume_pending)
+        n_q = sum(1 for s in restored_streams if s.state == "queued")
+        LOG.ok(
+            "RESTORE",
+            f"Restored {len(restored_streams)} Live Workspace video(s): "
+            f"{n_done} done, {n_res} mid-run resumable, {n_q} queued for GPU processing!",
+        )
+        return len(restored_streams)
 
 
 class ResourceManager:
@@ -771,6 +1112,7 @@ class Stream:
         self.decode_start_frame: int = 0
         self.last_error: Optional[str] = None
         self._prev_preview_part: Optional[str] = None
+        self._has_real_preview_frame: bool = False
 
         self.hls: Optional[LiveVideo] = None
         self.hq: Optional["queue.Queue[Optional[np.ndarray]]"] = None
@@ -951,11 +1293,13 @@ class Stream:
 
     def _load_saved_gates(self) -> None:
         # Gates saved from the Next.js editor (gates.json) always override camera defaults
+        has_saved_override = False
         gates_file = self.settings.work_dir / "gates.json"
         if gates_file.is_file():
             try:
                 saved = json.loads(gates_file.read_text(encoding="utf-8"))
                 if self.job["name"] in saved:
+                    has_saved_override = True
                     entry = saved[self.job["name"]]
                     if isinstance(entry, dict):
                         self.job["gates"] = entry.get("gates") or []
@@ -967,6 +1311,17 @@ class Stream:
                         self.job["gates"] = entry
             except Exception:
                 pass
+        if not has_saved_override and not self.job.get("gates"):
+            default_g = detect_default_gates_for_camera(str(self.job.get("name") or "")) or detect_default_gates_for_camera(
+                str(self.job.get("url") or "")
+            )
+            if default_g:
+                self.job["gates"] = default_g
+                if not self.job.get("place_code"):
+                    pl = detect_place_from_name(str(self.job.get("name") or self.job.get("url") or ""))
+                    if pl:
+                        self.job["place_code"] = pl["place_code"]
+                        self.job["place_name"] = pl["name"]
 
     def _compile_gate_polys(self, w: int, h: int) -> List[Tuple[str, np.ndarray, str]]:
         polys: List[Tuple[str, np.ndarray, str]] = []
@@ -1023,22 +1378,30 @@ class Stream:
         max_dim: float,
     ) -> Optional[str]:
         """
-        Fallback when a large truck/bus spawns slightly inside an incoming road gate (or at frame 0 of the video):
-        picks the closest valid entry gate near first_pt if the vehicle traveled across the junction to dest_arm.
+        Fallback when a large truck/bus or close foreground vehicle spawns slightly inside an incoming road gate
+        (or at frame 0 of the video): picks the closest valid entry gate near first_pt if the vehicle traveled
+        away from that entry gate across the junction to dest_arm.
         """
         if float(np.hypot(exit_pt[0] - first_pt[0], exit_pt[1] - first_pt[1])) < 0.08 * max_dim:
             return None
         pcode = self.job.get("place_code", "")
-        best_arm: Optional[str] = None
-        best_dist = 0.24 * max_dim
+        valid_candidates: List[Tuple[str, np.ndarray]] = []
         for cand_arm, cand_poly, _ in self.gate_polys:
             if cand_arm == dest_arm:
                 continue
             if pcode and classify_od_movement(pcode, cand_arm, dest_arm) is None:
                 continue
-            dist = self._dist_to_poly(first_pt, cand_poly)
-            if dist < best_dist:
-                best_dist = dist
+            valid_candidates.append((cand_arm, cand_poly))
+        if not valid_candidates:
+            return None
+        # Allow a wider spawn radius when the junction has only one physically valid origin arm (e.g. Gate A at C11)
+        best_dist = (0.45 if len(valid_candidates) == 1 else 0.26) * max_dim
+        best_arm: Optional[str] = None
+        for cand_arm, cand_poly in valid_candidates:
+            d_first = self._dist_to_poly(first_pt, cand_poly)
+            d_exit = self._dist_to_poly(exit_pt, cand_poly)
+            if d_first < best_dist and d_first < d_exit:
+                best_dist = d_first
                 best_arm = cand_arm
         return best_arm
 
@@ -1055,12 +1418,40 @@ class Stream:
         p_str = str(self.job.get("path") or "")
         return bool(p_str) and not self.job.get("deferred_download") and Path(p_str).is_file()
 
+    def _camera_view_key(self) -> str:
+        name = str(self.job.get("name") or "")
+        m = re.match(r"^(C\d+_Lens\d+_\d{4}-\d\d-\d\d)", name, flags=re.I)
+        if m:
+            return m.group(1).upper()
+        m2 = re.match(r"^(C\d+_Lens\d+)", name, flags=re.I)
+        return m2.group(1).upper() if m2 else ""
+
     def _clean_thumb_path(self) -> Path:
         return self.hub._clean_frames_dir / f"clean_v{self.job['no']}.jpg"
 
+    def _clean_cam_thumb_path(self) -> Optional[Path]:
+        ckey = self._camera_view_key()
+        return (self.hub._clean_frames_dir / f"cam_{ckey}.jpg") if ckey else None
+
+    def _persist_clean_frame_bytes(self, raw_bgr: np.ndarray) -> None:
+        try:
+            f_resized = cv2.resize(raw_bgr, (1280, max(2, int(1280 * raw_bgr.shape[0] / max(1, raw_bgr.shape[1])))))
+            jpg_bytes = cv2.imencode(".jpg", f_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes()
+            dest = self._clean_thumb_path()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.is_file():
+                dest.write_bytes(jpg_bytes)
+            cam_dest = self._clean_cam_thumb_path()
+            if cam_dest is not None and not cam_dest.is_file():
+                cam_dest.write_bytes(jpg_bytes)
+                self.hub.refresh_sibling_camera_previews(self._camera_view_key(), exclude_no=self.job["no"])
+        except Exception:
+            pass
+
     def ensure_clean_thumb_saved(self) -> None:
         dest = self._clean_thumb_path()
-        if dest.is_file():
+        cam_dest = self._clean_cam_thumb_path()
+        if dest.is_file() and (cam_dest is None or cam_dest.is_file()):
             return
         p_str = str(self.job.get("path") or "")
         if not p_str or not Path(p_str).is_file():
@@ -1074,9 +1465,7 @@ class Stream:
                 ok, f = cap.read()
             cap.release()
             if ok and f is not None:
-                f_resized = cv2.resize(f, (1280, max(2, int(1280 * f.shape[0] / max(1, f.shape[1])))))
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(cv2.imencode(".jpg", f_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes())
+                self._persist_clean_frame_bytes(f)
         except Exception:
             pass
 
@@ -1110,47 +1499,51 @@ class Stream:
             cap.release()
             if ok and raw is not None:
                 frame = raw
-                dest = self._clean_thumb_path()
-                if not dest.is_file():
+                self._persist_clean_frame_bytes(raw)
+        if frame is None:
+            for cand_thumb in (self._clean_thumb_path(), self._clean_cam_thumb_path()):
+                if cand_thumb is not None and cand_thumb.is_file():
                     try:
-                        f_resized = cv2.resize(raw, (1280, max(2, int(1280 * raw.shape[0] / max(1, raw.shape[1])))))
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        dest.write_bytes(cv2.imencode(".jpg", f_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes())
+                        cached = cv2.imread(str(cand_thumb))
+                        if cached is not None:
+                            frame = cached
+                            break
                     except Exception:
                         pass
-        if frame is None and self._clean_thumb_path().is_file():
-            try:
-                cached = cv2.imread(str(self._clean_thumb_path()))
-                if cached is not None:
-                    frame = cached
-            except Exception:
-                pass
-        if frame is None:
-            frame = np.full((720, 1280, 3), 12, dtype=np.uint8)
+        if frame is not None:
+            self._has_real_preview_frame = True
+        else:
+            self._has_real_preview_frame = False
+            frame = np.full((720, 1280, 3), 14, dtype=np.uint8)
             cv2.putText(
                 frame,
-                f"QUEUED IN ROLLING DISK CACHE: {self.job.get('name', '')}",
-                (38, 668),
+                f"LOADING CAMERA PREVIEW: {self.job.get('name', '')}",
+                (38, 360),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.68,
+                0.72,
                 (0, 214, 255),
                 2,
                 cv2.LINE_AA,
             )
             cv2.putText(
                 frame,
-                "Auto-downloads via rclone as soon as a parallel GPU slot opens (prevents disk overflow)",
-                (38, 698),
+                "Queued in rolling disk cache — fetching reference frame automatically...",
+                (38, 398),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.50,
-                (215, 215, 215),
+                0.52,
+                (220, 220, 220),
                 1,
                 cv2.LINE_AA,
             )
 
         g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
         if g_polys:
-            draw_gates(frame, g_polys, gate_center=self.gate_center)
+            draw_gates(
+                frame,
+                g_polys,
+                gate_center=self.gate_center,
+                place_code=str(self.job.get("place_code") or ""),
+            )
             draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
         else:
             draw_line(
@@ -1429,6 +1822,9 @@ class Stream:
 
         self.hls, self.hq = None, None
         ev_fields = [
+            "camera_id",
+            "place_code",
+            "place_name",
             "date",
             "playback_s",
             "time_s",
@@ -1600,7 +1996,11 @@ class Stream:
             "external": "EXTERNAL",
         }
         step_sec = self.settings.interval_min * 60
+        cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
         row = {
+            "camera_id": cam_id,
+            "place_code": p_code,
+            "place_name": p_name,
             "date": self.job.get("date", ""),
             "playback_s": t.get("playback_s", 0.0),
             "time_s": t["time_s"],
@@ -1727,7 +2127,15 @@ class Stream:
                     if (verifier_on or self.settings.save_review) and det_cat in ("Van", "Freight"):
                         self.keep_view(t, i, frame, raw_box, found)
 
-                pt = np.array([(sbox[0] + sbox[2]) * 0.5, sbox[3]], dtype=float)
+                # Clamp tracking point slightly inside frame bounds so bottom-clipped foreground vehicles
+                # (sbox[3] == H on close foreground roads like C11 Sea St) cleanly intersect edge-reaching gates.
+                pt = np.array(
+                    [
+                        float(np.clip((sbox[0] + sbox[2]) * 0.5, 2.0, max(2.0, W - 3.0))),
+                        float(np.clip(sbox[3], 2.0, max(2.0, H - 4.0))),
+                    ],
+                    dtype=float,
+                )
                 cat = best_category(t, det_cat) or det_cat
                 if "first_pt" not in t:
                     t["first_pt"] = pt.copy()
@@ -1738,13 +2146,21 @@ class Stream:
                 # ENTRY = crossing a gate segment toward the junction centre (sets origin arm);
                 # EXIT  = crossing a gate segment away from the centre (sets destination arm -> classify movement).
                 if self.gate_polys and prev_pt is not None and not t.get("od_counted"):
+                    pcode_up = str(self.job.get("place_code") or "").upper()
+                    od_spec = PLACE_OD_SPECS.get(pcode_up, {})
+                    entry_only_set = set(od_spec.get("entry_only_arms") or [])
+                    exit_only_set = set(od_spec.get("exit_only_arms") or [])
                     for arm, g_poly, _g_lbl in self.gate_polys:
                         crossing_entry = self._segment_crossing_is_entry(prev_pt, pt, g_poly)
                         if crossing_entry is not None:
                             if crossing_entry:
+                                if arm in exit_only_set:
+                                    continue
                                 t["origin_arm"] = arm
                                 t["origin_t"] = round(i / fps, 2)
                                 break
+                            if arm in entry_only_set:
+                                continue
                             origin = t.get("origin_arm")
                             if origin is None:
                                 origin = self._infer_spawn_origin_arm(
@@ -1752,7 +2168,7 @@ class Stream:
                                 )
                             if origin is None or arm == origin:
                                 break
-                            mv = classify_od_movement(self.job.get("place_code", ""), origin, arm)
+                            mv = classify_od_movement(pcode_up, origin, arm)
                             if mv:
                                 t["od_counted"] = True
                                 mtype = mv["type"]
@@ -1767,11 +2183,14 @@ class Stream:
                                 self.od_counts[mtype][cat] += 1
                                 self.od_movement_counts[mid] += 1
                                 t_sec = round(i / fps, 2)
+                                cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
                                 self.od_rows.append(
                                     {
+                                        "camera_id": cam_id,
+                                        "place_code": p_code,
+                                        "place_name": p_name,
                                         "time_s": t_sec,
                                         "clock": clock(t_sec, self.job.get("start_time")),
-                                        "place_code": self.job.get("place_code", ""),
                                         "origin_arm": origin,
                                         "dest_arm": arm,
                                         "movement_id": mid,
@@ -1845,7 +2264,12 @@ class Stream:
         video_sec = (i + 1) / fps
         if canvas is not None:
             if self.gate_polys:
-                draw_gates(canvas, self.gate_polys, gate_center=self.gate_center)
+                draw_gates(
+                    canvas,
+                    self.gate_polys,
+                    gate_center=self.gate_center,
+                    place_code=str(self.job.get("place_code") or ""),
+                )
                 draw_od_panel(canvas, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
             else:
                 draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
@@ -1890,14 +2314,14 @@ class Stream:
             if not completed_slice.empty:
                 LOG.interval(
                     f"Completed {self.settings.interval_min}-min interval on Video {self.job['no']} ({self.job['name']}):\n"
-                    + as_text(completed_slice, self.settings)
+                    + as_text(completed_slice, self.settings, cfg=self.job)
                 )
             self.next_report += 1
 
         if (i - self.saved_at) >= 60 * fps:
             tbl = self.table(i + 1)
             self.intervals_cache = tbl.to_dict("records")
-            self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings), self._save_checkpoint()))
+            self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings, cfg=self.job), self._save_checkpoint()))
             self.saved_at = i
 
     def close_writer(self) -> None:
@@ -1948,7 +2372,7 @@ class Stream:
 
         table = self.table(self.done + 1)
         self.intervals_cache = table.to_dict("records")
-        self._safe_disk_write(lambda: save_counts(table, self.tag, self.settings))
+        self._safe_disk_write(lambda: save_counts(table, self.tag, self.settings, cfg=self.job))
         od_csv: Optional[Path] = None
         if self.od_rows:
             od_csv = self.settings.work_dir / f"od_counts_{self.tag}.csv"
@@ -2035,11 +2459,12 @@ class Stream:
             self.frame_ver += 1
             self._publish_ws_packet(self.last_img, video_sec=(self.done + 1) / self.fps)
 
-        # Rebuild global reports whenever a stream finishes
+        # Rebuild global reports & persist Live Workspace snapshot whenever a stream finishes
         try:
             self.hub.final_report = build_final_reports(self.hub)
         except Exception:
             pass
+        self.hub.save_workspace_state()
 
     def fail(self, exc: Optional[BaseException] = None) -> None:
         tb_txt = traceback.format_exc()
@@ -2060,8 +2485,12 @@ class Stream:
             if t.get("counted") and not t.get("done"):
                 cat = best_category(t, None)
                 if cat in COLUMNS:
+                    cam_id, p_code, p_name, _, _ = resolve_video_identity(self.job)
                     self.rows.append(
                         {
+                            "camera_id": cam_id,
+                            "place_code": p_code,
+                            "place_name": p_name,
                             "date": self.job.get("date", ""),
                             "playback_s": t.get("playback_s", 0.0),
                             "time_s": t["time_s"],
@@ -2082,7 +2511,7 @@ class Stream:
             try:
                 tbl = self.table(self.done + 1)
                 self.intervals_cache = tbl.to_dict("records")
-                self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings), self._save_checkpoint()))
+                self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings, cfg=self.job), self._save_checkpoint()))
             except Exception:
                 pass
 
@@ -2092,11 +2521,24 @@ class Stream:
             self.frame_ver += 1
             _, seen_sec = self._progress_pct_and_sec()
             self._publish_ws_packet(self.last_img, video_sec=seen_sec)
+        self.hub.save_workspace_state()
 
 
 def per_video_counts(results: List[Tuple[Dict[str, Any], List[Dict[str, Any]], pd.DataFrame, Optional[str], str]]) -> pd.DataFrame:
-    t = pd.concat([table.assign(video=job["no"]) for job, _, table, _, _ in results])
-    return t.groupby(["video", "direction"], sort=False)[COLUMNS + ["Total"]].sum()
+    enriched = []
+    for job, _, table, _, _ in results:
+        cam_id, p_code, p_name, _, vid_file = resolve_video_identity(job)
+        enriched.append(
+            table.assign(
+                video=job["no"],
+                camera_id=cam_id,
+                place_code=p_code,
+                place_name=p_name,
+                file=vid_file,
+            )
+        )
+    t = pd.concat(enriched)
+    return t.groupby(["video", "camera_id", "place_code", "place_name", "file", "direction"], sort=False)[COLUMNS + ["Total"]].sum()
 
 
 def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
@@ -2126,7 +2568,9 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
         )
 
     everything = pd.concat([t.assign(file=job["name"], video=job["no"]) for job, _, t, _, _ in results])
-    everything.to_csv(settings.work_dir / "counts_all_videos.csv", index=False)
+    combined_csv_blocks = "\n\n".join(as_csv(t, settings, cfg=job).rstrip("\r\n") for job, _, t, _, _ in results) + "\n"
+    (settings.work_dir / "counts_all_videos.csv").write_text(combined_csv_blocks, encoding="utf-8", newline="")
+    everything.to_csv(settings.work_dir / "counts_all_videos_flat.csv", index=False)
 
     pv_df = per_video_counts(results).reset_index()
     pv_df.to_csv(settings.work_dir / "counts_per_video.csv", index=False)
@@ -2226,8 +2670,9 @@ def run_pipeline(hub: PipelineHub) -> None:
                 if not settings.run_videos or job["no"] in settings.run_videos
             ]
         else:
-            # Probe NVENC once even with empty initial video list
+            # Probe NVENC once even with empty initial video list & restore any persisted Live Workspace
             hub.nvenc_ok = probe_gpu_video([], settings, hub.num_gpus)
+            hub.restore_workspace_from_disk()
 
         rm = ResourceManager(hub)
 

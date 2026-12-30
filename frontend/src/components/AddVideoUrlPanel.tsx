@@ -103,7 +103,7 @@ export default function AddVideoUrlPanel({
 
   return (
     <section
-      className="rounded-2xl border-2 p-4 sm:p-5"
+      className="rounded-2xl border-2 p-3 sm:p-5"
       style={{
         backgroundColor: "var(--ui-surface)",
         borderColor: "var(--ui-accent)",
@@ -245,11 +245,11 @@ export default function AddVideoUrlPanel({
         </div>
 
         {/* Footer Actions: Add Another Video Row + Time Window + Submit */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+        <div className="flex flex-col items-stretch justify-between gap-3 pt-1 text-xs sm:flex-row sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={addRow}
-            className="inline-flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-black transition hover:opacity-90"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border-2 px-3 py-2 font-black transition hover:opacity-90 sm:w-auto sm:py-1.5"
             style={{
               backgroundColor: "#000000",
               borderColor: "var(--ui-accent)",
@@ -311,7 +311,7 @@ export default function AddVideoUrlPanel({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black uppercase tracking-wide text-black shadow-md transition hover:opacity-90 disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-wide text-black shadow-md transition hover:opacity-90 disabled:opacity-50 sm:w-auto sm:py-2"
               style={{ backgroundColor: "var(--ui-accent)" }}
             >
               {submitting ? (

@@ -247,7 +247,7 @@ export default function DashboardPage() {
     : status?.dir_labels?.out || "OUTBOUND";
 
   return (
-    <div className="min-h-screen pb-14">
+    <div className="min-h-screen overflow-x-hidden pb-20 sm:pb-14">
       <TopNavbar
         config={config}
         status={status}
@@ -264,21 +264,21 @@ export default function DashboardPage() {
         onOpenCustomizer={() => setDrawerOpen(true)}
       />
 
-      <main className="mx-auto flex max-w-[1760px] flex-col gap-5 px-4 pt-5 sm:px-6">
+      <main className="mx-auto flex max-w-[1760px] flex-col gap-3.5 px-2.5 pt-3.5 sm:gap-5 sm:px-6 sm:pt-5">
         {/* Offline Connection Helper Banner */}
         {!connected && hydrated && (
           <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 text-xs"
+            className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border-2 p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:p-4"
             style={{
               backgroundColor: "var(--ui-surface)",
               borderColor: "var(--ui-accent)",
             }}
           >
-            <div>
+            <div className="min-w-0">
               <div className="text-sm font-black uppercase" style={{ color: "var(--ui-accent)" }}>
                 Waiting for RunPod GPU Backend Connection...
               </div>
-              <p className="mt-0.5" style={{ color: "var(--ui-muted)" }}>
+              <p className="mt-0.5 break-words" style={{ color: "var(--ui-muted)" }}>
                 {config.backendUrl
                   ? `Polling remote RunPod API: ${config.backendUrl} (${lastError || "connecting..."})`
                   : "Polling RunPod proxy (/backend-proxy -> :8000). If hosting externally (e.g. Vercel), click Connect RunPod Pod to paste your Pod ID."}
@@ -286,7 +286,7 @@ export default function DashboardPage() {
             </div>
             <button
               onClick={() => setDrawerOpen(true)}
-              className="rounded-xl px-4 py-2 font-black text-black transition hover:opacity-90"
+              className="w-full rounded-xl px-4 py-2.5 text-center font-black text-black transition hover:opacity-90 sm:w-auto sm:py-2"
               style={{ backgroundColor: "var(--ui-accent)" }}
             >
               Connect RunPod Pod
@@ -331,7 +331,7 @@ export default function DashboardPage() {
 
             {/* Live Zero-Delay Camera Stream Cards */}
             {config.widgets.cameraGrid && status && status.videos.length > 0 && (
-              <section className={`grid gap-5 ${gridColsClass}`}>
+              <section className={`grid gap-3.5 sm:gap-5 ${gridColsClass}`}>
                 {status.videos.map((v) => (
                   <VideoStreamCard
                     key={v.no}
@@ -405,7 +405,7 @@ export default function DashboardPage() {
       {/* High-Contrast Yellow/Black Toast */}
       {toast && (
         <div
-          className="fixed bottom-5 right-5 z-50 rounded-xl border-2 px-4 py-2.5 text-xs font-black shadow-2xl"
+          className="fixed bottom-3 left-3 right-3 z-50 rounded-xl border-2 px-4 py-2.5 text-center text-xs font-black shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:max-w-md sm:text-left"
           style={{
             backgroundColor: "#000000",
             borderColor: "#FFD600",

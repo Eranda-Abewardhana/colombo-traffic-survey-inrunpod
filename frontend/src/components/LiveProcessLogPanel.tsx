@@ -78,21 +78,21 @@ export default function LiveProcessLogPanel({ logs, config }: LiveProcessLogPane
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex w-full flex-wrap items-center gap-2 text-xs sm:w-auto">
           <div
-            className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1"
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border px-2.5 py-1 sm:flex-initial"
             style={{
               backgroundColor: "var(--ui-surface-alt)",
               borderColor: "var(--ui-border)",
             }}
           >
-            <Search className="h-3.5 w-3.5" style={{ color: "var(--ui-muted)" }} />
+            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--ui-muted)" }} />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter logs..."
-              className="w-32 bg-transparent text-xs outline-none sm:w-44"
+              className="w-full min-w-0 bg-transparent text-xs outline-none sm:w-44"
             />
           </div>
 
@@ -138,7 +138,7 @@ export default function LiveProcessLogPanel({ logs, config }: LiveProcessLogPane
       </div>
 
       <div
-        className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 text-[11px]"
+        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b px-3 py-2 text-[11px] sm:flex-wrap sm:overflow-visible sm:px-4"
         style={{
           backgroundColor: "var(--ui-surface-alt)",
           borderColor: "var(--ui-border)",
@@ -150,7 +150,7 @@ export default function LiveProcessLogPanel({ logs, config }: LiveProcessLogPane
             <button
               key={tag}
               onClick={() => setActiveFilter(tag)}
-              className="rounded-md px-2.5 py-1 font-mono font-black transition"
+              className="shrink-0 rounded-md px-2.5 py-1 font-mono font-black transition"
               style={{
                 backgroundColor: active ? "var(--ui-accent)" : "transparent",
                 color: active ? "#000000" : "var(--ui-muted)",

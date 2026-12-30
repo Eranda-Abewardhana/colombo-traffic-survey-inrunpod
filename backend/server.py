@@ -395,9 +395,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
         j = find_job(no)
         st = find_stream(no)
         if not st.is_source_ready():
-            clean_p = st._clean_thumb_path()
-            if clean_p.is_file():
-                return Response(content=clean_p.read_bytes(), media_type="image/jpeg")
+            for cand_p in (st._clean_thumb_path(), st._clean_cam_thumb_path()):
+                if cand_p is not None and cand_p.is_file():
+                    return Response(content=cand_p.read_bytes(), media_type="image/jpeg")
             hub.materialize_stream_source(st)
         s_min = float(j.get("start_min") or 0.0)
         cap = cv2.VideoCapture(j["path"])
@@ -408,9 +408,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
             ok, f = cap.read()
         cap.release()
         if not ok:
-            clean_p = st._clean_thumb_path()
-            if clean_p.is_file():
-                return Response(content=clean_p.read_bytes(), media_type="image/jpeg")
+            for cand_p in (st._clean_thumb_path(), st._clean_cam_thumb_path()):
+                if cand_p is not None and cand_p.is_file():
+                    return Response(content=cand_p.read_bytes(), media_type="image/jpeg")
             raise HTTPException(status_code=404, detail="Clean reference frame not ready")
         f = cv2.resize(f, (1280, int(1280 * f.shape[0] / f.shape[1])))
         return Response(content=cv2.imencode(".jpg", f)[1].tobytes(), media_type="image/jpeg")
@@ -464,6 +464,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 "arms": s["arms"],
                 "arm_labels": s["arm_labels"],
                 "arm_zones": s.get("arm_zones", {}),
+                "entry_only_arms": s.get("entry_only_arms", []),
+                "exit_only_arms": s.get("exit_only_arms", []),
                 "od_movements": s["od_movements"],
             }
             for code, s in PLACE_OD_SPECS.items()
@@ -474,6 +476,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "arms": spec["arms"],
             "arm_labels": spec["arm_labels"],
             "arm_zones": spec.get("arm_zones", {}),
+            "entry_only_arms": spec.get("entry_only_arms", []),
+            "exit_only_arms": spec.get("exit_only_arms", []),
             "od_movements": spec["od_movements"],
             "movement_colors": MOVEMENT_COLORS,
             "gates": j.get("gates") or [],
@@ -710,6 +714,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "process.log",
             "lines.json",
             "gates.json",
+            "ui_config.json",
+            "workspace_state.json",
         ]
         if include_previews:
             patterns.append("preview_*.mp4")
@@ -724,7 +730,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     if p.is_file() and p.name not in seen:
                         seen.add(p.name)
                         zf.write(p, arcname=p.name)
-            # Also include all saved History CSVs & metadata!
+            # Also include all saved History CSVs & metadata + mid-run checkpoints!
             hist_root = work / "history"
             if hist_root.is_dir():
                 for hp in sorted(hist_root.rglob("*")):
@@ -733,12 +739,128 @@ def create_app(hub: PipelineHub) -> FastAPI:
                             continue
                         rel = f"history/{hp.relative_to(hist_root).as_posix()}"
                         zf.write(hp, arcname=rel)
+            ckpt_root = work / "checkpoints"
+            if ckpt_root.is_dir():
+                for cp in sorted(ckpt_root.glob("ckpt_*.json")):
+                    if cp.is_file():
+                        zf.write(cp, arcname=f"checkpoints/{cp.name}")
+            frames_root = work / "frames"
+            if frames_root.is_dir():
+                for fp_img in sorted(frames_root.glob("frame_v*.jpg")):
+                    if fp_img.is_file():
+                        zf.write(fp_img, arcname=f"frames/{fp_img.name}")
         buf.seek(0)
         return StreamingResponse(
             buf,
             media_type="application/zip",
             headers={"Content-Disposition": "attachment; filename=vehicle_counts_results.zip"},
         )
+
+    # ==================== Zero-Loss CI/CD History & Config Backup / Restore ====================
+
+    def _validate_restore_rel_path(work_root: Path, rel_path: str) -> Path:
+        norm = rel_path.strip().replace("\\", "/").lstrip("/")
+        if not norm or ".." in norm.split("/"):
+            raise HTTPException(status_code=400, detail="Invalid restore relative path")
+        parts = norm.split("/")
+        top = parts[0]
+        allowed_roots = {
+            "lines.json",
+            "gates.json",
+            "ui_config.json",
+            "workspace_state.json",
+            "survey_summary.csv",
+            "final_report.json",
+        }
+        is_allowed_root_file = len(parts) == 1 and (
+            top in allowed_roots
+            or (top.startswith(("counts_", "events_", "od_counts_")) and top.endswith((".csv", ".txt")))
+        )
+        is_allowed_subdir = (
+            (top == "history" and len(parts) == 3)
+            or (top == "checkpoints" and len(parts) == 2)
+            or (top == "frames" and len(parts) == 2 and parts[1].endswith(".jpg"))
+        )
+        if not (is_allowed_root_file or is_allowed_subdir):
+            raise HTTPException(status_code=400, detail=f"Restore path not permitted: {norm}")
+        dest = (work_root / norm).resolve()
+        if work_root not in dest.parents:
+            raise HTTPException(status_code=400, detail="Path escapes work_dir")
+        return dest
+
+    @app.post("/api/backup/restore-file")
+    async def api_backup_restore_file(
+        req: Request,
+        rel_path: str = Query(...),
+        append: bool = Query(False),
+    ) -> Dict[str, Any]:
+        _verify_mutation_auth(hub, req)
+        work_root = hub.settings.work_dir.resolve()
+        dest = _validate_restore_rel_path(work_root, rel_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        mode = "ab" if append else "wb"
+        written = 0
+        with open(dest, mode) as fp:
+            async for chunk in req.stream():
+                if chunk:
+                    fp.write(chunk)
+                    written += len(chunk)
+        return {"ok": True, "rel_path": rel_path, "written": written, "total_size": dest.stat().st_size}
+
+    @app.post("/api/backup/restore-zip")
+    async def api_backup_restore_zip(req: Request) -> Dict[str, Any]:
+        """Allows 1-click ZIP backup upload directly from the Next.js History UI."""
+        _verify_mutation_auth(hub, req)
+        work_root = hub.settings.work_dir.resolve()
+        raw = await req.body()
+        restored_files = 0
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    try:
+                        dest = _validate_restore_rel_path(work_root, member.filename)
+                    except HTTPException:
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member, "r") as src_fp, open(dest, "wb") as dst_fp:
+                        shutil.copyfileobj(src_fp, dst_fp)
+                    restored_files += 1
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid ZIP archive")
+        _reload_restored_state()
+        cnt = len(hub.history.list_entries())
+        LOG.ok("RESTORE", f"Restored {restored_files} file(s) from uploaded backup ZIP ({cnt} History runs online).")
+        return {"ok": True, "restored_files": restored_files, "history_count": cnt}
+
+    def _reload_restored_state() -> None:
+        ui_cfg_path = hub.settings.work_dir / "ui_config.json"
+        if ui_cfg_path.is_file():
+            try:
+                apply_ui_overrides(hub.settings, json.loads(ui_cfg_path.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        rep_path = hub.settings.work_dir / "final_report.json"
+        if rep_path.is_file() and not hub.final_report:
+            try:
+                hub.final_report = json.loads(rep_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        hub.history.upgrade_csv_exports(hub.settings)
+        hub.restore_workspace_from_disk()
+
+    @app.post("/api/backup/reload-state")
+    async def api_backup_reload_state(req: Request) -> Dict[str, Any]:
+        _verify_mutation_auth(hub, req)
+        _reload_restored_state()
+        cnt = len(hub.history.list_entries())
+        ws_cnt = len(hub.streams)
+        LOG.ok(
+            "RESTORE",
+            f"Reloaded persistent state ({cnt} History run(s) & {ws_cnt} Live Workspace video(s) active).",
+        )
+        return {"ok": True, "history_count": cnt, "workspace_videos": ws_cnt}
 
     @app.get("/api/download/{filename}")
     def api_download(filename: str) -> FileResponse:

@@ -62,13 +62,31 @@ export default function TelemetryStrip({ config, status, onControl }: TelemetryS
                 </span>
               )}
             </div>
-            <div className="font-mono text-xs" style={{ color: "var(--ui-muted)" }}>
-              Uptime: <b style={{ color: "var(--ui-text)" }}>{formatDuration(status.uptime_s)}</b> ·{" "}
-              <b style={{ color: "var(--ui-accent)" }}>{status.fps.toFixed(1)} det/s</b> · CPU{" "}
-              <b>{status.cpu_pct}%</b> · RAM{" "}
-              <b>
-                {status.ram_used_gb}/{status.ram_total_gb}GB
-              </b>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] sm:text-xs" style={{ color: "var(--ui-muted)" }}>
+              <span>
+                Uptime: <b style={{ color: "var(--ui-text)" }}>{formatDuration(status.uptime_s)}</b>
+              </span>
+              <span>·</span>
+              <b style={{ color: "var(--ui-accent)" }}>{status.fps.toFixed(1)} det/s</b>
+              <span>·</span>
+              <span>
+                CPU <b>{status.cpu_pct}%</b>
+              </span>
+              <span>·</span>
+              <span>
+                RAM{" "}
+                <b>
+                  {status.ram_used_gb}/{status.ram_total_gb}GB
+                </b>
+              </span>
+              {typeof status.disk_free_gb === "number" && (
+                <>
+                  <span>·</span>
+                  <span>
+                    Disk <b style={{ color: "var(--ui-accent)" }}>{status.disk_free_gb}GB free</b>
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -77,10 +95,13 @@ export default function TelemetryStrip({ config, status, onControl }: TelemetryS
               const isDone =
                 status.phase === "completed" || (currentIdx > idx && status.phase !== "failed");
               const isActive = normalizedPhase === st.id && status.phase !== "completed";
+              const isLastOdd = idx === STAGES.length - 1;
               return (
                 <div
                   key={st.id}
-                  className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition"
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-bold transition sm:px-3 ${
+                    isLastOdd ? "col-span-2 sm:col-span-1" : ""
+                  }`}
                   style={{
                     backgroundColor: isActive ? "var(--ui-accent)" : "var(--ui-surface-alt)",
                     borderColor: isActive || isDone ? "var(--ui-accent)" : "var(--ui-border)",
@@ -145,14 +166,14 @@ export default function TelemetryStrip({ config, status, onControl }: TelemetryS
               return (
                 <div
                   key={g.id}
-                  className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
+                  className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 sm:w-auto"
                   style={{
                     backgroundColor: "var(--ui-surface-alt)",
                     borderColor: "var(--ui-border)",
                   }}
                 >
-                  <Cpu className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} />
-                  <span className="font-bold">
+                  <Cpu className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--ui-accent)" }} />
+                  <span className="truncate font-bold">
                     GPU{g.id} ({g.name})
                   </span>
                   <span className="font-mono text-[11px]" style={{ color: "var(--ui-muted)" }}>
@@ -175,7 +196,7 @@ export default function TelemetryStrip({ config, status, onControl }: TelemetryS
               <span style={{ color: "var(--ui-muted)" }}>Parallel:</span>
               <button
                 onClick={() => onControl("add_parallel", { delta: -1 })}
-                className="rounded p-0.5 transition hover:opacity-80"
+                className="rounded p-1.5 transition hover:opacity-80 sm:p-0.5"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -184,7 +205,7 @@ export default function TelemetryStrip({ config, status, onControl }: TelemetryS
               </span>
               <button
                 onClick={() => onControl("add_parallel", { delta: 1 })}
-                className="rounded p-0.5 transition hover:opacity-80"
+                className="rounded p-1.5 transition hover:opacity-80 sm:p-0.5"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>

@@ -354,11 +354,11 @@ export default function VideoStreamCard({
     >
       {/* Card Top Header */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+        className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-2.5 sm:items-center sm:px-4 sm:py-3"
         style={{ borderColor: "var(--ui-border)" }}
       >
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span
               className="rounded px-2 py-0.5 font-mono text-[11px] font-black text-black"
               style={{ backgroundColor: "var(--ui-accent)" }}
@@ -374,7 +374,9 @@ export default function VideoStreamCard({
                 {video.place_name ? ` · ${video.place_name}` : ""}
               </span>
             )}
-            <span className="truncate text-sm font-extrabold">{video.name}</span>
+            <span className="break-all text-xs font-extrabold sm:truncate sm:text-sm">
+              {video.name}
+            </span>
           </div>
           <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>
             {video.total_min} min · {video.width}×{video.height} @ {video.fps} fps ·{" "}
@@ -453,11 +455,21 @@ export default function VideoStreamCard({
             }`}
           />
 
+          {/* Queued Slot Notice so users immediately see why queued streams wait while active GPU slots run */}
+          {(activeState === "queued" || activeState === "throttled") && (
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-12 flex items-center gap-2 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur sm:right-auto">
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#FFD600]" />
+              <span className="truncate">
+                Queued for free GPU slot · Tap <b className="text-[#FFD600]">Play</b> to run immediately
+              </span>
+            </div>
+          )}
+
           {/* Latest Vehicle Crossing Live Flash */}
           {recentEvt && activeState === "running" && (
-            <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur">
-              <span className="h-2 w-2 rounded-full bg-[#FFD600]" />
-              <span>
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-12 flex items-center gap-2 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur sm:bottom-3 sm:left-3 sm:right-auto">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#FFD600]" />
+              <span className="truncate">
                 Counted <b className="text-[#FFD600]">{recentEvt.cat}</b> (
                 {recentEvt.dir.toUpperCase()}) @ {recentEvt.clock}
               </span>
@@ -466,7 +478,7 @@ export default function VideoStreamCard({
 
           <button
             onClick={toggleFullscreen}
-            className="absolute right-3 top-3 rounded-lg border border-[#FFD600] bg-black/80 p-1.5 text-[#FFD600] opacity-0 transition group-hover:opacity-100"
+            className="absolute right-2.5 top-2.5 rounded-lg border border-[#FFD600] bg-black/80 p-1.5 text-[#FFD600] opacity-90 transition sm:right-3 sm:top-3 sm:opacity-0 sm:group-hover:opacity-100"
             title="Toggle fullscreen"
           >
             <Maximize2 className="h-4 w-4" />
@@ -486,7 +498,7 @@ export default function VideoStreamCard({
       </div>
 
       {/* Player Controls + Direction Mode + Counts */}
-      <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-4">
         {/* Resumable Interruption Notice when FAILED (or restored from mid-run checkpoint) */}
         {(activeState === "failed" || (activeState === "waiting" && canResume)) && (
           <div
@@ -636,10 +648,10 @@ export default function VideoStreamCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
             <button
               onClick={() => onEditLine(video.no)}
-              className="inline-flex items-center gap-1 rounded-lg border-2 px-2.5 py-1.5 font-black transition hover:opacity-90"
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border-2 px-2.5 py-2 font-black transition hover:opacity-90 sm:flex-initial sm:py-1.5"
               style={{
                 backgroundColor: "#000000",
                 borderColor: "var(--ui-accent)",
@@ -652,7 +664,7 @@ export default function VideoStreamCard({
             {video.last_history_id && (
               <button
                 onClick={() => onOpenHistoryReplay(video.last_history_id!)}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-black text-black transition hover:opacity-90"
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-2 font-black text-black transition hover:opacity-90 sm:flex-initial sm:py-1.5"
                 style={{ backgroundColor: "var(--ui-accent)" }}
               >
                 <History className="h-3.5 w-3.5" /> Watch History Replay
@@ -749,9 +761,13 @@ export default function VideoStreamCard({
             return (
               <div className="space-y-1.5">
                 {odRows.map((row) => (
-                  <div key={row.key} className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <div
+                    key={row.key}
+                    className="flex flex-wrap items-center gap-1.5 rounded-lg border p-2 text-[11px] sm:rounded-none sm:border-0 sm:p-0 sm:text-xs"
+                    style={{ borderColor: "var(--ui-border)" }}
+                  >
                     <span
-                      className="min-w-[84px] rounded px-2 py-0.5 text-center text-[11px] font-black text-black"
+                      className="min-w-[78px] rounded px-2 py-0.5 text-center text-[10px] font-black text-black sm:min-w-[84px] sm:text-[11px]"
                       style={{ backgroundColor: row.color }}
                     >
                       {row.label}
@@ -929,7 +945,7 @@ export default function VideoStreamCard({
                   Waiting for counted vehicle crossings...
                 </div>
               ) : (
-                <table className="w-full border-collapse text-xs">
+                <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-xs">
                   <thead>
                     <tr
                       className="border-b font-black"
