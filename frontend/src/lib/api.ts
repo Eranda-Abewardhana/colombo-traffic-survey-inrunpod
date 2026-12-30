@@ -372,6 +372,8 @@ export async function fetchAtomicLivePacket(
   pct: number;
   clock: string;
   count_mode: CountMode;
+  can_resume?: boolean;
+  last_error?: string | null;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
   od_counts?: OdCounts;

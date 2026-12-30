@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Download,
@@ -10,6 +11,7 @@ import {
   Maximize2,
   Pause,
   Play,
+  RotateCcw,
   Square,
   Trash2,
   Zap,
@@ -49,6 +51,8 @@ interface SyncedFrameMeta {
   pct: number;
   clock: string;
   count_mode: CountMode;
+  can_resume?: boolean;
+  last_error?: string | null;
   counts_in: Record<string, number>;
   counts_out: Record<string, number>;
   od_counts?: OdCounts;
@@ -144,6 +148,8 @@ export default function VideoStreamCard({
               pct: pkt.pct,
               clock: pkt.clock,
               count_mode: pkt.count_mode,
+              can_resume: pkt.can_resume,
+              last_error: pkt.last_error,
               counts_in: pkt.counts_in,
               counts_out: pkt.counts_out,
               od_counts: pkt.od_counts,
@@ -160,6 +166,8 @@ export default function VideoStreamCard({
               pct: pkt.pct,
               clock: pkt.clock,
               count_mode: pkt.count_mode,
+              can_resume: pkt.can_resume,
+              last_error: pkt.last_error,
               counts_in: pkt.counts_in,
               counts_out: pkt.counts_out,
               od_counts: pkt.od_counts,
@@ -206,6 +214,8 @@ export default function VideoStreamCard({
             pct: hdr.pct,
             clock: hdr.clock,
             count_mode: hdr.count_mode || video.count_mode,
+            can_resume: hdr.can_resume,
+            last_error: hdr.last_error ?? null,
             counts_in: hdr.counts_in || {},
             counts_out: hdr.counts_out || {},
             od_counts: hdr.od_counts,
@@ -311,6 +321,12 @@ export default function VideoStreamCard({
   const countsIn = syncMeta?.counts_in || video.counts_in;
   const countsOut = syncMeta?.counts_out || video.counts_out;
   const recentEvt = syncMeta?.recent_event || video.recent_event;
+  const canResume = Boolean(
+    syncMeta?.can_resume ??
+      video.can_resume ??
+      (activeState === "failed" && activePct > 0 && activePct < 100)
+  );
+  const lastError = syncMeta?.last_error ?? video.last_error ?? null;
 
   const visibleCats = config.categoryOrder.filter(
     (c) => !config.hiddenCategories.includes(c)
@@ -388,12 +404,21 @@ export default function VideoStreamCard({
             className="rounded-full border px-2.5 py-0.5 text-[11px] font-black uppercase"
             style={{
               backgroundColor:
-                activeState === "running" ? "var(--ui-accent)" : "var(--ui-surface-alt)",
+                activeState === "running"
+                  ? "var(--ui-accent)"
+                  : activeState === "failed"
+                  ? "#000000"
+                  : "var(--ui-surface-alt)",
               borderColor:
-                activeState === "running" || activeState === "done"
+                activeState === "running" || activeState === "done" || activeState === "failed"
                   ? "var(--ui-accent)"
                   : "var(--ui-border)",
-              color: activeState === "running" ? "#000000" : "var(--ui-text)",
+              color:
+                activeState === "running"
+                  ? "#000000"
+                  : activeState === "failed"
+                  ? "var(--ui-accent)"
+                  : "var(--ui-text)",
             }}
           >
             {activeState === "throttled" ? "QUEUED" : activeState}
@@ -462,7 +487,49 @@ export default function VideoStreamCard({
 
       {/* Player Controls + Direction Mode + Counts */}
       <div className="flex flex-col gap-3 p-4">
-        {/* Player Transport Bar: Play, Pause, Stop, Speed 1x/2x/4x/Max, Yellow Line */}
+        {/* Resumable Interruption Notice when FAILED (or restored from mid-run checkpoint) */}
+        {(activeState === "failed" || (activeState === "waiting" && canResume)) && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-xs"
+            style={{
+              backgroundColor: "#000000",
+              borderColor: "var(--ui-accent)",
+              color: "#FFFFFF",
+            }}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[#FFD600]" />
+              <div className="min-w-0">
+                <div className="font-extrabold text-[#FFD600]">
+                  {canResume
+                    ? `Paused / Interrupted at ${activeClock} (${activePct.toFixed(1)}%) — all counted vehicles preserved`
+                    : "Stream stopped before first frame — ready to retry"}
+                </div>
+                {lastError && (
+                  <div className="truncate font-mono text-[11px] text-white/75" title={lastError}>
+                    {lastError}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                sendFastControl("video_resume");
+                onToast(
+                  canResume
+                    ? `Resuming Video ${video.no} from ${activeClock} (${activePct.toFixed(1)}%)`
+                    : `Retrying Video ${video.no}`
+                );
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#FFD600] px-3 py-1 font-black text-black transition hover:opacity-90"
+            >
+              <Play className="h-3.5 w-3.5 fill-black" />
+              {canResume ? `Resume from ${activePct.toFixed(1)}%` : "Retry Now"}
+            </button>
+          </div>
+        )}
+
+        {/* Player Transport Bar: Play/Resume, Restart 0%, Pause, Stop, Speed 1x/2x/4x/Max, Yellow Line */}
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2 text-xs"
           style={{
@@ -472,13 +539,49 @@ export default function VideoStreamCard({
         >
           <div className="flex flex-wrap items-center gap-1.5">
             <button
-              onClick={() => sendFastControl("video_start")}
+              onClick={() =>
+                sendFastControl(
+                  activeState === "failed" || canResume ? "video_resume" : "video_start"
+                )
+              }
               className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black text-black transition hover:opacity-90"
               style={{ backgroundColor: "var(--ui-accent)" }}
             >
               <Play className="h-3.5 w-3.5 fill-black" />
-              {activeState === "done" || activeState === "stopped" ? "Replay / Re-run" : "Play"}
+              {activeState === "failed"
+                ? canResume
+                  ? `Resume (${activePct.toFixed(1)}%)`
+                  : "Retry"
+                : canResume && (activeState === "waiting" || activeState === "paused")
+                ? `Resume (${activePct.toFixed(1)}%)`
+                : activeState === "done" || activeState === "stopped"
+                ? "Replay / Re-run"
+                : "Play"}
             </button>
+
+            {(activeState === "failed" || activeState === "paused" || activeState === "waiting") &&
+              canResume && (
+                <button
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Reset Video ${video.no} to 0.0% and re-count from the beginning instead of resuming at ${activePct.toFixed(1)}%?`
+                      )
+                    ) {
+                      sendFastControl("video_reset", { auto_start: true });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600]"
+                  style={{
+                    backgroundColor: "var(--ui-surface)",
+                    borderColor: "var(--ui-border)",
+                  }}
+                  title="Discard saved checkpoint and restart counting from 0.0%"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} />{" "}
+                  Restart 0%
+                </button>
+              )}
 
             <button
               onClick={() => sendFastControl("video_pause")}

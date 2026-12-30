@@ -230,7 +230,7 @@ class PipelineHub:
                 continue
             if s.cap is not None or s.state in ("running", "queued", "throttled", "paused"):
                 protected_paths.add(str(Path(p_str).resolve()))
-            elif s.state == "waiting" and not low_disk:
+            elif s.state in ("waiting", "failed") and not low_disk:
                 protected_paths.add(str(Path(p_str).resolve()))
 
         freed_mb = 0.0
@@ -766,6 +766,11 @@ class Stream:
         self.last_crossing_event: Optional[Dict[str, Any]] = None
         self.last_history_id: Optional[str] = None
         self._archived_current_run: bool = False
+        self._resume_pending: bool = False
+        self._tid_offset: int = 0
+        self.decode_start_frame: int = 0
+        self.last_error: Optional[str] = None
+        self._prev_preview_part: Optional[str] = None
 
         self.hls: Optional[LiveVideo] = None
         self.hq: Optional["queue.Queue[Optional[np.ndarray]]"] = None
@@ -796,7 +801,148 @@ class Stream:
         self.fps = float(job.get("fps", 25.0))
         self.confirm_frames = 2 if self.settings.frame_stride > 1 else 4
 
+        self._try_restore_checkpoint()
         self.render_initial_preview()
+
+    @property
+    def can_resume(self) -> bool:
+        has_prog = self.done >= self.first
+        not_finished = self.expected <= 0 or (self.done + 1) < int(0.995 * self.expected)
+        return bool(has_prog and not_finished and (self.state in ("failed", "paused") or self._resume_pending))
+
+    def _progress_pct_and_sec(self) -> Tuple[float, float]:
+        has_prog = self.done >= self.first
+        seen = max(0.0, (self.done + 1) / max(self.fps, 1e-3)) if has_prog else self.start_min * 60.0
+        if self.state == "done":
+            pct = 100.0
+        elif has_prog and self.expected > self.first:
+            pct = 100.0 * max(0, self.done + 1 - self.first) / max(1, self.expected - self.first)
+        else:
+            pct = 0.0
+        return min(100.0, max(0.0, pct)), seen
+
+    def _checkpoint_path(self) -> Path:
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(self.job.get("name") or f"video_{self.job['no']}"))
+        ckpt_dir = self.settings.work_dir / "checkpoints"
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        return ckpt_dir / f"ckpt_{safe_name}_s{int(self.start_min)}.json"
+
+    def _rebuild_counters_from_rows(self) -> None:
+        step_sec = max(1, self.settings.interval_min * 60)
+        self.live = Counter()
+        self.co2 = Counter()
+        for r in self.rows:
+            cat = r.get("category", "")
+            dkey = r.get("dir_key", "in")
+            if cat in COLUMNS:
+                k = int(float(r.get("time_s", 0.0)) // step_sec)
+                self.live[(k, dkey, cat)] += 1
+                self.co2[k] += float(r.get("co2_kg", 0.0))
+        self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
+        self.od_movement_counts = Counter()
+        for orow in self.od_rows:
+            mtype = orow.get("movement_type", "")
+            cat = orow.get("category", "")
+            mid = orow.get("movement_id", "")
+            if mtype in self.od_counts and cat in COLUMNS:
+                self.od_counts[mtype][cat] += 1
+            if mid:
+                self.od_movement_counts[mid] += 1
+
+    def _save_checkpoint(self) -> None:
+        if self.done < self.first:
+            return
+        ckpt = {
+            "name": self.job.get("name", ""),
+            "first": int(self.first),
+            "done": int(self.done),
+            "expected": int(self.expected),
+            "fps": float(self.fps),
+            "start_min": float(self.start_min),
+            "end_min": self.end_min,
+            "count_mode": self.count_mode,
+            "last_error": self.last_error,
+            "rows": self.rows,
+            "od_rows": self.od_rows,
+        }
+        p = self._checkpoint_path()
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(ckpt), encoding="utf-8")
+        os.replace(tmp, p)
+
+    def _clear_checkpoint(self) -> None:
+        try:
+            p = self._checkpoint_path()
+            p.unlink(missing_ok=True)
+            p.with_suffix(".json.tmp").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _try_restore_checkpoint(self) -> None:
+        p = self._checkpoint_path()
+        if not p.is_file():
+            return
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            c_first = int(data.get("first", 0))
+            c_done = int(data.get("done", -1))
+            c_exp = int(data.get("expected", 0))
+            if c_done < c_first or (c_exp > 0 and (c_done + 1) >= int(0.995 * c_exp)):
+                return
+            self.first = c_first
+            self.done = c_done
+            self.expected = max(c_exp, c_done + 2)
+            self.fps = float(data.get("fps") or self.fps or 20.0)
+            self.rows = list(data.get("rows") or [])
+            self.od_rows = list(data.get("od_rows") or [])
+            self._rebuild_counters_from_rows()
+            self.intervals_cache = self.table(self.done + 1).to_dict("records")
+            self._resume_pending = True
+            pct, seen = self._progress_pct_and_sec()
+            LOG.ok(
+                "RESUME",
+                f"Restored mid-run checkpoint for Video {self.job['no']} ({self.job['name']}): "
+                f"{pct:.1f}% @ {clock(seen, self.job.get('start_time'))} ({len(self.rows)} counted vehicles preserved)",
+            )
+        except Exception as exc:
+            LOG.warn("RESUME", f"Could not restore checkpoint for {self.job.get('name')}: {exc}")
+
+    def prepare_resume(
+        self,
+        immediate_run: bool = False,
+        rm_effective: int = 1,
+        streams: Optional[List["Stream"]] = None,
+    ) -> None:
+        """Queues or starts a failed stream from its exact last processed frame (or retries from 0% if unstarted)."""
+        if self.cap is not None:
+            self.release()
+        self.last_error = None
+        self.eof = False
+        self.rate = 0.0
+        self.mark = None
+        has_prog = self.done >= self.first and (self.expected <= 0 or (self.done + 1) < int(0.995 * self.expected))
+        if not has_prog:
+            self.reset(auto_queue=True)
+            return
+
+        self._resume_pending = True
+        pct, seen = self._progress_pct_and_sec()
+        LOG.ok(
+            "RESUME",
+            f"Resuming Video {self.job['no']} ({self.job['name']}) from {pct:.1f}% "
+            f"(clock {clock(seen, self.job.get('start_time'))}, frame {self.done + 1}/{self.expected}, "
+            f"{len(self.rows)} vehicles preserved)...",
+        )
+        if not self.is_source_ready():
+            self.set_state("queued")
+            self.hub.request_priority_prefetch(self.job["no"])
+        elif immediate_run and streams is not None:
+            running = [s for s in streams if s.state == "running"]
+            if len(running) >= rm_effective and running:
+                running[-1].set_state("throttled")
+            self.set_state("running")
+        else:
+            self.set_state("queued")
 
     @property
     def count_mode(self) -> str:
@@ -1013,28 +1159,26 @@ class Stream:
                 self.settings,
                 count_mode=self.count_mode,
             )
+        _, cur_sec = self._progress_pct_and_sec()
+        cur_k = int(cur_sec // max(1, self.settings.interval_min * 60))
         draw_panel(
             frame,
-            Counter(),
-            Counter(),
-            0,
+            self.live,
+            self.co2,
+            cur_k,
             self.settings,
-            video_sec=self.start_min * 60.0,
+            video_sec=cur_sec,
             count_mode=self.count_mode,
             od_mode=bool(g_polys),
         )
         self.last_img = frame
         self.frame_ver += 1
-        self._publish_ws_packet(frame, video_sec=self.start_min * 60.0)
+        self._publish_ws_packet(frame, video_sec=cur_sec)
 
     def _publish_ws_packet(self, canvas: np.ndarray, video_sec: float) -> None:
         """Bundles annotated JPEG bytes + exact-frame counts into one atomic binary WebSocket frame."""
         totals = self.direction_totals()
-        pct = (
-            (100.0 * max(0, self.done + 1 - self.first) / max(1, self.expected - self.first))
-            if self.cap is not None
-            else (100.0 if self.state == "done" else 0.0)
-        )
+        pct, _ = self._progress_pct_and_sec()
         jpg = encode_jpg(canvas, self.settings.live_width, self.settings.live_quality)
         header = {
             "ver": self.frame_ver,
@@ -1042,10 +1186,12 @@ class Stream:
             "state": self.state,
             "speed": self.speed,
             "rate": round(self.rate, 2),
-            "pct": round(min(100.0, pct), 2),
+            "pct": round(pct, 2),
             "video_sec": round(video_sec, 3),
             "clock": clock(video_sec, self.job.get("start_time")),
             "count_mode": self.count_mode,
+            "can_resume": self.can_resume,
+            "last_error": self.last_error,
             "counts_in": dict(totals["in"]),
             "counts_out": dict(totals["out"]),
             "od_counts": self._od_snapshot(),
@@ -1130,12 +1276,7 @@ class Stream:
 
     def public_snapshot(self) -> Dict[str, Any]:
         totals = self.direction_totals()
-        seen = max(0.0, (self.done + 1) / self.fps) if self.cap is not None else self.start_min * 60.0
-        pct = (
-            (100.0 * max(0, self.done + 1 - self.first) / max(1, self.expected - self.first))
-            if self.cap is not None
-            else (100.0 if self.state == "done" else 0.0)
-        )
+        pct, seen = self._progress_pct_and_sec()
         files = []
         for lbl, pat in [
             ("CSV", f"counts_{self.tag}.csv"),
@@ -1181,6 +1322,8 @@ class Stream:
             "live": hls.url if (hls := self.hls) and hls.ready() else None,
             "last_history_id": self.last_history_id,
             "recent_event": self.last_crossing_event,
+            "can_resume": self.can_resume,
+            "last_error": self.last_error,
             "files": files,
         }
 
@@ -1189,6 +1332,12 @@ class Stream:
         if self.cap is not None:
             self.release()
         self.cap, self.eof, self.rate, self.mark, self.done = None, False, 0.0, None, -1
+        self._resume_pending = False
+        self._tid_offset = 0
+        self.decode_start_frame = 0
+        self.last_error = None
+        self._prev_preview_part = None
+        self._clear_checkpoint()
         self.live, self.co2 = Counter(), Counter()
         self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
         self.od_movement_counts = Counter()
@@ -1214,7 +1363,11 @@ class Stream:
                 self.hub.request_priority_prefetch(self.job["no"])
 
     def open(self) -> None:
+        resuming = bool(self._resume_pending and self.done >= self.first)
+        self._resume_pending = False
         self._archived_current_run = False
+        self.eof = False
+        self.last_error = None
         if not self.is_source_ready():
             self.hub.materialize_stream_source(self)
         self.ensure_clean_thumb_saved()
@@ -1226,6 +1379,9 @@ class Stream:
         self.last = int(float(self.end_min) * 60 * fps) if self.end_min is not None else None
         self.expected = min(total, self.last) if self.last is not None and total > 0 else (self.last or total)
         cap.release()
+
+        if resuming and self.expected > 0 and (self.done + 1) >= self.expected:
+            resuming = False
 
         self.w, self.h = work_size(W, H, self.settings.work_width)
         self.P, self.N = line_geometry(self.job, self.w, self.h)
@@ -1241,7 +1397,20 @@ class Stream:
         )
 
         self.preview = str(self.settings.work_dir / f"preview_{self.tag}.mp4")
-        Path(self.preview).unlink(missing_ok=True)
+        self._prev_preview_part = None
+        if resuming and Path(self.preview).is_file() and Path(self.preview).stat().st_size > 16_384:
+            if video_meta(self.preview)[0] > 0.02:
+                prev_part = str(self.settings.work_dir / f"preview_{self.tag}.prev.mp4")
+                try:
+                    os.replace(self.preview, prev_part)
+                    self._prev_preview_part = prev_part
+                except OSError:
+                    Path(self.preview).unlink(missing_ok=True)
+            else:
+                Path(self.preview).unlink(missing_ok=True)
+        else:
+            Path(self.preview).unlink(missing_ok=True)
+
         self.wq = None
         if self.settings.preview_min != 0:
             if free_disk_gb(self.settings.work_dir) >= 2.5:
@@ -1259,30 +1428,61 @@ class Stream:
                 LOG.warn("DISK", f"Free disk < 2.5 GB — skipping MP4 preview video for Video {self.job['no']} to guarantee CSV/O-D counting completes.")
 
         self.hls, self.hq = None, None
+        ev_fields = [
+            "date",
+            "playback_s",
+            "time_s",
+            "clock",
+            "dir_key",
+            "direction",
+            "category",
+            "co2_kg",
+            "track_id",
+            "model_category",
+            "freight_prob",
+        ]
         self.log = open(self.settings.work_dir / f"events_{self.tag}.csv", "w", newline="", encoding="utf-8")
-        self.events = csv.DictWriter(
-            self.log,
-            [
-                "date",
-                "playback_s",
-                "time_s",
-                "clock",
-                "dir_key",
-                "direction",
-                "category",
-                "co2_kg",
-                "track_id",
-                "model_category",
-                "freight_prob",
-            ],
-        )
+        self.events = csv.DictWriter(self.log, ev_fields)
         self.events.writeheader()
 
-        self.tracks, self.rows, self.live, self.co2 = {}, [], Counter(), Counter()
-        self.pos = self.done = self.first - 1
-        self.saved_at = self.first
         step_sec = self.settings.interval_min * 60
-        self.next_report = int(self.first // int(step_sec * fps))
+        if resuming:
+            self.decode_start_frame = self.done + self.settings.frame_stride
+            max_prev_tid = max(
+                [int(r.get("track_id") or 0) for r in self.rows]
+                + [int(r.get("track_id") or 0) for r in self.od_rows]
+                + [self._tid_offset]
+            )
+            self._tid_offset = max_prev_tid + 1000
+            self.tracks = {}
+            self._rebuild_counters_from_rows()
+            if self.rows:
+                self.events.writerows(self.rows)
+                self.log.flush()
+            self.pos = self.done
+            self.saved_at = self.decode_start_frame
+            self.next_report = max(
+                getattr(self, "next_report", 0),
+                int(self.decode_start_frame // max(1, int(step_sec * fps))),
+            )
+            self.next_live_t = self.decode_start_frame / fps
+            LOG.ok(
+                "RESUME",
+                f"Video {self.job['no']} decoder opened at frame {self.decode_start_frame}/{self.expected} "
+                f"({self.decode_start_frame / fps / 60.0:.2f} min · tid_offset={self._tid_offset})",
+            )
+        else:
+            self.decode_start_frame = self.first
+            self._tid_offset = 0
+            self.tracks, self.rows, self.live, self.co2 = {}, [], Counter(), Counter()
+            self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
+            self.od_movement_counts = Counter()
+            self.od_rows = []
+            self.pos = self.done = self.first - 1
+            self.saved_at = self.first
+            self.next_report = int(self.first // max(1, int(step_sec * fps)))
+            self.next_live_t = self.first / fps
+
         self.start_decoder(self.job["gpu"])
         self.frames: "queue.Queue[Optional[Tuple[int, np.ndarray]]]" = queue.Queue(maxsize=BATCH)
         self.quit = threading.Event()
@@ -1297,7 +1497,7 @@ class Stream:
             (self.w, self.h),
             self.job["codec"],
             gpu=gpu,
-            start=self.first / self.fps,
+            start=self.decode_start_frame / self.fps,
             stride=self.settings.frame_stride,
         )
         self.cap = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.dec_log, bufsize=4 * self.w * self.h * 3)
@@ -1317,7 +1517,7 @@ class Stream:
                 if self.state in ("paused", "throttled"):
                     time.sleep(0.05)
                     continue
-                pos = self.first + n * self.settings.frame_stride
+                pos = self.decode_start_frame + n * self.settings.frame_stride
                 if self.last is not None and pos >= self.last:
                     break
                 buf = bytearray(size)
@@ -1493,7 +1693,7 @@ class Stream:
             for j in range(len(det)):
                 raw_box = det.xyxy[j]
                 x1, y1, x2, y2 = raw_box
-                tid = int(det.tracker_id[j])
+                tid = int(det.tracker_id[j]) + self._tid_offset
                 conf = float(det.confidence[j])
                 det_cat = COLUMNS[int(det.class_id[j])]
                 t = self.tracks.setdefault(
@@ -1697,7 +1897,7 @@ class Stream:
         if (i - self.saved_at) >= 60 * fps:
             tbl = self.table(i + 1)
             self.intervals_cache = tbl.to_dict("records")
-            self._safe_disk_write(lambda: save_counts(tbl, self.tag, self.settings))
+            self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings), self._save_checkpoint()))
             self.saved_at = i
 
     def close_writer(self) -> None:
@@ -1731,6 +1931,7 @@ class Stream:
                 pass
             self.close_writer()
             self.close_live()
+            self.cap = None
 
     def close(self, state: str) -> None:
         if self.cap is not None and state == "done":
@@ -1754,6 +1955,35 @@ class Stream:
             self._safe_disk_write(lambda: pd.DataFrame(self.od_rows).to_csv(od_csv, index=False))
             LOG.ok("OD", f"Saved {len(self.od_rows)} O-D movement events -> {od_csv.name}")
         self.release()
+
+        if self._prev_preview_part and Path(self._prev_preview_part).is_file():
+            prev_p = Path(self._prev_preview_part)
+            self._prev_preview_part = None
+            if os.path.exists(self.preview) and Path(self.preview).stat().st_size > 1024:
+                concat_list = self.settings.work_dir / f"concat_{self.tag}.txt"
+                merged_mp4 = self.settings.work_dir / f"preview_{self.tag}.merged.mp4"
+                try:
+                    p1_esc = str(prev_p.resolve()).replace("'", "'\\''")
+                    p2_esc = str(Path(self.preview).resolve()).replace("'", "'\\''")
+                    concat_list.write_text(f"file '{p1_esc}'\nfile '{p2_esc}'\n", encoding="utf-8")
+                    res_c = subprocess.run(
+                        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged_mp4)],
+                        capture_output=True,
+                        timeout=45,
+                    )
+                    if res_c.returncode == 0 and merged_mp4.is_file() and merged_mp4.stat().st_size > prev_p.stat().st_size:
+                        os.replace(merged_mp4, self.preview)
+                except Exception as exc:
+                    LOG.warn("RESUME", f"Preview MP4 segment concat skipped ({exc}); keeping latest segment.")
+                finally:
+                    concat_list.unlink(missing_ok=True)
+                    merged_mp4.unlink(missing_ok=True)
+                    prev_p.unlink(missing_ok=True)
+            else:
+                try:
+                    os.replace(prev_p, self.preview)
+                except OSError:
+                    prev_p.unlink(missing_ok=True)
 
         preview = self.preview if os.path.exists(self.preview) else None
         self.hub.results[:] = [r for r in self.hub.results if r[0]["no"] != self.job["no"]]
@@ -1795,6 +2025,9 @@ class Stream:
         if state == "done" and self.expected > 0 and (self.done + 1) < 0.98 * self.expected:
             LOG.warn("STREAM", f"Video {self.job['no']} ended earlier than expected ({self.done + 1}/{self.expected} frames).")
         self.set_state(state)
+        if state == "done":
+            self.last_error = None
+            self._clear_checkpoint()
         if state in ("done", "stopped"):
             self.hub.evict_finished_video_cache()
             self.hub._prefetch_wake.set()
@@ -1808,10 +2041,57 @@ class Stream:
         except Exception:
             pass
 
-    def fail(self) -> None:
-        LOG.error("STREAM", f"Video {self.job['no']} FAILED:\n{traceback.format_exc()}")
+    def fail(self, exc: Optional[BaseException] = None) -> None:
+        tb_txt = traceback.format_exc()
+        err_lines = [ln.strip() for ln in tb_txt.strip().splitlines() if ln.strip()]
+        summary_err = str(exc).strip() if exc else (err_lines[-1] if err_lines else "Stream interrupted")
+        self.last_error = summary_err[:240]
+        LOG.error("STREAM", f"Video {self.job['no']} FAILED ({self.last_error}):\n{tb_txt}")
+
+        # Preserve in-flight counted vehicles in memory & save resumable checkpoint before releasing decoder
+        _, _, _, dir_label, _ = self.settings.direction_Info()
+        ext_dir_labels = {
+            "in": dir_label["in"],
+            "out": dir_label["out"],
+            "internal": "INTERNAL",
+            "external": "EXTERNAL",
+        }
+        for tid, t in list(self.tracks.items()):
+            if t.get("counted") and not t.get("done"):
+                cat = best_category(t, None)
+                if cat in COLUMNS:
+                    self.rows.append(
+                        {
+                            "date": self.job.get("date", ""),
+                            "playback_s": t.get("playback_s", 0.0),
+                            "time_s": t["time_s"],
+                            "clock": clock(t["time_s"], self.job.get("start_time")),
+                            "dir_key": t["dir"],
+                            "direction": ext_dir_labels.get(t["dir"], dir_label.get(t["dir"], str(t["dir"]).upper())),
+                            "category": cat,
+                            "track_id": tid,
+                            "co2_kg": EF_CO2[cat] * self.settings.road_km,
+                            "model_category": cat,
+                            "freight_prob": "",
+                        }
+                    )
+                t["done"] = True
+        self.tracks.clear()
+        self._rebuild_counters_from_rows()
+        if self.done >= self.first:
+            try:
+                tbl = self.table(self.done + 1)
+                self.intervals_cache = tbl.to_dict("records")
+                self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings), self._save_checkpoint()))
+            except Exception:
+                pass
+
         self.release()
         self.set_state("failed")
+        if self.last_img is not None:
+            self.frame_ver += 1
+            _, seen_sec = self._progress_pct_and_sec()
+            self._publish_ws_packet(self.last_img, video_sec=seen_sec)
 
 
 def per_video_counts(results: List[Tuple[Dict[str, Any], List[Dict[str, Any]], pd.DataFrame, Optional[str], str]]) -> pd.DataFrame:
@@ -1958,7 +2238,18 @@ def run_pipeline(hub: PipelineHub) -> None:
                 for s in streams:
                     if s.state in ("waiting", "paused", "throttled"):
                         s.set_state("queued")
+                    elif s.state == "failed":
+                        s.prepare_resume(immediate_run=False)
                 hub._prefetch_wake.set()
+            elif act == "resume_failed":
+                resumed_n = 0
+                for s in streams:
+                    if s.state == "failed":
+                        s.prepare_resume(immediate_run=False)
+                        resumed_n += 1
+                if resumed_n:
+                    LOG.ok("RESUME", f"Queued {resumed_n} failed video(s) to resume from their exact interrupted timestamp.")
+                    hub._prefetch_wake.set()
             elif act == "pause_all":
                 for s in streams:
                     if s.state in ("running", "queued", "throttled"):
@@ -1990,11 +2281,15 @@ def run_pipeline(hub: PipelineHub) -> None:
                     rm.effective = rm.max_parallel
                 rm._sync_hub()
                 LOG.info("GOVERNOR", f"Auto-Governor toggled {'ON' if rm.auto_governor else 'OFF'}")
-            elif act == "video_start":
+            elif act in ("video_start", "video_resume"):
                 target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
                 if target:
-                    if target.state in FINISHED:
+                    if target.state == "failed" or (act == "video_resume" and target.can_resume):
+                        target.prepare_resume(immediate_run=True, rm_effective=rm.effective, streams=streams)
+                    elif target.state in ("done", "stopped"):
                         target.reset(auto_queue=True)
+                    elif target._resume_pending and target.state != "running":
+                        target.prepare_resume(immediate_run=True, rm_effective=rm.effective, streams=streams)
                     elif not target.is_source_ready():
                         target.set_state("queued")
                         hub.request_priority_prefetch(target.job["no"])
@@ -2049,8 +2344,8 @@ def run_pipeline(hub: PipelineHub) -> None:
                     try:
                         s.step(i, frame, det)
                         frame_count += 1
-                    except Exception:
-                        s.fail()
+                    except Exception as exc:
+                        s.fail(exc)
             for s in ending:
                 if s.state not in FINISHED:
                     s.close("done")
@@ -2074,8 +2369,8 @@ def run_pipeline(hub: PipelineHub) -> None:
                     if s.state == "running" and s.cap is None:
                         try:
                             s.open()
-                        except Exception:
-                            s.fail()
+                        except Exception as exc:
+                            s.fail(exc)
 
                 active = [s for s in streams_snapshot if s.state == "running" and not s.eof]
                 work = [(s, item) for s in active for item in s.take()]

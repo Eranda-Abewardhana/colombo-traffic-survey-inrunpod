@@ -203,6 +203,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "n_running": sum(1 for v in vids if v["state"] == "running"),
             "n_queued": sum(1 for v in vids if v["state"] in ("queued", "throttled")),
             "n_done": sum(1 for v in vids if v["state"] == "done"),
+            "n_failed": sum(1 for v in vids if v["state"] == "failed"),
             "videos": vids,
             "ingest_tasks": ingest_list,
             "history_count": len(hub.history.list_entries()),
@@ -290,7 +291,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     msg = await websocket.receive_text()
                     data = json.loads(msg)
                     act = data.get("action")
-                    if act in ("video_start", "video_pause", "video_stop", "video_speed"):
+                    if act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
                         hub.control_q.put({**data, "no": no})
             except Exception:
                 return
@@ -315,6 +316,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
                         "pct": snap["pct"],
                         "clock": snap["clock"],
                         "count_mode": snap["count_mode"],
+                        "can_resume": snap.get("can_resume", False),
+                        "last_error": snap.get("last_error"),
                         "counts_in": snap["counts_in"],
                         "counts_out": snap["counts_out"],
                         "recent_event": snap["recent_event"],
@@ -344,6 +347,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "pct": snap["pct"],
             "clock": snap["clock"],
             "count_mode": snap["count_mode"],
+            "can_resume": snap.get("can_resume", False),
+            "last_error": snap.get("last_error"),
             "counts_in": snap["counts_in"],
             "counts_out": snap["counts_out"],
             "od_counts": snap["od_counts"],

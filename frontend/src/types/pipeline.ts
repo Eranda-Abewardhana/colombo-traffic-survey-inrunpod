@@ -81,6 +81,8 @@ export interface VideoSnapshot {
   live: string | null;
   last_history_id?: string | null;
   recent_event?: CrossingFlashEvent | null;
+  can_resume?: boolean;
+  last_error?: string | null;
   files: VideoFileLink[];
 }
 
@@ -113,6 +115,8 @@ export interface PipelineStatus {
   vcpus: number;
   ram_used_gb: number;
   ram_total_gb: number;
+  disk_free_gb?: number;
+  disk_total_gb?: number;
   gpus: GpuStat[];
   ui_title: string;
   ui_subtitle: string;
@@ -131,6 +135,7 @@ export interface PipelineStatus {
   n_running: number;
   n_queued: number;
   n_done: number;
+  n_failed?: number;
   videos: VideoSnapshot[];
   ingest_tasks?: IngestTask[];
   history_count?: number;

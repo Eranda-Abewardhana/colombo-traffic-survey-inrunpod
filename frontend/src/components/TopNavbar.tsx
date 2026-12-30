@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   Power,
+  RotateCcw,
   Sliders,
   Square,
   Terminal,
@@ -52,6 +53,10 @@ export default function TopNavbar({
     : "CONNECTING";
 
   const zipUrl = buildMediaUrl(config.backendUrl, "/api/download_all.zip?include_review=true");
+  const failedCount =
+    status?.n_failed ??
+    status?.videos.filter((v) => v.state === "failed").length ??
+    0;
 
   return (
     <header
@@ -196,6 +201,21 @@ export default function TopNavbar({
               {connected ? phaseLabel : "OFFLINE"}
             </span>
           </div>
+
+          {failedCount > 0 && (
+            <button
+              onClick={() => onControl("resume_failed")}
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 text-xs font-black shadow transition hover:opacity-90"
+              style={{
+                backgroundColor: "#000000",
+                borderColor: "var(--ui-accent)",
+                color: "var(--ui-accent)",
+              }}
+              title="Resume all failed videos from their exact interrupted timestamp"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Resume Failed ({failedCount})
+            </button>
+          )}
 
           <button
             onClick={() => onControl("start_all")}
