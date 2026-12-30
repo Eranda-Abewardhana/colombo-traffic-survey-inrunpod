@@ -342,6 +342,7 @@ export interface DefaultFolderPreset {
 export interface DefaultVideoPreset {
   id: string;
   dataset?: "day1_3" | "day4" | string;
+  gpu_shard?: "day4_a40" | "day4_rtx4090" | string;
   place_code: string;
   place_name: string;
   camera_id: string;

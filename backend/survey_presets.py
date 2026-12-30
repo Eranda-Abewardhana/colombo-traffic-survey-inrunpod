@@ -613,12 +613,14 @@ def _make_day4_video(
     date: str,
     hour_start: int,
     file_id: str,
+    gpu_shard: str = "day4_a40",
 ) -> Dict[str, Any]:
     h1 = f"{hour_start:02d}"
     h2 = f"{hour_start + 1:02d}"
     return {
         "id": f"day4_{camera_id.lower()}_{lens.lower()}_{date.replace('-', '')}_{h1}_{h2}",
         "dataset": "day4",
+        "gpu_shard": gpu_shard,
         "place_code": "",
         "place_name": f"Day 4 Survey · {camera_id} ({lens})",
         "camera_id": camera_id,
@@ -803,6 +805,26 @@ DAY4_VIDEOS: List[Dict[str, Any]] = [
     _make_day4_video("C16", "Lens1", "2026-12-19", 18, "1Yeb05KgaHGuiexYLk0n9tlE5jU4Xacx6"),
 ]
 
+# Capacity-proportional GPU split across the 71 Day 4 (2026-12-19) videos:
+# - Pod 2 (scattered_indigo_goose / czwmhtrr6ivvk2: NVIDIA A40 48GB, 96 vCPUs -> ~43.7% share = 31 videos)
+#     C12_Lens1 (12) + C15_Lens1 (12) + C4_Lens1 07:00-14:00 (7) = 31 videos
+# - Pod 1 (alert_amber_deer / 3q71awa0qy8bbg: NVIDIA GeForce RTX 4090 25GB, 128 vCPUs -> ~56.3% share = 40 videos)
+#     C4_Lens1 14:00-18:00 (4) + C14_Lens2 (12) + C18_Lens2 (12) + C16_Lens1 (12) = 40 videos
+for _idx, _dv in enumerate(DAY4_VIDEOS):
+    _dv["gpu_shard"] = "day4_a40" if _idx < 31 else "day4_rtx4090"
+
+DAY4_POD_A40_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[:31]
+DAY4_POD_RTX4090_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[31:]
+
+DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
+    "day4": DAY4_VIDEOS,
+    "day4_a40": DAY4_POD_A40_VIDEOS,
+    "day4_rtx4090": DAY4_POD_RTX4090_VIDEOS,
+    "day1_3": DEFAULT_VIDEOS,
+    "day1": DEFAULT_VIDEOS,
+    "cordon": DEFAULT_VIDEOS,
+}
+
 ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS
 
 _DEFAULT_BY_URL = {v["url"]: v for v in ALL_PRESET_VIDEOS}
@@ -935,8 +957,12 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
 
 def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
-    active_ds = "day4" if ds == "day4" else "day1_3"
-    ordered_videos = (DAY4_VIDEOS + DEFAULT_VIDEOS) if active_ds == "day4" else (DEFAULT_VIDEOS + DAY4_VIDEOS)
+    if ds in ("day4", "day4_a40", "day4_rtx4090"):
+        active_ds = ds
+        ordered_videos = DAY4_VIDEOS + DEFAULT_VIDEOS
+    else:
+        active_ds = "day1_3"
+        ordered_videos = DEFAULT_VIDEOS + DAY4_VIDEOS
     return {
         "active_dataset": active_ds,
         "places": SURVEY_PLACES,

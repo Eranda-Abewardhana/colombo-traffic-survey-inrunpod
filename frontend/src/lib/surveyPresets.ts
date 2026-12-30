@@ -5949,6 +5949,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -5966,6 +5967,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -5983,6 +5985,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6000,6 +6003,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6017,6 +6021,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6034,6 +6039,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6051,6 +6057,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6068,6 +6075,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6085,6 +6093,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6102,6 +6111,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6119,6 +6129,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6136,6 +6147,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c12_lens1_20261219_18_19",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C12 (Lens1)",
       "camera_id": "C12",
@@ -6153,6 +6165,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6170,6 +6183,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6187,6 +6201,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6204,6 +6219,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6221,6 +6237,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6238,6 +6255,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6255,6 +6273,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6272,6 +6291,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6289,6 +6309,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6306,6 +6327,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6323,6 +6345,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6340,6 +6363,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c15_lens1_20261219_18_19",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C15 (Lens1)",
       "camera_id": "C15",
@@ -6357,6 +6381,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6374,6 +6399,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6391,6 +6417,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6408,6 +6435,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6425,6 +6453,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6442,6 +6471,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6459,6 +6489,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_a40",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6476,6 +6507,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6493,6 +6525,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6510,6 +6543,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6527,6 +6561,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c4_lens1_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C4 (Lens1)",
       "camera_id": "C4",
@@ -6544,6 +6579,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6561,6 +6597,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6578,6 +6615,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6595,6 +6633,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6612,6 +6651,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6629,6 +6669,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6646,6 +6687,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6663,6 +6705,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6680,6 +6723,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6697,6 +6741,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6714,6 +6759,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6731,6 +6777,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c14_lens2_20261219_18_19",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C14 (Lens2)",
       "camera_id": "C14",
@@ -6748,6 +6795,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6765,6 +6813,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6782,6 +6831,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6799,6 +6849,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6816,6 +6867,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6833,6 +6885,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6850,6 +6903,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6867,6 +6921,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6884,6 +6939,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6901,6 +6957,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6918,6 +6975,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6935,6 +6993,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c18_lens2_20261219_18_19",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C18 (Lens2)",
       "camera_id": "C18",
@@ -6952,6 +7011,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_07_08",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -6969,6 +7029,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_08_09",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -6986,6 +7047,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_09_10",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7003,6 +7065,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_10_11",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7020,6 +7083,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_11_12",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7037,6 +7101,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_12_13",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7054,6 +7119,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_13_14",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7071,6 +7137,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_14_15",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7088,6 +7155,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_15_16",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7105,6 +7173,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_16_17",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7122,6 +7191,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_17_18",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",
@@ -7139,6 +7209,7 @@ export const DEFAULT_PRESETS: PresetsPayload = {
     {
       "id": "day4_c16_lens1_20261219_18_19",
       "dataset": "day4",
+      "gpu_shard": "day4_rtx4090",
       "place_code": "",
       "place_name": "Day 4 Survey · C16 (Lens1)",
       "camera_id": "C16",

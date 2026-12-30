@@ -43,6 +43,7 @@ from .history import HistoryStore
 from .log_manager import LOG
 from .survey_presets import (
     ALL_PRESET_VIDEOS,
+    DATASET_SHARDS,
     DAY4_VIDEOS,
     DEFAULT_VIDEOS,
     MOVEMENT_TYPES,
@@ -755,33 +756,97 @@ class PipelineHub:
         return True
 
     def seed_dataset_if_empty(self, dataset: str = "", auto_start: bool = True) -> Dict[str, Any]:
-        """Idempotently loads and queues a preset dataset (e.g. 'day4' = 71 videos) when the Pod workspace is empty."""
+        """
+        Additive, zero-loss dataset / GPU-shard synchronizer:
+        - Preserves 100% of old History runs and completed/in-progress Live Workspace cards (e.g. Day 1-3 on RTX 4090
+          or active C12 runs on A40).
+        - When syncing a Day 4 GPU shard ('day4_a40' or 'day4_rtx4090'), prunes ONLY unstarted (0%) Day 4 queued cards
+          that were reassigned to the other GPU shard.
+        - Appends any missing videos from the target shard and starts queueing them automatically.
+        """
         ds = (dataset or self.settings.survey_dataset or "").strip().lower()
+        targets = DATASET_SHARDS.get(ds)
+        if not targets:
+            return {"ok": False, "seeded": False, "dataset": ds, "reason": f"unknown_dataset:{ds}"}
+
         with self.lock:
             active_ingests = [
                 t for t in self.ingest_tasks.values() if t.get("status") in ("downloading", "detecting_line")
             ]
-            if self.streams or active_ingests:
+            if active_ingests:
                 return {
                     "ok": True,
                     "seeded": False,
                     "dataset": ds,
-                    "reason": "workspace_already_populated",
+                    "reason": "ingest_already_running",
                     "existing_videos": len(self.streams),
                 }
-        if ds == "day4":
-            targets = DAY4_VIDEOS
-        elif ds in ("day1_3", "day1", "cordon"):
-            targets = DEFAULT_VIDEOS
-        else:
-            return {"ok": False, "seeded": False, "dataset": ds, "reason": f"unknown_dataset:{ds}"}
 
-        task = self.enqueue_video_urls(items=targets, auto_start=auto_start)
+        target_names = {v["name"].lower() for v in targets}
+        all_day4_names = {v["name"].lower() for v in DAY4_VIDEOS}
+        pruned_nos: List[int] = []
+
+        # On a split Day 4 shard, drop ONLY unstarted (0%) Day 4 videos reassigned to the sibling GPU Pod
+        if ds in ("day4_a40", "day4_rtx4090"):
+            for s in list(self.streams):
+                sname = str(s.job.get("name") or "").lower()
+                has_progress = s.state == "done" or s.done >= s.first or bool(s.rows) or bool(s.od_rows)
+                if sname in all_day4_names and sname not in target_names and not has_progress:
+                    vno = int(s.job["no"])
+                    if self.remove_video(vno):
+                        pruned_nos.append(vno)
+
+        existing_names = {str(s.job.get("name") or "").lower() for s in list(self.streams)}
+        existing_urls = {str(s.job.get("url") or "").strip() for s in list(self.streams)}
+
+        # Ensure any already-loaded unstarted target shard streams are queued when auto_start is enabled
+        requeued_n = 0
+        if auto_start:
+            for s in list(self.streams):
+                sname = str(s.job.get("name") or "").lower()
+                if sname in target_names and s.state == "waiting":
+                    s.set_state("queued")
+                    requeued_n += 1
+            if requeued_n > 0:
+                self.save_workspace_state()
+                self._prefetch_wake.set()
+
+        missing = [
+            v
+            for v in targets
+            if v["name"].lower() not in existing_names and v["url"].strip() not in existing_urls
+        ]
+        if not missing:
+            LOG.info(
+                "DATASET",
+                f"Shard '{ds.upper()}' already synced ({len(self.streams)} workspace video(s), "
+                f"pruned={len(pruned_nos)}, requeued={requeued_n}).",
+            )
+            return {
+                "ok": True,
+                "seeded": False,
+                "dataset": ds,
+                "count": 0,
+                "pruned": len(pruned_nos),
+                "requeued": requeued_n,
+                "existing_videos": len(self.streams),
+            }
+
+        task = self.enqueue_video_urls(items=missing, auto_start=auto_start)
         LOG.ok(
             "DATASET",
-            f"Auto-seeded {len(targets)} '{ds.upper()}' preset videos into Live Workspace (auto_start={auto_start})!",
+            f"Synced shard '{ds.upper()}': appended {len(missing)} video(s), pruned {len(pruned_nos)} reassigned 0% "
+            f"video(s), preserved {len(self.streams)} existing workspace video(s) (auto_start={auto_start})!",
         )
-        return {"ok": True, "seeded": True, "dataset": ds, "count": len(targets), "task": task}
+        return {
+            "ok": True,
+            "seeded": True,
+            "dataset": ds,
+            "count": len(missing),
+            "pruned": len(pruned_nos),
+            "preserved": len(self.streams),
+            "task": task,
+        }
 
     def save_workspace_state(self) -> None:
         """Atomically persists all Live Workspace cards & latest card JPEGs so container updates/restarts lose zero UI state."""
@@ -2813,8 +2878,7 @@ def run_pipeline(hub: PipelineHub) -> None:
             hub.nvenc_ok = probe_gpu_video([], settings, hub.num_gpus)
             hub.restore_workspace_from_disk()
             if (
-                not hub.streams
-                and settings.survey_dataset in ("day4", "day1_3")
+                settings.survey_dataset in ("day4", "day4_a40", "day4_rtx4090", "day1_3")
                 and not os.environ.get("DEPLOY_SHA", "").strip()
             ):
                 hub.seed_dataset_if_empty(settings.survey_dataset, auto_start=settings.auto_start)

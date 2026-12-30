@@ -50,6 +50,15 @@ on:
           - stop
           - keep
         default: terminate
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "Dockerfile"
+      - ".github/workflows/runpod-vehicle-counter.yml"
 
 permissions:
   contents: read
@@ -113,20 +122,24 @@ jobs:
           # Deployment mode ('deploy_live' on git push or default manual dispatch)
           DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'deploy_live' }}
 
-          # RunPod credentials & compute configuration from GitHub Secrets
+          # RunPod credentials & compute configuration (Pod 1: alert_amber_deer / 3q71awa0qy8bbg, RTX 4090)
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
-          RUNPOD_POD_ID: ${{ inputs.pod_id || secrets.RUNPOD_POD_ID || (inputs.deployment_mode != 'terminate_pod' && '3q71awa0qy8bbg' || '') }}
+          RUNPOD_POD_ID: ${{ inputs.pod_id || (inputs.deployment_mode != 'terminate_pod' && '3q71awa0qy8bbg' || secrets.RUNPOD_POD_ID || '') }}
           RUNPOD_GPU_TYPES: ${{ inputs.gpu_type || secrets.RUNPOD_GPU_TYPES || 'NVIDIA GeForce RTX 4090' }}
           RUNPOD_CLOUD_TYPE: ${{ secrets.RUNPOD_CLOUD_TYPE }}
           RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
-          RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || secrets.RUNPOD_CLEANUP_ACTION || 'terminate' }}
+          RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || secrets.RUNPOD_CLEANUP_ACTION || 'keep' }}
 
-          # Model configuration from GitHub Secrets (Video URLs are added directly via the Next.js Frontend!)
+          # Preserves all 55+ existing History runs & completed cards, and appends RTX 4090's 40-video Day 4 shard (56.3%)!
+          SURVEY_DATASET: "day4_rtx4090"
+          AUTO_START: "true"
+
+          # Model configuration from GitHub Secrets
           MODEL_LINK: ${{ secrets.MODEL_LINK }}
           MODEL_FILE: ${{ secrets.MODEL_FILE || 'best_yolo26n_camera.pt' }}
           CLASS_OVERRIDE: ${{ secrets.CLASS_OVERRIDE }}
-          VIDEO_LINKS: ${{ secrets.VIDEO_LINKS }}
+          VIDEO_LINKS: ""
           DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'left' }}
 
           # Optional credentials & tokens from GitHub Secrets

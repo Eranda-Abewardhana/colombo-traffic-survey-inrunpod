@@ -43,6 +43,18 @@ const isDay4 = (v: DefaultVideoPreset) =>
 
 const VIDEO_GROUPS: GroupDef[] = [
   {
+    id: "DAY4_RTX4090",
+    label: "Day 4 · RTX 4090 (40)",
+    sublabel: "56% Capacity · C4(14–18) · C14 · C18 · C16",
+    match: (v) => v.gpu_shard === "day4_rtx4090",
+  },
+  {
+    id: "DAY4_A40",
+    label: "Day 4 · A40 (31)",
+    sublabel: "44% Capacity · C12 · C15 · C4(07–14)",
+    match: (v) => v.gpu_shard === "day4_a40",
+  },
+  {
     id: "DAY4_ALL",
     label: "Day 4 · All 71",
     sublabel: "Dec 19 · C12/C15/C4/C14/C18/C16",
@@ -158,13 +170,23 @@ export default function SurveyPresetsPanel({
   onAdded,
   onToast,
 }: SurveyPresetsPanelProps) {
+  const defaultTabForDataset = (ds?: string) =>
+    ds === "day4_rtx4090"
+      ? "DAY4_RTX4090"
+      : ds === "day4_a40"
+      ? "DAY4_A40"
+      : ds === "day4"
+      ? "DAY4_ALL"
+      : "C5_C1";
+
   const [collapsed, setCollapsed] = useState(false);
   const [activeGroup, setActiveGroup] = useState<string>(
-    presets?.active_dataset === "day4" ? "DAY4_ALL" : "C5_C1"
+    defaultTabForDataset(presets?.active_dataset)
   );
   useEffect(() => {
-    if (presets?.active_dataset === "day4") {
-      setActiveGroup((prev) => (prev === "C5_C1" ? "DAY4_ALL" : prev));
+    const want = defaultTabForDataset(presets?.active_dataset);
+    if (want !== "C5_C1") {
+      setActiveGroup((prev) => (prev === "C5_C1" ? want : prev));
     }
   }, [presets?.active_dataset]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);

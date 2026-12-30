@@ -95,7 +95,7 @@ jobs:
           npm run build
 
   deploy-day4-to-runpod:
-    name: Deploy Day 4 (71 Videos) to scattered_indigo_goose (czwmhtrr6ivvk2)
+    name: Deploy Day 4 A40 Shard (31 Videos) to scattered_indigo_goose (czwmhtrr6ivvk2)
     runs-on: ubuntu-latest
     needs: [validate-frontend]
     if: ${{ always() && (needs.validate-frontend.result == 'success' || needs.validate-frontend.result == 'skipped') }}
@@ -135,8 +135,8 @@ jobs:
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
 
-          # Auto-seed & start all 71 Day 4 (2026-12-19) videos (C12, C15, C4, C14, C18, C16)
-          SURVEY_DATASET: "day4"
+          # Sync & start NVIDIA A40's 31-video Day 4 shard (43.7%: C12, C15, C4 07:00-14:00) while preserving C12 progress!
+          SURVEY_DATASET: "day4_a40"
           AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
           VIDEO_LINKS: ""
 
@@ -156,8 +156,8 @@ jobs:
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
           INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
           VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || secrets.VERIFY_VAN_FREIGHT || 'true' }}
-          UI_TITLE: "Colombo Traffic Survey — Day 4 (scattered_indigo_goose)"
-          UI_SUBTITLE: "71 Videos (Dec 19: C12 · C15 · C4 · C14 · C18 · C16) · Zero-Delay GPU Telemetry"
+          UI_TITLE: "Colombo Traffic Survey — Day 4 A40 Shard (scattered_indigo_goose)"
+          UI_SUBTITLE: "31 Videos (44% Capacity: C12 · C15 · C4 07:00–14:00) · Zero-Delay GPU Telemetry"
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
             echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY and MODEL_LINK in Settings -> Secrets and variables -> Actions."

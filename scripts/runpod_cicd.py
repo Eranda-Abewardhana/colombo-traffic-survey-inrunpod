@@ -1091,6 +1091,12 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
     # 3. Stream each History entry's annotated MP4 video individually (zero RAM spike!)
     mp4_items = [it for it in hist_items if it.get("id") and it.get("has_video")]
     for idx, it in enumerate(mp4_items, start=1):
+        try:
+            if shutil.disk_usage(str(backup_work_dir)).free < int(1.5 * (1024 ** 3)):
+                log("WARN", f"CI runner temp disk < 1.5 GB after {idx - 1} MP4(s) — preserving all CSV/JSON History & remaining MP4s skipped.")
+                break
+        except Exception:
+            pass
         hid = str(it["id"])
         mp4_dest = backup_work_dir / "history" / hid / "video.mp4"
         if mp4_dest.is_file() and mp4_dest.stat().st_size > 1024:
@@ -1421,9 +1427,9 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             if backed_up_files > 0:
                 restore_pod_history_if_needed(backend_url, backup_work_dir)
 
-            # 1c. If SURVEY_DATASET (e.g. 'day4') is configured on this Pod and workspace is empty, auto-seed & start!
+            # 1c. Sync SURVEY_DATASET / GPU shard (e.g. 'day4_rtx4090' = 40 videos, 'day4_a40' = 31 videos) additively!
             survey_ds = os.environ.get("SURVEY_DATASET", "").strip().lower()
-            if survey_ds in ("day4", "day1_3"):
+            if survey_ds in ("day4", "day4_a40", "day4_rtx4090", "day1_3"):
                 auto_st = os.environ.get("AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
                 try:
                     sr = requests.post(
@@ -1434,19 +1440,14 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
                     )
                     if sr.status_code == 200:
                         sj = sr.json()
-                        if sj.get("seeded"):
-                            log(
-                                "DATASET",
-                                f"Auto-seeded {sj.get('count')} '{survey_ds.upper()}' video(s) on Pod {pod_id} "
-                                f"(auto_start={auto_st})!",
-                            )
-                        else:
-                            log(
-                                "DATASET",
-                                f"Pod {pod_id} workspace already has {sj.get('existing_videos', '?')} video(s) — skipped duplicate seed.",
-                            )
+                        log(
+                            "DATASET",
+                            f"Pod {pod_id} shard '{survey_ds.upper()}': appended={sj.get('count', 0)}, "
+                            f"pruned={sj.get('pruned', 0)}, preserved={sj.get('preserved', sj.get('existing_videos', 0))} "
+                            f"(auto_start={auto_st})!",
+                        )
                 except Exception as exc:
-                    log("WARN", f"Dataset auto-seed request warning: {exc}")
+                    log("WARN", f"Dataset shard sync warning: {exc}")
 
             # 2. Verify Next.js Frontend UI on port 3000 is live and serving HTTP 200
             wait_for_frontend_ready(nextjs_url, timeout_s=180)
