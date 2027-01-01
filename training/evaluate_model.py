@@ -17,7 +17,7 @@ from .label_frames import draw_labels
 LIVE_CONF = 0.28  # CONF_THRES of the counter
 OLD_IMGSZ = 640
 WORK_WIDTH = 960  # the counter decodes its video at this width
-MIN_SIDE = 20.0  # sqrt of the box area at 1920 px; smaller vehicles are neither right nor wrong
+MIN_SIDE = 40.0  # sqrt of the box area at 1920 px; smaller vehicles cannot be checked by eye, so they are neither right nor wrong
 IOU_LEVELS = np.arange(0.5, 1.0, 0.05)
 
 
@@ -65,6 +65,8 @@ def score(frames: List[Dict[str, Any]], conf: float) -> Dict[str, Any]:
         p = np.asarray(f["pred"], float).reshape(-1, 6)
         p = p[np.argsort(-p[:, 4], kind="stable")]
         big = np.sqrt(np.prod(p[:, 2:4] - p[:, :2], axis=1)) >= MIN_SIDE
+        if len(boxes) and len(p):
+            big |= iou_matrix(p[:, :4], boxes)[0].max(axis=1) >= 0.5  # a slightly smaller box of a vehicle that counts
         on_ignored = np.zeros(len(p), bool)
         if len(ignore) and len(p):
             on_ignored = iou_matrix(p[:, :4], ignore)[0].max(axis=1) >= 0.4
@@ -170,6 +172,10 @@ def report(result: Dict[str, Any]) -> str:
         lines.append(f"| {text} | {pc(old[key]) if old else 'not measured'} | **{pc(new[key])}** |")
     lines.append(f"| False alarms | {old['false_alarms'] if old else 'not measured'} | {new['false_alarms']} |")
     lines.append(f"| GPU time per frame | {(old or {}).get('ms') or '-'} ms | {new.get('ms') or '-'} ms |")
+    if result.get("old_same_size"):
+        o = result["old_same_size"]
+        lines += ["", f"For comparison: the current model with only the image size raised to {result['imgsz']} finds {pc(o['found'])}, "
+                      f"gives {pc(o['right_type'])} of them the right type and has {o['false_alarms']} false alarms."]
     lines += ["", "Found with the right type, by vehicle:", "", "| Vehicle | In the test | Current model | New model | New: share of these that is correct |", "| :--- | ---: | ---: | ---: | ---: |"]
     for c in CLASSES:
         n = new["classes"][c]
@@ -187,7 +193,7 @@ def main() -> None:
     frames = read_json(ROOT / "frames.json")
     test, val = ([f for f in frames if f["split"] == s] for s in ("test", "val"))
     reviewed = {k: v for k, v in (read_json(REVIEWED_LABELS, {}) or {}).items()}
-    prog = Progress("evaluate", 2 * len(test) + len(val), note="Loading both models")
+    prog = Progress("evaluate", 3 * len(test) + len(val), note="Loading both models")
     imgsz, old_error, done = config()["imgsz"], None, 0
     new = Detector(str(RESULT / "model.pt"), imgsz)
     try:
@@ -212,10 +218,14 @@ def main() -> None:
     if old:
         on_test["old"] = run(old, test, reviewed, "Testing the current model")
         results["old"] = {**score(on_test["old"], LIVE_CONF), "ms": old.ms_per_frame()}
+        old.imgsz = imgsz
+        same_size = score(run(old, test, reviewed, "Testing the current model with larger images"), LIVE_CONF)
     n_reviewed = sum(f["file"] in reviewed for f in test)
-    note = (f"{n_reviewed} of these frames have labels that were checked by eye." if n_reviewed else
-            "The labels of these frames were made by the labelling models and not yet checked by eye.")
+    note = (f"The labels of {n_reviewed} of these frames were checked and corrected one by one by Claude (an AI) from the pictures; no person has confirmed them. "
+            f"Vehicles smaller than {MIN_SIDE:.0f} px at 1920 px width are left out." if n_reviewed else
+            "The labels of these frames were made by the labelling models and not yet checked.")
     result = {**results, "imgsz": imgsz, "test_frames": len(test), "reviewed": n_reviewed, "label_note": note, "old_error": old_error,
+              "old_same_size": same_size if old else None,
               "views": {}}
     for view in sorted({f["view"] for f in test}):
         by_model = {k: score([f for f in fs if f["view"] == view], results[k]["conf"]) for k, fs in on_test.items()}

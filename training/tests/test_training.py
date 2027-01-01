@@ -145,6 +145,22 @@ def test_score_counts_found_types_and_false_alarms():
     assert s["classes"]["Car"]["ap50"] == 1.0 and s["classes"]["Van"]["ap50"] == 0.0
 
 
+def test_small_vehicles_are_neither_right_nor_wrong():
+    frame = {"truth": [truth([0, 0, 42, 42], "Car"), truth([200, 0, 230, 30], "Van")],
+             "pred": [[1, 1, 40, 40, 0.9, CAR], [200, 0, 230, 30, 0.9, CAR], [400, 0, 430, 30, 0.9, BIKE]]}
+    s = evaluate_model.score([frame], 0.28)
+    assert (s["vehicles"], s["found"], s["right_type"], s["false_alarms"]) == (1, 1.0, 1.0, 0)
+
+
+def test_reviewed_labels_can_be_used():
+    reviewed = json.loads(common.REVIEWED_LABELS.read_text(encoding="utf-8"))
+    planned = {extract_frames.frame_file(v, i): v["split"] for v in extract_frames.plan_videos(16) for i in range(len(v["at"]))}
+    assert {planned[f] for f in reviewed} == {"test"}
+    for b in (b for boxes in reviewed.values() for b in boxes):
+        x1, y1, x2, y2 = b["box"]
+        assert 0 <= x1 < x2 <= 1921 and 0 <= y1 < y2 <= 1081 and b["cls"] in (*common.CLASSES, "?", None)
+
+
 def test_perfect_model_scores_100():
     frames = [{"truth": [truth([k * 50, 0, k * 50 + 40, 40], c) for k, c in enumerate(common.CLASSES)],
                "pred": [[k * 50, 0, k * 50 + 40, 40, 0.9, k] for k in range(6)]}] * 3
