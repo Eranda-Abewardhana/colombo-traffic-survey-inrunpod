@@ -17,7 +17,7 @@ from typing import Any, Dict, List
 import cv2
 import numpy as np
 
-from .common import CLASSES, DETS, FRAMES, KINDS, LABELS, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
+from .common import CLASSES, DETS, FRAMES, KINDS, LABELS, RESULT, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
 
 PROMPTS = [("car", "Car"), ("van", "Van"), ("pickup truck", "Van"), ("suv", "Car"), ("bus", "Bus"), ("truck", "Freight"),
            ("motorcycle", "Motorbike"), ("auto rickshaw", "Three-wheel"), ("bicycle", None)]
@@ -259,6 +259,7 @@ def classify(batch: int = 24) -> None:
     dataset = {"frames": Counter(f["split"] for f in frames), "boxes": {s: {c: n.get(c, 0) for c in CLASSES} for s, n in summary.items()},
                "doubtful": sum(n.get("?", 0) for n in summary.values())}
     write_json(ROOT / "dataset.json", dataset)
+    write_json(RESULT / "labels.json", {f["file"]: {"split": f["split"], "labels": read_json(LABELS / f"{f['file']}.json")} for f in frames})
     kept = sum(sum(v.values()) for v in dataset["boxes"].values())
     prog.finish(done=total, note=f"{kept} vehicles labelled, {dataset['doubtful']} doubtful ones left out")
     log(f"Labels ready: {dataset}")

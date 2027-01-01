@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "user_agent;Mozilla/5.0|seekable;1|multiple_requests;1|rw_timeout;30000000")
+# Read by OpenCV for links and for local files alike, so only options that both accept. The certificates of the
+# system are named because OpenCV's own SSL library does not find them on Linux.
+CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt"
+os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "user_agent;Mozilla/5.0|multiple_requests;1|rw_timeout;30000000" + (
+    f"|ca_file;{CERTIFICATES}" if os.path.isfile(CERTIFICATES) else "")
+if os.path.isfile(CERTIFICATES):
+    os.environ.setdefault("SSL_CERT_FILE", CERTIFICATES)
 
 import concurrent.futures as cf
 import random

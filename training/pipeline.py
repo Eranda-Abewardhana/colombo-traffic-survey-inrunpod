@@ -18,7 +18,7 @@ def main() -> int:
         (STATUS / f"{stage}.json").unlink(missing_ok=True)
     for name in ("report.md", "evaluation.json"):
         (RESULT / name).unlink(missing_ok=True)
-    run = {"sha": os.environ.get("DEPLOY_SHA", ""), "started": time.time(), "state": "running", "config": config()}
+    run = {"sha": os.environ.get("DEPLOY_SHA", ""), "branch": os.environ.get("TRAIN_BRANCH", ""), "started": time.time(), "state": "running", "config": config()}
     write_json(ROOT / "run.json", run)
     for stage, module in STEPS:
         log(f"=== {STAGES[stage]} ===")

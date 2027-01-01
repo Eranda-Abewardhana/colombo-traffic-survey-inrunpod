@@ -15,10 +15,11 @@ from typing import Any, Dict, List, Optional
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from training.common import config  # noqa: E402
 from scripts.runpod_cicd import DEFAULT_PYTORCH_IMAGE, RunPodClient, append_step_summary, gh_notice, log, set_gh_output  # noqa: E402
 
 ARTIFACTS = Path("training_artifacts")
-FORWARD = ["MODEL_LINK", "MODEL_FILE", "HF_TOKEN", "GDRIVE_COOKIES_B64", "RCLONE_CONF_B64", "RCLONE_REMOTE",
+FORWARD = ["MODEL_LINK", "MODEL_FILE", "HF_TOKEN", "RCLONE_CONF_B64", "RCLONE_REMOTE",
            "TRAIN_MODEL", "TRAIN_IMGSZ", "TRAIN_EPOCHS", "FRAMES_PER_VIDEO"]
 POD_QUERY = """query Pod($id: String!) { pod(input: {podId: $id}) {
   id name desiredStatus imageName containerDiskInGb volumeInGb volumeMountPath ports env machine { gpuDisplayName } } }"""
@@ -41,6 +42,12 @@ def start_command(repo: str, sha: str) -> str:
         "> /workspace/training/boot.log 2>&1 & "
         "if [ -x /start.sh ]; then exec /start.sh; else exec sleep infinity; fi'"
     )
+
+
+def follows_branch(page: Optional[Dict[str, Any]], branch: str, wanted: Dict[str, Any]) -> bool:
+    """True when the pod already trains this branch with these settings. It then loads the new commit without a restart."""
+    run = (page or {}).get("run") or {}
+    return bool(branch) and run.get("branch") == branch and run.get("config", wanted) == wanted
 
 
 def merged_env(current: Any, new: Dict[str, str]) -> List[Dict[str, str]]:
@@ -92,12 +99,19 @@ def follow(base: str, sha: str, minutes: float) -> str:
 
 def start() -> int:
     client = RunPodClient(os.environ.get("RUNPOD_API_KEY", "").strip())
-    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+    repo, sha, branch = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"], os.environ.get("GITHUB_REF_NAME", "")
     found = choose_pod(client.list_my_pods(), os.environ.get("POD_NAME", ""), os.environ.get("POD_ID", "").strip())
     pod = client._graphql(POD_QUERY, {"id": found["id"]})["pod"]
     gpu = (pod.get("machine") or {}).get("gpuDisplayName", "GPU")
     base = f"https://{pod['id']}-8000.proxy.runpod.net"
     log("POD", f"{pod['name']} ({pod['id']}): {gpu}, {pod['desiredStatus']}, container disk {pod['containerDiskInGb']} GB, volume {pod['volumeInGb']} GB")
+
+    gh_notice("Training progress page", f"{base} | Pod: {pod['name']} ({pod['id']}, {gpu})")
+    set_gh_output("page_url", base)
+    append_step_summary(f"## Training progress page\n\n[{base}]({base}) on `{pod['name']}` ({gpu})\n")
+    if os.environ.get("FRESH_START", "").lower() != "true" and follows_branch(get_json(f"{base}/api/status"), branch, config()):
+        log("DEPLOY", "The pod follows this branch: it loads the new commit itself and keeps its frames, labels and models.")
+        return 0
 
     other = get_json(f"{base}/api/health")
     if other and ("model_ready" in other or "phase" in other):
@@ -114,7 +128,7 @@ def start() -> int:
         "volumeInGb": int(pod["volumeInGb"] or 0),
         "volumeMountPath": pod.get("volumeMountPath") or "/workspace",
         "ports": ",".join(ports),
-        "env": merged_env(pod.get("env"), {"DEPLOY_SHA": sha, **{k: os.environ[k].strip() for k in FORWARD if os.environ.get(k, "").strip()}}),
+        "env": merged_env(pod.get("env"), {"DEPLOY_SHA": sha, "TRAIN_BRANCH": branch, **{k: os.environ[k].strip() for k in FORWARD if os.environ.get(k, "").strip()}}),
         "dockerArgs": start_command(repo, sha),
     }
     log("DEPLOY", f"Starting the training on {pod['name']} (image {edit['imageName']})")
@@ -127,9 +141,6 @@ def start() -> int:
     time.sleep(3)
     if str(client.get_pod(pod["id"]).get("desiredStatus") or "RUNNING").upper() != "RUNNING":
         client.start_pod(pod["id"])
-    gh_notice("Training progress page", f"{base} | Pod: {pod['name']} ({pod['id']}, {gpu})")
-    set_gh_output("page_url", base)
-    append_step_summary(f"## Training progress page\n\n[{base}]({base}) on `{pod['name']}` ({gpu})\n")
     return 0
 
 
@@ -146,7 +157,7 @@ def finish() -> int:
     if state == "running":
         gh_notice("Training is still running", f"GitHub stops watching now, the pod continues: {base}")
         return 0
-    for name in ("report.md", "evaluation.json", "test_labels.json", "model.pt"):
+    for name in ("report.md", "evaluation.json", "test_labels.json", "labels.json", "model.pt"):
         r = requests.get(f"{base}/files/{name}", timeout=300)
         r.raise_for_status()
         (ARTIFACTS / name).write_bytes(r.content)

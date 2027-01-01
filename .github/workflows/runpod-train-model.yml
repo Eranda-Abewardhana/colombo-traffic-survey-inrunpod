@@ -37,6 +37,10 @@ on:
         description: "Training frames per video"
         required: true
         default: "16"
+      fresh_start:
+        description: "Restart the pod and begin again (deletes its frames, labels and models when it has no volume)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,13 +83,13 @@ jobs:
           MODEL_LINK: ${{ secrets.MODEL_LINK }}
           MODEL_FILE: ${{ secrets.MODEL_FILE }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
           RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
           RCLONE_REMOTE: ${{ secrets.RCLONE_REMOTE }}
           TRAIN_MODEL: ${{ inputs.model || 'yolo26m' }}
           TRAIN_IMGSZ: ${{ inputs.imgsz || '960' }}
           TRAIN_EPOCHS: ${{ inputs.epochs || '80' }}
           FRAMES_PER_VIDEO: ${{ inputs.frames_per_video || '16' }}
+          FRESH_START: ${{ inputs.fresh_start || 'false' }}
         run: python -u training/deploy.py start
 
   follow:

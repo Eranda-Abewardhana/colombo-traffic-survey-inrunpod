@@ -18,7 +18,7 @@ from .common import FRAMES, RESULT, ROOT, SAMPLES, STAGES, STATUS, read_json
 
 PAGE = Path(__file__).with_name("monitor.html")
 FILES = {"model.pt": "application/octet-stream", "report.md": "text/markdown; charset=utf-8",
-         "evaluation.json": "application/json", "test_labels.json": "application/json"}
+         "evaluation.json": "application/json", "test_labels.json": "application/json", "labels.json": "application/json"}
 # Guesses used until a step has started: (seconds to start, seconds per item, items)
 GUESS = {"frames": (0, 0.25, 2500), "detect": (120, 0.35, 2500), "classify": (240, 0.06, 30000), "train": (60, 60, 80), "evaluate": (60, 0.1, 400)}
 _gpu: Dict[str, Any] = {}

@@ -49,6 +49,21 @@ def test_plan_keeps_whole_videos_apart():
     assert len(set(files)) == len(files)
 
 
+def test_frames_are_saved_from_a_downloaded_video(tmp_path, monkeypatch):
+    import cv2
+
+    monkeypatch.setattr(extract_frames, "FRAMES", tmp_path)
+    source = str(tmp_path / "cam.mp4")
+    out = cv2.VideoWriter(source, cv2.VideoWriter_fourcc(*"mp4v"), 5, (320, 180))
+    for k in range(100):
+        out.write(np.full((180, 320, 3), 2 * k, np.uint8))
+    out.release()
+    video = {"name": "cam.mp4", "at": [0.1, 0.5, 0.9]}
+    assert extract_frames.save_frames(source, video, [0, 1, 2]) == []
+    shades = [cv2.imread(str(tmp_path / extract_frames.frame_file(video, i))).mean() for i in range(3)]
+    assert shades[0] < shades[1] < shades[2]
+
+
 def det(box, score, cls, src):
     return {"box": box, "score": score, "cls": cls, "src": src}
 
@@ -139,6 +154,16 @@ def test_only_the_named_pod_is_chosen():
     for bad in (("none", ""), ("", ""), ("x", "zzz")):
         with pytest.raises(RuntimeError):
             deploy.choose_pod(pods, *bad)
+
+
+def test_running_training_is_kept_for_the_same_branch_and_settings():
+    want = {"model": "yolo26m", "epochs": 80}
+    page = lambda **run: {"run": run}
+    assert deploy.follows_branch(page(branch="train/a", config=want), "train/a", want)
+    assert deploy.follows_branch(page(branch="train/a", state="installing"), "train/a", want)
+    assert not deploy.follows_branch(page(branch="train/b", config=want), "train/a", want)
+    assert not deploy.follows_branch(page(branch="train/a", config={**want, "epochs": 5}), "train/a", want)
+    assert not deploy.follows_branch(page(branch=""), "", want) and not deploy.follows_branch(None, "train/a", want)
 
 
 def test_pod_settings_are_kept():
