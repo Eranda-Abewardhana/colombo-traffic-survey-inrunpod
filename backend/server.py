@@ -306,7 +306,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     data = json.loads(msg)
                     act = data.get("action")
                     feed.message(data)
-                    if act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
+                    if act == "video_speed" and data.get("speed") is not None:
+                        st.set_speed_value(float(data["speed"]))  # at once, not after the current round of counting
+                    elif act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
                         hub.control_q.put({**data, "no": no})
             except Exception:
                 return
@@ -317,6 +319,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
         try:
             while True:
                 paced = st.state == "running" and bool(st.speed)
+                if feed.on_screen:
+                    st.seen_at = time.time()
                 frame = None
                 if feed.may_send(paced):
                     if cursor_ver >= 0 and st.frame_ver < cursor_ver:
@@ -729,7 +733,10 @@ def create_app(hub: PipelineHub) -> FastAPI:
     async def api_control(req: Request) -> Dict[str, Any]:
         body = await req.json()
         _verify_mutation_auth(hub, req, body)
-        hub.control_q.put(body)
+        if body.get("action") == "video_speed" and body.get("speed") is not None:
+            find_stream(int(body.get("no", 0))).set_speed_value(float(body["speed"]))  # at once, not after the current round
+        else:
+            hub.control_q.put(body)
         return {"ok": True}
 
     @app.post("/api/session/finish")

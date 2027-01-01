@@ -151,7 +151,7 @@ jobs:
 
           # Model & Drive credentials from GitHub Secrets
           # The 6-class YOLO26m trained on the survey videos. It was trained at 960 px and needs these settings.
-          MODEL_LINK: ${{ secrets.S4_S5_MODEL_LINK || 'https://drive.google.com/file/d/1Hmfoq_Vqg6Es8Ywr7SrYpsvI3sYSiR-L/view' }}
+          MODEL_LINK: ${{ secrets.S4_S5_MODEL_LINK || 'https://vry4ei10i7czxc-8000.proxy.runpod.net/files/model.pt?v=a5fa7ca | https://drive.google.com/file/d/1Hmfoq_Vqg6Es8Ywr7SrYpsvI3sYSiR-L/view' }}
           IMG_SIZE: "960"
           CONF_THRES: "0.4"
           DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'down' }}

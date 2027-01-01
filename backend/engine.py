@@ -11,6 +11,7 @@ import queue
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -81,6 +82,7 @@ from .video_io import (
     probe_gpu_video,
     reset_live_dir,
     video_stream_info,
+    widen_pipe,
     work_size,
     write_frames,
     yuv_factors,
@@ -88,6 +90,7 @@ from .video_io import (
 from .vision import (
     ClipVanVerifier,
     DetectorPool,
+    LayerCache,
     as_csv,
     as_text,
     box_iou,
@@ -99,10 +102,12 @@ from .vision import (
     draw_panel,
     draw_two_lines,
     draw_vehicle_box,
+    draw_video_time,
     encode_jpg,
     fit_inbound,
     interval_table,
     line_geometry,
+    look_of,
     resolve_counting_lines,
     resolve_video_identity,
     save_counts,
@@ -114,6 +119,12 @@ from .vision import (
 SPEEDS = [0.5, 0.75, 1, 2, 4, 0]  # 0.5 and 0.75: slow motion for checking heavy traffic; 0 = Max unthrottled GPU throughput
 CHUNK = 4
 BATCH = 32
+ROUND = 48        # frames counted per round, by all videos together: short rounds keep every picture moving
+SMOOTH_FPS = 20   # pictures per second at a chosen speed
+BACKLOG_S = 4.0   # a chosen speed catches up after a hold-up of at most this long
+
+Frame = Tuple[int, np.ndarray, Tuple[np.ndarray, ...]]  # (frame number, NV12 frame, the frames in between before it)
+VehicleBox = Tuple[Optional[np.ndarray], np.ndarray, str, Optional[str], int]  # (box one step before, box, category, direction, id)
 TILE_SECONDS = 0.5
 FINISHED = ("done", "stopped", "failed")
 OD_DIR_KEYS = {"inbound": "in", "outbound": "out", "internal": "internal", "external": "external"}
@@ -1291,7 +1302,8 @@ class ResourceManager:
     def schedule(self, streams: List["Stream"]) -> None:
         running = [s for s in streams if s.state == "running"]
         while len(running) > self.effective:
-            victim = running.pop(-1)
+            victim = next((s for s in reversed(running) if not s.speed), running[-1])
+            running.remove(victim)
             victim.set_state("throttled")
 
         candidates = [s for s in streams if s.state == "throttled"] + [s for s in streams if s.state == "queued"]
@@ -1325,18 +1337,20 @@ class ResourceManager:
         cpu_pct = psutil.cpu_percent(interval=None)
         avg_rt = float(np.mean([s.rate for s in warm])) if warm else None
         # a video someone slowed down to check it says nothing about how busy the GPU is
-        free_running = [s.rate for s in warm if not (s.speed and s.rate >= 0.9 * s.speed)]
+        free_running = [s.rate for s in warm if not s.speed]
+        held_up = any(s.speed and s.late for s in warm)
 
         if now - self.last_action >= 15.0:
             mem_tight = (min_free_vram < 1.2) or (ram_pct > 88.0)
             too_slow = bool(free_running) and float(np.mean(free_running)) < self.min_rt * 0.90
-            self.slow_streak = self.slow_streak + 1 if too_slow else 0
+            self.slow_streak = self.slow_streak + 1 if too_slow or held_up else 0
+            # a video someone watches at a chosen speed goes on: the last one without a chosen speed has to wait
+            victim = next((s for s in reversed(running) if not s.speed), None)
 
-            if (mem_tight or self.slow_streak >= 2) and self.effective > self.min_slots and len(running) > self.min_slots:
+            if (mem_tight or self.slow_streak >= 2) and victim and self.effective > self.min_slots and len(running) > self.min_slots:
                 self.effective -= 1
-                victim = running[-1]
                 victim.set_state("throttled")
-                reason = "low VRAM/RAM" if mem_tight else f"avg speed {avg_rt:.2f}x < {self.min_rt:.1f}x"
+                reason = "low VRAM/RAM" if mem_tight else "a chosen speed was not reached" if held_up else f"avg speed {avg_rt:.2f}x < {self.min_rt:.1f}x"
                 self.note = f"Auto-throttled to {self.effective} parallel video(s) ({reason})"
                 LOG.warn("GOVERNOR", self.note)
                 self.last_action = now
@@ -1349,6 +1363,7 @@ class ResourceManager:
                 and ram_pct < 80.0
                 and cpu_pct < 85.0
                 and avg_rt is not None
+                and not held_up
                 and len(warm) == len(running)
                 and (avg_rt >= self.min_rt * 1.38 or all(s.speed and s.rate >= 0.92 * s.speed for s in warm))
             ):
@@ -1381,7 +1396,8 @@ class Stream:
         self.speed_chosen: Optional[float] = None
         self.counting_version = COUNTING_VERSION  # method that produced the rows held by this card
         self.cap: Optional[subprocess.Popen] = None
-        self.eof = False
+        self.eof = False  # the video is read to its end
+        self.tail = False  # ... and everything is detected: only the frames in the look-ahead are left
         self.shown_at = 0.0
         self.mark: Optional[Tuple[float, float]] = None
         self.rate = 0.0
@@ -1395,7 +1411,7 @@ class Stream:
         self._source_lock = threading.Lock()
         self._pkt_lock = threading.Lock()
         self._pkt_cond = threading.Condition(self._pkt_lock)
-        self._published: Deque[Tuple[int, bytes, np.ndarray]] = deque(maxlen=40)  # (version, header, picture) of the last frames
+        self._published: Deque[Tuple[int, bytes, np.ndarray]] = deque(maxlen=60)  # (version, header, picture) of the last frames
         self._encoded: Dict[Tuple[int, int, int], bytes] = {}
         self.last_crossing_event: Optional[Dict[str, Any]] = None
         self.last_history_id: Optional[str] = None
@@ -1414,7 +1430,7 @@ class Stream:
         self.cache_at = 0.0
 
         # Counting runs LOOKAHEAD_S of video behind detection; frames wait here (NV12) so picture and count stay in step
-        self.ahead: Deque[Tuple[int, int, np.ndarray]] = deque()  # (step, frame number, frame)
+        self.ahead: Deque[Tuple[int, int, np.ndarray, Tuple[np.ndarray, ...]]] = deque()  # (step, frame number, frame, in between)
         self.window: Dict[int, Detections] = {}                   # step -> detections, +-LOOKAHEAD_S around the picture
         self.unsaved: List[Track] = []                            # counted, table row not written yet
         self.rows: List[Dict[str, Any]] = []
@@ -1431,8 +1447,12 @@ class Stream:
         self._load_two_lines()
 
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 20
-        self.credit = 0.0
-        self.credit_at = 0.0
+        self.pace_from: Optional[float] = None  # a chosen speed: since when it is kept
+        self.pace_speed = 0.0
+        self.paced = 0  # frames counted since then
+        self.late = False  # the chosen speed cannot be kept
+        self.seen_at = 0.0  # last time a viewer had this card on the screen
+        self.layers = LayerCache()
         self.live_fps = float(max(1, play_fps))
         self.first = 0
         self.done = -1
@@ -1581,7 +1601,7 @@ class Stream:
         elif immediate_run and streams is not None:
             running = [s for s in streams if s.state == "running"]
             if len(running) >= rm_effective and running:
-                running[-1].set_state("throttled")
+                next((s for s in reversed(running) if not s.speed), running[-1]).set_state("throttled")
             self.set_state("queued")  # a failed video cannot go straight to "running"
             self.set_state("running")
         else:
@@ -1827,10 +1847,10 @@ class Stream:
             self.co2,
             cur_k,
             self.settings,
-            video_sec=cur_sec,
             count_mode=self.count_mode,
             od_mode=bool(g_polys),
         )
+        draw_video_time(frame, cur_sec, self.count_mode, bool(g_polys))
         self.last_img = frame
         self.frame_ver += 1
         self._publish_ws_packet(frame, video_sec=cur_sec)
@@ -1844,7 +1864,7 @@ class Stream:
             "no": self.job["no"],
             "state": self.state,
             "speed": self.speed,
-            "rate": round(self.rate, 2),
+            "rate": self.shown_rate(),
             "pct": round(pct, 2),
             "video_sec": round(video_sec, 3),
             "clock": clock(video_sec, self.job.get("start_time")),
@@ -1897,7 +1917,7 @@ class Stream:
             return
         if state == "running" and self.state != "running":
             self.started_run_at = time.time()
-            self.credit, self.credit_at = float(CHUNK), time.time()
+            self.pace_from = None
             self.mark = None
             LOG.info("STREAM", f"Video {self.job['no']} ({self.job['name']}) -> RUNNING (mode={self.count_mode.upper()})")
         elif state != "running" and state != self.state:
@@ -1911,6 +1931,7 @@ class Stream:
     def set_speed_value(self, speed_val: float) -> None:
         if speed_val in SPEEDS:
             self.speed = self.speed_chosen = SPEEDS[SPEEDS.index(speed_val)]
+            self.late = False
             lbl = f"{self.speed}x" if self.speed else "Max"
             LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
 
@@ -1933,6 +1954,10 @@ class Stream:
         for d in all_keys:
             totals[d]["Total"] = sum(totals[d][c] for c in self.settings.hud_order)
         return totals
+
+    def shown_rate(self) -> float:
+        """The speed on the card: exactly the chosen one while it is kept, otherwise the measured one."""
+        return float(self.speed) if self.speed and self.state == "running" and not self.late else round(self.rate, 2)
 
     def update_rate(self) -> None:
         if self.cap is not None and self.state == "running":
@@ -1976,7 +2001,7 @@ class Stream:
             "url": self.job.get("url", ""),
             "state": self.state,
             "speed": self.speed,
-            "rate": round(self.rate, 2),
+            "rate": self.shown_rate(),
             "pct": round(min(100.0, pct), 1),
             "clock": clock(seen, self.job.get("start_time")),
             "total_min": round(self.job["minutes"], 1),
@@ -2045,7 +2070,7 @@ class Stream:
         resuming = bool(self._resume_pending and self.done >= self.first)
         self._resume_pending = False
         self._archived_current_run = False
-        self.eof = False
+        self.eof = self.tail = False
         self.last_error = None
         if not self.is_source_ready():
             self.hub.materialize_stream_source(self)
@@ -2196,7 +2221,7 @@ class Stream:
         )
         self.stream_info = video_stream_info(self.job["path"])
         self.start_decoder(self.job["gpu"])
-        self.frames: "queue.Queue[Optional[Tuple[int, np.ndarray]]]" = queue.Queue(maxsize=BATCH)
+        self.frames: "queue.Queue[Optional[Frame]]" = queue.Queue(maxsize=BATCH)
         self.quit = threading.Event()
         self.reader = threading.Thread(target=self.read_loop, daemon=True)
         self.reader.start()
@@ -2230,11 +2255,11 @@ class Stream:
             self.job["codec"],
             gpu=gpu,
             start=max(0.0, self.decode_start_frame - 0.5) / self.fps,  # half a frame early, so rounding never skips one
-            stride=self.settings.frame_stride,
         )
         self.cap = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.dec_log, bufsize=4 * self.w * self.h)
+        widen_pipe(self.cap.stdout)
 
-    def put(self, item: Optional[Tuple[int, np.ndarray]]) -> None:
+    def put(self, item: Optional[Frame]) -> None:
         while not self.quit.is_set():
             try:
                 self.frames.put(item, timeout=0.1)
@@ -2243,13 +2268,15 @@ class Stream:
                 pass
 
     def read_loop(self) -> None:
-        n, size = 0, self.w * self.h * 3 // 2
+        """Every frame_stride-th frame is counted. The ones in between only make the picture smoother."""
+        n, size, stride = 0, self.w * self.h * 3 // 2, self.settings.frame_stride
+        between: List[np.ndarray] = []
         try:
             while not self.quit.is_set():
                 if self.state in ("paused", "throttled"):
                     time.sleep(0.05)
                     continue
-                pos = self.decode_start_frame + n * self.settings.frame_stride
+                pos = self.decode_start_frame + n
                 if self.last is not None and pos >= self.last:
                     break
                 buf = bytearray(size)
@@ -2267,28 +2294,46 @@ class Stream:
                         self.start_decoder(None)
                         continue
                     break
-                self.pos = pos
+                frame = np.frombuffer(buf, np.uint8).reshape(self.h * 3 // 2, self.w)
                 n += 1
-                self.put((pos, np.frombuffer(buf, np.uint8).reshape(self.h * 3 // 2, self.w)))
+                if (n - 1) % stride:
+                    between.append(frame)
+                    continue
+                self.pos = pos
+                self.put((pos, frame, tuple(between)))
+                between = []
         except Exception:
             if not self.quit.is_set():
                 LOG.error("DECODER", traceback.format_exc())
         finally:
             self.put(None)
 
-    def take(self, watched: bool = False) -> List[Tuple[int, np.ndarray]]:
-        """The next frames to count. watched: some video runs at a speed chosen by a viewer, so the rounds must stay short:
-        each video gets its turn only once per round."""
-        got: List[Tuple[int, np.ndarray]] = []
-        want = 2 * CHUNK if watched and not self.speed else BATCH
+    def allowed(self, want: int) -> int:
+        """How many frames may be counted now. A chosen speed is kept by the clock, so it stays exact over time."""
+        speed = self.speed
+        if not speed:
+            return want
+        now, per_s = time.time(), self.fps * speed / self.settings.frame_stride
+        if self.pace_from is None or self.pace_speed != speed:
+            self.pace_from, self.pace_speed, self.paced, self.late = now, speed, 0, False
+        due = (now - self.pace_from) * per_s - self.paced
+        if due > BACKLOG_S * per_s:  # too slow for this speed: what is lost is not made up for
+            self.pace_from += due / per_s - BACKLOG_S
+            due, self.late = BACKLOG_S * per_s, True
+        elif due < per_s:
+            self.late = False
+        n = max(0, min(want, int(due)))
+        self.paced += n
+        return n
+
+    def take(self, want: int) -> List[Frame]:
+        """The next frames to count."""
+        got: List[Frame] = []
         paced = bool(self.speed) and len(self.ahead) >= self.lookahead  # the look-ahead itself is filled at full speed
-        self.credit_at = self.credit_at if paced else time.time()
         if paced:
-            now = time.time()
-            per_s = self.fps * self.speed / self.settings.frame_stride
-            self.credit = min(self.credit + (now - self.credit_at) * per_s, max(CHUNK, 4 * per_s))
-            self.credit_at = now
-            want = min(want, int(self.credit))
+            want = self.allowed(want)
+        else:
+            self.pace_from = None
         while not self.eof and len(got) < want:
             try:
                 item = self.frames.get(timeout=0.03 if not got else 0.004)
@@ -2299,7 +2344,7 @@ class Stream:
             else:
                 got.append(item)
         if paced:
-            self.credit -= len(got)
+            self.paced -= want - len(got)
         return got
 
     def record_trip(self, trip: Trip) -> None:
@@ -2455,15 +2500,22 @@ class Stream:
     def table(self, end_frame: int) -> pd.DataFrame:
         return interval_table(self.rows, self.job, self.first / self.fps, end_frame / self.fps, self.settings)
 
-    def step(self, i: int, frame: np.ndarray, det: Detections) -> None:
+    def step(self, i: int, frame: np.ndarray, between: Tuple[np.ndarray, ...], det: Detections) -> None:
         """Takes in one detected frame and counts the frame LOOKAHEAD_S before it."""
         self.window[self.steps] = det
-        self.ahead.append((self.steps, i, frame))
+        self.ahead.append((self.steps, i, frame, between))
         self.steps += 1
         if len(self.ahead) > self.lookahead:
             self.advance(*self.ahead.popleft())
 
-    def advance(self, n: int, i: int, frame: np.ndarray) -> None:
+    def run_out(self, most: int) -> int:
+        """Counts the last frames of the video, at the chosen speed too. Returns how many."""
+        n = min(self.allowed(most), len(self.ahead))
+        for _ in range(n):
+            self.advance(*self.ahead.popleft())
+        return n
+
+    def advance(self, n: int, i: int, frame: np.ndarray, between: Tuple[np.ndarray, ...] = ()) -> None:
         """Tracks, counts and shows one frame. `n` is its step number, `i` its frame number in the video."""
         fps = self.fps
         step_sec = self.settings.interval_min * 60
@@ -2495,57 +2547,36 @@ class Stream:
             self.unsaved = [t for t in self.unsaved if t not in settled]
             self.save_rows(settled)
 
-        canvas = nv12_to_bgr(frame) if (self.wq is not None or live) else None
-        if canvas is not None:
+        boxes: List[VehicleBox] = []
+        if self.wq is not None or live or between:
             for t in tracks:
-                draw_vehicle_box(
-                    canvas,
-                    smooth_track_box(t.info, t.box[-1], i, self.max_gap),
-                    t.info.get("final") or t.category(),
-                    self.settings,
-                    direction=t.info.get("tag"),
-                    tid=t.id,
-                )
+                was, was_i = t.info.get("smooth"), t.info.get("smooth_i")
+                box = smooth_track_box(t.info, t.box[-1], i, self.max_gap)
+                before = None if was is None or was_i != i - self.settings.frame_stride else np.array(
+                    [was[0] - was[2] / 2, was[1] - was[3] / 2, was[0] + was[2] / 2, was[1] + was[3] / 2])
+                boxes.append((before, box, t.info.get("final") or t.category(), t.info.get("tag"), t.id))
 
-        video_sec = (i + 1) / fps
-        if canvas is not None:
-            if self.gate_polys:
-                draw_gates(
-                    canvas,
-                    self.gate_polys,
-                    gate_center=self.gate_center,
-                    place_code=str(self.job.get("place_code") or ""),
-                )
-                draw_od_panel(canvas, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
-            elif self.line_geo:
-                draw_two_lines(canvas, self.line_geo, self.settings, count_mode=mode)
-            else:
-                draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
-            draw_panel(
-                canvas,
-                self.live,
-                self.co2,
-                int((i / fps) // step_sec),
-                self.settings,
-                video_sec=video_sec,
-                count_mode=mode,
-                od_mode=bool(self.gate_polys),
-            )
+        # At a chosen speed a viewer sees the frames in between too, with each box on its way
+        if between and self.speed and time.time() - self.seen_at < 3.0:
+            for k, extra in enumerate(between, start=1):
+                j, part = i - len(between) - 1 + k, k / (len(between) + 1)
+                if j / fps < self.next_live_t - 1e-6:
+                    continue
+                picture = self._draw(extra, [(None, a + (b - a) * part if a is not None else b, *rest) for a, b, *rest in boxes], j)
+                self.frame_ver += 1
+                self._publish_ws_packet(picture, video_sec=(j + 1) / fps)
+                self._next_picture(j)
+
+        live = bool(play_fps and (i / fps) >= (self.next_live_t - 1e-6))
+        if self.wq is not None or live:
+            canvas = self._draw(frame, boxes, i)
             if self.wq is not None:
                 self.wq.put(canvas)
             self.last_img = canvas
             self.frame_ver += 1
-
-        if live:
-            if canvas is not None:
-                self._publish_ws_packet(canvas, video_sec=video_sec)
-            speed = self.speed or self.rate
-            if self.rate > 0 and self.speed == 0:
-                speed = self.rate
-            elif self.rate > 0 and self.speed > 0:
-                speed = min(float(self.speed), max(self.rate, 0.5))
-            step_s = max(float(speed or 1.0), 0.5) / self.live_fps
-            self.next_live_t = max(self.next_live_t + step_s, i / fps)
+            if live:
+                self._publish_ws_packet(canvas, video_sec=(i + 1) / fps)
+                self._next_picture(i)
 
         if due:
             self.update_rate()
@@ -2572,6 +2603,32 @@ class Stream:
             self.intervals_cache = tbl.to_dict("records")
             self._safe_disk_write(lambda: (save_counts(tbl, self.tag, self.settings, cfg=self.job), self._save_checkpoint()))
             self.saved_at = i
+
+    def _next_picture(self, i: int) -> None:
+        """When the next picture is due, so that a viewer gets about the same number per second at every speed."""
+        step_s = self.speed / SMOOTH_FPS if self.speed else max(self.rate or 1.0, 0.5) / self.live_fps
+        self.next_live_t = max(self.next_live_t + step_s, i / self.fps)
+
+    def _draw(self, frame: np.ndarray, boxes: List[VehicleBox], i: int) -> np.ndarray:
+        """The picture of one frame with vehicles, lines and counts."""
+        canvas, mode, gates = nv12_to_bgr(frame), self.count_mode, self.gate_polys
+        look = look_of(self.settings)
+        for _, box, category, tag, tid in boxes:
+            draw_vehicle_box(canvas, box, category, self.settings, direction=tag, tid=tid)
+        if gates:
+            place = str(self.job.get("place_code") or "")
+            draw_gates(canvas, gates, gate_center=self.gate_center, place_code=place)
+            draw_od_panel(canvas, self._od_snapshot(), place, self.od_movement_counts)
+        elif self.line_geo:
+            shows = (look, mode, tuple((way, P.tobytes()) for way, P, _ in self.line_geo))
+            self.layers.paste(canvas, "lines", shows, lambda img: draw_two_lines(img, self.line_geo, self.settings, count_mode=mode))
+        else:
+            self.layers.paste(canvas, "lines", (look, mode, self.P.tobytes()), lambda img: draw_line(img, self.P, self.N, self.settings, count_mode=mode))
+        k, live = int((i / self.fps) // (self.settings.interval_min * 60)), dict(self.live)
+        shows = (look, mode, bool(gates), k, tuple(live.items()), round(self.co2[k], 1))
+        self.layers.paste(canvas, "panel", shows, lambda img: draw_panel(img, live, self.co2, k, self.settings, count_mode=mode, od_mode=bool(gates)))
+        draw_video_time(canvas, (i + 1) / self.fps, mode, bool(gates))
+        return canvas
 
     def close_writer(self) -> None:
         if self.wq is not None:
@@ -2863,12 +2920,45 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
     return report
 
 
+class LoopWatch:
+    """Writes to the log where the counting loop is stuck when one round takes too long: every video waits for it."""
+
+    def __init__(self, limit_s: float = 5.0) -> None:
+        self.limit_s, self.began, self.thread = limit_s, time.time(), threading.get_ident()
+        self.over = threading.Event()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def beat(self) -> None:
+        self.began = time.time()
+
+    def _watch(self) -> None:
+        told = 0.0
+        while not self.over.wait(1.0):
+            began = self.began
+            if time.time() - began > self.limit_s and told != began:
+                told = began
+                LOG.warn("LOOP", f"One round takes longer than {self.limit_s:.0f} s. {self.where()}")
+
+    def where(self) -> str:
+        names = {t.ident: t.name for t in threading.enumerate()}
+        out = []
+        for ident, frame in sys._current_frames().items():
+            name = names.get(ident, "")
+            if ident != self.thread and not name.startswith("count"):
+                continue
+            own = [f for f in traceback.extract_stack(frame) if "backend" in f.filename][-3:]
+            if own:
+                out.append(f"{'loop' if ident == self.thread else name}: " + " > ".join(f"{f.name}:{f.lineno}" for f in own))
+        return " | ".join(out)
+
+
 def run_pipeline(hub: PipelineHub) -> None:
     """Executes the continuous GPU vehicle counting service supporting dynamic frontend video additions."""
     settings = hub.settings
     cv2.setNumThreads(1)
-    if torch.cuda.is_available():
-        torch.backends.cudnn.benchmark = True
+    sys.setswitchinterval(0.001)  # many short jobs side by side: nobody waits 5 ms for a turn
+    # benchmark = True searches the fastest method for every new batch size. That took 20 s each time, and all videos waited.
+    torch.backends.cudnn.benchmark = False
 
     try:
         # 1. Hardware & Environment Inspection
@@ -2891,6 +2981,8 @@ def run_pipeline(hub: PipelineHub) -> None:
         hub.governor_note = "Downloading & initializing custom 6-class YOLO26n model..."
         model_path = fetch_model(settings)
         hub.pool = DetectorPool(model_path, settings, hub.num_gpus, hub.device)
+        if hub.device != "cpu":
+            hub.pool.warm_up(settings.work_width)
         reset_live_dir(settings.live_dir)
         shutil.rmtree(hub.review_dir, ignore_errors=True)
 
@@ -2992,7 +3084,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                     elif target.state != "running":
                         running = [s for s in streams if s.state == "running"]
                         if len(running) >= rm.effective and running:
-                            running[-1].set_state("throttled")
+                            next((s for s in reversed(running) if not s.speed), running[-1]).set_state("throttled")
                         target.set_state("running")
             elif act == "video_pause":
                 target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
@@ -3022,13 +3114,13 @@ def run_pipeline(hub: PipelineHub) -> None:
         n_workers = len(hub.pool.models)
         gpu_executors = [ThreadPoolExecutor(1) for _ in range(n_workers)]
         step_pool = ThreadPoolExecutor(max(2, min(16, hub.vcpus)), thread_name_prefix="count")
-        pending: Optional[Tuple[List[Tuple[Stream, Tuple[int, np.ndarray]]], List[Any], List[Stream]]] = None
+        pending: Optional[Tuple[List[Tuple[Stream, Frame]], List[Any], List[Stream]]] = None
         since = time.time()
         last_log_tick = time.time()
         frame_count = 0
 
         def handle_batch(
-            work: List[Tuple[Stream, Tuple[int, np.ndarray]]],
+            work: List[Tuple[Stream, Frame]],
             futures: List[Any],
             ending: List[Stream],
         ) -> None:
@@ -3037,8 +3129,8 @@ def run_pipeline(hub: PipelineHub) -> None:
             for g, fut in enumerate(futures):
                 dets[g::n_workers] = fut.result()
             per_stream: Dict[int, Tuple[Stream, List[Any]]] = {}
-            for (s, (i, frame)), det in zip(work, dets):
-                per_stream.setdefault(id(s), (s, []))[1].append((i, frame, det))
+            for (s, item), det in zip(work, dets):
+                per_stream.setdefault(id(s), (s, []))[1].append((*item, det))
 
             def run(s: Stream, items: List[Any]) -> int:
                 for item in items:
@@ -3053,11 +3145,12 @@ def run_pipeline(hub: PipelineHub) -> None:
                 except Exception as exc:
                     s.fail(exc)
             for s in ending:
-                if s.state not in FINISHED:
-                    s.close("done")
+                s.tail = True
 
+        watch = LoopWatch()
         try:
             while not hub.session_stop.is_set():
+                watch.beat()
                 while not hub.control_q.empty():
                     cmd = hub.control_q.get_nowait()
                     if cmd.get("action") in ("set_line", "set_gates", "video_reset", "video_stop", "stop_all") and pending:
@@ -3079,8 +3172,8 @@ def run_pipeline(hub: PipelineHub) -> None:
                             s.fail(exc)
 
                 active = [s for s in streams_snapshot if s.state == "running" and not s.eof]
-                watched = any(s.speed for s in active)
-                work = [(s, item) for s in active for item in s.take(watched)]
+                share = min(BATCH, max(CHUNK, ROUND // max(1, len(active))))
+                work = [(s, item) for s in active for item in s.take(share)]
                 ending = [s for s in active if s.eof]
                 futures = (
                     [
@@ -3093,6 +3186,18 @@ def run_pipeline(hub: PipelineHub) -> None:
                 if pending:
                     handle_batch(*pending)
                 pending = (work, futures, ending) if (work or ending) else None
+
+                # Videos that are read to the end: their last seconds are counted bit by bit, like the rest
+                tails = [s for s in streams_snapshot if s.state == "running" and s.tail]
+                left = [(s, step_pool.submit(s.run_out, share)) for s in tails if s.ahead]
+                for s, job in left:
+                    try:
+                        frame_count += job.result()
+                    except Exception as exc:
+                        s.fail(exc)
+                for s in tails:
+                    if s.state == "running" and not s.ahead:
+                        s.close("done")
 
                 # In pure batch mode (when initial videos were supplied and BATCH_EXIT_ON_FINISH=true), exit once all done
                 if (
@@ -3134,6 +3239,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                         + (" | " + " ".join(gpu_parts) if gpu_parts else "")
                     )
         finally:
+            watch.over.set()
             if pending:
                 try:
                     handle_batch(*pending)

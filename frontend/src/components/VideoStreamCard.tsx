@@ -77,6 +77,11 @@ const SPEED_OPTIONS = [
   { val: 0, label: "MAX" },
 ] as const;
 
+/** What is on the card, with the state and speed of a newer message. */
+function withState(shown: SyncedFrameMeta | null, meta: SyncedFrameMeta): SyncedFrameMeta {
+  return shown ? { ...shown, state: meta.state, speed: meta.speed, rate: meta.rate } : meta;
+}
+
 function minSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec || 0));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -189,13 +194,15 @@ export default function VideoStreamCard({
       buffer.push({ sec, blob, meta }, rewound);
       playedEvenlyRef.current = meta.speed > 0 && meta.state === "running";
       if (rewindPosRef.current === null && !playedEvenlyRef.current) void drawBlobAndCommitMeta(blob, meta);
+      // The picture waits for its turn, but a new speed must be known now: it starts the even playback
+      else setSyncMeta((shown) => (shown?.speed === meta.speed && shown.state === meta.state ? shown : withState(shown, meta)));
     };
 
     /** Only the state changed, no new picture. */
     const receiveMeta = (meta: SyncedFrameMeta) => {
       if (meta.state !== "running") playedEvenlyRef.current = false;
       if (rewindPosRef.current === null && !playedEvenlyRef.current) setSyncMeta(meta);
-      else setSyncMeta((shown) => (shown ? { ...shown, state: meta.state, speed: meta.speed, rate: meta.rate } : meta));
+      else setSyncMeta((shown) => withState(shown, meta));
     };
 
     const startHttpAtomicFallback = () => {
@@ -422,9 +429,10 @@ export default function VideoStreamCard({
       const frame = bufferRef.current.at(position);
       if (frame && frame.blob !== shown) {
         shown = frame.blob;
-        void drawRef.current?.(frame.blob, frame.meta);
+        const { state, speed, rate } = latest.meta; // these belong to the card now, not to the picture
+        void drawRef.current?.(frame.blob, { ...frame.meta, state, speed, rate });
       }
-    }, 33);
+    }, 20);
     return () => window.clearInterval(timer);
   }, [playsEvenly]);
 
@@ -438,6 +446,19 @@ export default function VideoStreamCard({
     } else {
       onControl(action, { no: video.no, ...extra });
     }
+  };
+
+  // The button answers at once; the card's own state follows with the next message
+  const [clickedSpeed, setClickedSpeed] = useState<number | null>(null);
+  const liveSpeed = syncMeta?.speed ?? video.speed;
+  useEffect(() => {
+    if (clickedSpeed === null) return;
+    const timer = window.setTimeout(() => setClickedSpeed(null), clickedSpeed === liveSpeed ? 0 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [clickedSpeed, liveSpeed]);
+  const chooseSpeed = (speed: number) => {
+    setClickedSpeed(speed);
+    sendFastControl("video_speed", { speed });
   };
 
   const handleModeSwitch = async (nextMode: CountMode) => {
@@ -484,7 +505,7 @@ export default function VideoStreamCard({
   // Use zero-delay frame-synced metadata when available!
   const activeState = syncMeta?.state || video.state;
   const isOver = activeState === "done" || activeState === "stopped";
-  const activeSpeed = recording.record ? recording.speed : syncMeta?.speed ?? video.speed;
+  const activeSpeed = recording.record ? recording.speed : clickedSpeed ?? liveSpeed;
   const activeRate = syncMeta?.rate ?? video.rate;
   const activePct = syncMeta?.pct ?? video.pct;
   const activeClock = syncMeta?.clock || video.clock;
@@ -888,7 +909,7 @@ export default function VideoStreamCard({
                   <button
                     key={sp.label}
                     onClick={() =>
-                      recording.record ? recording.setSpeed(sp.val) : sendFastControl("video_speed", { speed: sp.val })
+                      recording.record ? recording.setSpeed(sp.val) : chooseSpeed(sp.val)
                     }
                     className="rounded-md px-2 py-1 font-mono text-[11px] font-black transition"
                     style={{
@@ -992,7 +1013,10 @@ export default function VideoStreamCard({
           <div className="font-mono text-xs" style={{ color: "var(--ui-muted)" }}>
             Clock <b style={{ color: "var(--ui-text)" }}>{activeClock}</b> ·{" "}
             <b style={{ color: "var(--ui-accent)" }}>{activePct.toFixed(1)}%</b>
-            {activeState === "running" && ` · ${activeRate.toFixed(2)}× RT`}
+            {activeState === "running" &&
+              (activeSpeed > 0 && (activeRate === activeSpeed || clickedSpeed !== null)
+                ? ` · ${activeSpeed}× speed`
+                : ` · ${activeRate.toFixed(2)}× RT${activeSpeed > 0 ? ` (${activeSpeed}× not reached, GPU busy)` : ""}`)}
           </div>
         </div>
 

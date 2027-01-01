@@ -1,5 +1,6 @@
 """Live pictures: even at a chosen speed, never more than the connection of the viewer carries."""
 
+import io
 import queue
 import threading
 import time
@@ -66,8 +67,10 @@ def test_card_off_the_screen_gets_nothing_until_it_is_back():
 def test_page_of_an_older_version_still_gets_pictures():
     feed = ViewerFeed(1000.0)
     for n in range(200):
-        assert feed.may_send(True, 1000.0 + n / FPS)
-        feed.sending(n, 1000.0 + n / FPS)
+        if feed.may_send(True, 1000.0 + n / FPS):
+            feed.sending(n, 1000.0 + n / FPS)
+        else:
+            assert n < 3 * FPS  # waits a moment for a confirmation, then sends everything
 
 
 def test_lost_confirmations_do_not_stop_the_video():
@@ -88,15 +91,16 @@ pytest.importorskip("gdown")
 
 from collections import deque  # noqa: E402
 
-from backend.engine import BATCH, CHUNK, Stream  # noqa: E402
+from backend.engine import BATCH, Stream  # noqa: E402
 
 
-def stream(speed, queued=BATCH, credit=0.0):
+def stream(speed, queued=BATCH):
     """Only the parts of a stream that hand out frames and pictures."""
     s = Stream.__new__(Stream)
     s.settings = SimpleNamespace(frame_stride=2, live_width=960, live_quality=85)
     s.fps, s.speed, s.lookahead, s.ahead = 20.0, speed, 20, deque(range(20))
-    s.eof, s.credit, s.credit_at = False, credit, time.time()
+    s.state, s.eof, s.late, s.rate = "running", False, False, 0.97
+    s.pace_from, s.pace_speed, s.paced = None, 0.0, 0
     s.frames = queue.Queue()
     for n in range(queued):
         s.frames.put((n, None))
@@ -105,23 +109,82 @@ def stream(speed, queued=BATCH, credit=0.0):
     return s
 
 
-def test_video_at_normal_speed_keeps_up_although_rounds_take_long():
-    s, got = stream(1.0, queued=100), 0
-    for _ in range(10):  # ten rounds of 2 s
-        s.credit_at -= 2.0
-        got += len(s.take(watched=True))
-    assert got == pytest.approx(100, abs=1)  # all there is: 20 s x 10 frames/s = 200 wanted
-
-    s, got = stream(1.0, queued=400), 0
-    for _ in range(10):
-        s.credit_at -= 2.0
-        got += len(s.take(watched=True))
-    assert got == pytest.approx(200, abs=3)
+class Clock:
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr("backend.engine.time.time", lambda: self.now)
 
 
-def test_other_videos_take_short_turns_while_one_is_watched():
-    assert len(stream(0).take(watched=True)) == 2 * CHUNK
-    assert len(stream(0).take(watched=False)) == BATCH
+@pytest.mark.parametrize("speed", [0.5, 0.75, 1, 2, 4])
+def test_chosen_speed_is_exact_over_time(monkeypatch, speed):
+    clock, s, got = Clock(monkeypatch), stream(speed, queued=5000), 0
+    s.take(BATCH)
+    for k in range(400):  # 100 s in rounds of 0.1 to 0.4 s
+        clock.now += (0.1, 0.4, 0.3, 0.2)[k % 4]
+        got += len(s.take(BATCH))
+    assert got == pytest.approx(100 * 10 * speed, abs=1)
+    assert not s.late and s.shown_rate() == speed  # the card says 1, not 0.97
+
+
+def test_a_short_hold_up_is_caught_up_and_a_long_one_is_shown(monkeypatch):
+    clock, s = Clock(monkeypatch), stream(1, queued=5000)
+    s.take(BATCH)
+    clock.now += 3
+    assert len(s.take(99)) == 30 and not s.late
+    clock.now += 60
+    assert len(s.take(99)) == 40  # 4 s are made up for, not 60
+    assert s.late and s.shown_rate() == 0.97
+    clock.now += 0.5
+    s.take(99)
+    assert not s.late and s.shown_rate() == 1
+
+
+def test_a_speed_applies_from_the_moment_it_is_chosen(monkeypatch):
+    clock, s = Clock(monkeypatch), stream(0, queued=5000)
+    s.job = {"no": 1}
+    assert len(s.take(BATCH)) == BATCH
+    clock.now += 10
+    s.set_speed_value(1.0)
+    assert len(s.take(BATCH)) == 0
+    clock.now += 1
+    assert len(s.take(BATCH)) == 10
+    s.set_speed_value(0.5)
+    s.take(BATCH)
+    clock.now += 2
+    assert len(s.take(BATCH)) == 10
+
+
+def test_frames_that_are_not_ready_are_not_lost(monkeypatch):
+    clock, s = Clock(monkeypatch), stream(1, queued=0)
+    s.take(BATCH)
+    clock.now += 1
+    assert s.take(BATCH) == []
+    for n in range(20):
+        s.frames.put((n, None, ()))
+    assert len(s.take(BATCH)) == 10
+
+
+def test_last_seconds_of_a_video_keep_the_chosen_speed(monkeypatch):
+    clock, s, counted = Clock(monkeypatch), stream(1), []
+    s.ahead = deque((n, 2 * n, None, ()) for n in range(20))
+    s.advance = lambda *item: counted.append(item)
+    s.run_out(BATCH)
+    clock.now += 1
+    assert s.run_out(BATCH) == 10 and len(counted) == 10
+    s.set_speed_value, s.speed = None, 0
+    assert s.run_out(BATCH) == 10 and not s.ahead
+
+
+def test_every_frame_reaches_the_picture_but_only_every_second_is_counted():
+    s = stream(0, queued=0)
+    s.w, s.h, s.decode_start_frame, s.last = 4, 2, 100, None
+    s.quit, s.job, s.decode_gpu = threading.Event(), {"no": 1}, None
+    s.cap = SimpleNamespace(stdout=io.BytesIO(bytes(b for n in range(7) for b in [n] * 12)), wait=lambda: 0)
+    s.read_loop()
+    got = [s.frames.get() for _ in range(5)]
+    assert got[-1] is None
+    assert [(pos, int(f[0, 0]), [int(b[0, 0]) for b in between]) for pos, f, between in got[:4]] == [
+        (100, 0, []), (102, 2, [1]), (104, 4, [3]), (106, 6, [5])]
 
 
 def test_pictures_come_in_order_at_a_chosen_speed_and_newest_first_otherwise():
@@ -141,3 +204,35 @@ def test_viewers_with_the_same_size_share_one_jpeg():
     assert s.ws_packet(frame, 640, 55) == packet and len(s._encoded) == 1
     s.ws_packet(frame, 960, 80)
     assert len(s._encoded) == 2
+
+
+# ---------- drawing ----------
+
+def test_a_layer_looks_like_the_drawing_itself():
+    import cv2
+
+    from backend.vision import LayerCache
+
+    def draw(img):
+        part = img[10:60, 20:120]
+        cv2.addWeighted(part, 0.24, np.full_like(part, 10), 0.76, 0, dst=part)
+        cv2.putText(img, "Car 12", (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 178, 56), 1, cv2.LINE_AA)
+        cv2.line(img, (5, 80), (140, 95), (94, 197, 34), 3, cv2.LINE_AA)
+
+    street = np.random.default_rng(1).integers(0, 256, (100, 150, 3), np.uint8)
+    direct, pasted, cache = street.copy(), street.copy(), LayerCache()
+    draw(direct)
+    cache.paste(pasted, "x", 1, draw)
+    assert np.abs(direct.astype(int) - pasted).max() <= 3
+    again = street.copy()
+    cache.paste(again, "x", 1, lambda img: pytest.fail("drawn again although nothing changed"))
+    assert (again == pasted).all()
+
+
+def test_a_size_that_was_too_large_is_not_tried_again_and_again():
+    feed, now, changes, last = ViewerFeed(1000.0), 1000.0, 0, None
+    for _ in range(600 * 5):  # ten minutes in which the largest picture is always too much
+        now += 0.2
+        feed._adapt(0.9 if feed.level == 0 else 0.1, now)
+        changes, last = changes + (feed.level != last), feed.level
+    assert changes < 16

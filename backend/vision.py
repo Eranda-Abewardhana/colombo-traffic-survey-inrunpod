@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import json
 import re
 import threading
+import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -104,6 +106,54 @@ def shrink(img: np.ndarray, width: int) -> np.ndarray:
 
 def encode_jpg(img: np.ndarray, width: int, quality: int) -> bytes:
     return cv2.imencode(".jpg", shrink(img, width), [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+
+
+# ==================== Ready-Made Picture Parts ====================
+
+class Layer:
+    """A drawing that stays the same for many pictures, pasted in one step.
+
+    OpenCV lets other threads run during every call, so a picture made of hundreds of small calls waits hundreds of times
+    for its turn when several videos are counted together.
+    """
+
+    def __init__(self, draw: Callable[[np.ndarray], None], H: int, W: int) -> None:
+        on_black, on_white = np.zeros((H, W, 3), np.uint8), np.full((H, W, 3), 255, np.uint8)
+        draw(on_black)
+        draw(on_white)
+        keep = 255 - cv2.subtract(on_white, on_black)  # 0 = the picture stays as it is, 255 = covered by the drawing
+        rows, cols = np.flatnonzero(keep.any(axis=(1, 2))), np.flatnonzero(keep.any(axis=(0, 2)))
+        self.empty = not len(rows)
+        if not self.empty:
+            self.at = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+            self.add, self.keep = on_black[self.at].copy(), (255 - keep)[self.at].copy()
+
+    def paste(self, img: np.ndarray) -> None:
+        if not self.empty:
+            part = img[self.at]
+            cv2.add(cv2.multiply(part, self.keep, scale=1 / 255), self.add, dst=part)
+
+
+class LayerCache:
+    """The layers of one video. A layer is drawn again when anything it shows has changed."""
+
+    def __init__(self) -> None:
+        self.layers: Dict[str, Tuple[Any, Layer]] = {}
+
+    def paste(self, img: np.ndarray, name: str, shows: Any, draw: Callable[[np.ndarray], None]) -> None:
+        key = (img.shape, shows)
+        old = self.layers.get(name)
+        if old is None or old[0] != key:
+            old = self.layers[name] = (key, Layer(draw, *img.shape[:2]))
+        old[1].paste(img)
+
+
+def look_of(settings: Settings) -> Tuple[Any, ...]:
+    """Everything the viewer can change about the drawings."""
+    return (
+        tuple(settings.vehicle_bgr.items()), tuple(settings.display_label.items()), tuple(settings.hud_order),
+        tuple(settings.direction_Info()[4].items()), settings.interval_min, settings.show_co2,
+    )
 
 
 # ==================== Counting Line Geometry ====================
@@ -394,54 +444,89 @@ def draw_vehicle_box(
     _, _, _, _, dir_short = settings.direction_Info()
     H, W = canvas.shape[:2]
     z = max(H / 1080.0, 0.55)
-    x1 = int(np.clip(round(box[0]), 0, W - 1))
-    y1 = int(np.clip(round(box[1]), 0, H - 1))
-    x2 = int(np.clip(round(box[2]), 0, W - 1))
-    y2 = int(np.clip(round(box[3]), 0, H - 1))
+    x1, y1, x2, y2 = (min(max(round(v), 0), m - 1) for v, m in zip(map(float, box), (W, H, W, H)))
     if x2 <= x1 + 2 or y2 <= y1 + 2:
         return
 
     counted = direction is not None
     bgr = vbgr[category]
-    thick = max(2, round((2.8 if counted else 2.1) * z))
-    cv2.rectangle(canvas, (x1, y1), (x2, y2), bgr, thick, cv2.LINE_AA)
+    color = _color_of(bgr)
+    thick = max(2, round((2.8 if counted else 2.1) * z)) // 2
+    top, left, bottom, right = max(0, y1 - thick), max(0, x1 - thick), y2 + thick + 1, x2 + thick + 1
+    canvas[top : y1 + thick + 1, left:right] = color
+    canvas[y2 - thick : bottom, left:right] = color
+    canvas[top:bottom, left : x1 + thick + 1] = color
+    canvas[top:bottom, x2 - thick : right] = color
 
     label_txt = settings.display_label.get(category, category)
     if settings.show_track_id and tid is not None:
         label_txt = f"{label_txt} #{tid}"
     od_short_map = {"internal": "INT", "external": "EXT", "inbound": "IN", "outbound": "OUT"}
     if counted and direction:
-        if direction in dir_short:
-            label_txt = f"{label_txt} {dir_short[direction]}"
-        elif direction in od_short_map:
-            label_txt = f"{label_txt} {od_short_map[direction]}"
-        else:
-            label_txt = f"{label_txt} {direction}"
-    fs = 0.52 * z
-    ft = max(1, round(1.5 * z))
-    (tw, th), _ = cv2.getTextSize(label_txt, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
-    px, py = max(4, round(6 * z)), max(3, round(4 * z))
-    pw, ph = tw + 2 * px, th + 2 * py
+        label_txt = f"{label_txt} {dir_short.get(direction) or od_short_map.get(direction) or direction}"
+    chip = _label_chip(label_txt, bgr, z)
+    ph = chip.shape[0]
     by1 = y1 - ph if y1 - ph >= 0 else y1
-    by2 = by1 + ph
-    bx2 = min(W - 1, x1 + pw)
-    cv2.rectangle(canvas, (x1, by1), (bx2, by2), bgr, -1)
-    txt_col = _text_contrast_bgr(bgr)
-    cv2.putText(canvas, label_txt, (x1 + px, by2 - py), cv2.FONT_HERSHEY_SIMPLEX, fs, txt_col, ft, cv2.LINE_AA)
+    part = canvas[by1 : by1 + ph, x1 : x1 + chip.shape[1]]
+    part[:] = chip[: part.shape[0], : part.shape[1]]
 
+    add, keep, r = _foot_dot((0, 238, 255) if counted else bgr, max(2, round(3.2 * z)))
     cx = (x1 + x2) // 2
-    dot_r = max(2, round(3.2 * z))
-    cv2.circle(canvas, (cx, y2), dot_r + 1, (15, 15, 15), -1, cv2.LINE_AA)
-    cv2.circle(canvas, (cx, y2), dot_r, (0, 238, 255) if counted else bgr, -1, cv2.LINE_AA)
+    if r <= cx < W - r and r <= y2 < H - r:
+        part = canvas[y2 - r : y2 + r + 1, cx - r : cx + r + 1]
+        part[:] = (part * keep + add) >> 8
+
+
+@functools.lru_cache(maxsize=64)
+def _color_of(bgr: Tuple[int, int, int]) -> np.ndarray:
+    return np.array(bgr, np.uint8)
+
+
+@functools.lru_cache(maxsize=2048)
+def _label_chip(text: str, bgr: Tuple[int, int, int], z: float) -> np.ndarray:
+    fs, ft = 0.52 * z, max(1, round(1.5 * z))
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
+    px, py = max(4, round(6 * z)), max(3, round(4 * z))
+    chip = np.full((th + 2 * py + 1, tw + 2 * px + 1, 3), bgr, np.uint8)
+    cv2.putText(chip, text, (px, th + py), cv2.FONT_HERSHEY_SIMPLEX, fs, _text_contrast_bgr(bgr), ft, cv2.LINE_AA)
+    return chip
+
+
+@functools.lru_cache(maxsize=64)
+def _foot_dot(bgr: Tuple[int, int, int], dot_r: int) -> Tuple[np.ndarray, np.ndarray, int]:
+    r = dot_r + 2
+
+    def draw(img: np.ndarray) -> None:
+        cv2.circle(img, (r, r), dot_r + 1, (15, 15, 15), -1, cv2.LINE_AA)
+        cv2.circle(img, (r, r), dot_r, bgr, -1, cv2.LINE_AA)
+
+    on_black, on_white = np.zeros((2 * r + 1, 2 * r + 1, 3), np.uint8), np.full((2 * r + 1, 2 * r + 1, 3), 255, np.uint8)
+    draw(on_black)
+    draw(on_white)
+    keep = (on_white.astype(np.uint16) - on_black) * 256 // 255
+    return on_black.astype(np.uint16) * 256, keep, r
+
+
+def draw_video_time(img: np.ndarray, video_sec: float, count_mode: str = "both", od_mode: bool = False) -> None:
+    z = max(img.shape[0] / 1080.0, 0.55)
+    vh, rem = divmod(max(0.0, float(video_sec)), 3600.0)
+    vm, vs = divmod(rem, 60.0)
+    if od_mode:
+        mode_tag = "4-WAY O-D: INBOUND · OUTBOUND · INTERNAL · EXTERNAL"
+    else:
+        mode_tag = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY"}.get(count_mode, "BOTH DIRECTIONS")
+    sub_txt = f"video {int(vh):02d}:{int(vm):02d}:{vs:04.1f}  |  {mode_tag}"
+    sx, sy = int(18 * z), int(78 * z)
+    cv2.putText(img, sub_txt, (sx + 1, sy + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 0, 0), max(1, round(2.2 * z)), cv2.LINE_AA)
+    cv2.putText(img, sub_txt, (sx, sy), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 214, 255), max(1, round(1.3 * z)), cv2.LINE_AA)
 
 
 def draw_panel(
     img: np.ndarray,
-    live: Counter,
+    live: Dict[Any, int],
     co2: Counter,
     k: int,
     settings: Settings,
-    video_sec: float = 0.0,
     count_mode: str = "both",
     od_mode: bool = False,
 ) -> None:
@@ -457,17 +542,6 @@ def draw_panel(
             whole[(d, category)] += v
             if j == k:
                 now[(d, category)] += v
-
-    vh, rem = divmod(max(0.0, float(video_sec)), 3600.0)
-    vm, vs = divmod(rem, 60.0)
-    if od_mode:
-        mode_tag = "4-WAY O-D: INBOUND · OUTBOUND · INTERNAL · EXTERNAL"
-    else:
-        mode_tag = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY"}.get(count_mode, "BOTH DIRECTIONS")
-    sub_txt = f"video {int(vh):02d}:{int(vm):02d}:{vs:04.1f}  |  {mode_tag}"
-    sx, sy = int(18 * z), int(78 * z)
-    cv2.putText(img, sub_txt, (sx + 1, sy + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 0, 0), max(1, round(2.2 * z)), cv2.LINE_AA)
-    cv2.putText(img, sub_txt, (sx, sy), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 214, 255), max(1, round(1.3 * z)), cv2.LINE_AA)
 
     x0, y0 = int(14 * z), int(88 * z)
     row_h = int(28 * z)
@@ -592,6 +666,10 @@ def nms_keep(boxes: np.ndarray, scores: np.ndarray, iou_thr: float, bike: np.nda
     return keep
 
 
+# The GPU prepares itself for each new batch size, which takes a moment. So it only ever sees these sizes.
+BATCH_SIZES = (4, 8, 16, 32)
+
+
 def to_network_input(nv12: np.ndarray, yuv: YuvFactors, size: int, device: str) -> Tuple[torch.Tensor, Tuple[float, int, int]]:
     """Batch of NV12 frames -> RGB letterbox on the GPU, and (scale, pad x, pad y) to map the boxes back."""
     n, H, W = len(nv12), nv12.shape[1] * 2 // 3, nv12.shape[2]
@@ -695,6 +773,18 @@ class DetectorPool:
         boxes, confs, cls = self.clean_detections(frame.shape, raw)
         return sv.Detections(xyxy=boxes, confidence=confs, class_id=cls)
 
+    def warm_up(self, work_width: int) -> None:
+        """First run of every batch size the GPU will see, so that no video waits for it later."""
+        H, W = (round((work_width or 960) * 9 / 16) // 2) * 2, work_width or 960
+        blank = np.full((H * 3 // 2, W), 128, np.uint8)
+        took = []
+        for g in range(len(self.models)):
+            for n in BATCH_SIZES:
+                t = time.time()
+                self.detect_many([((1.0, 0.0, 1.4, 0.34, 0.71, 1.77), blank)] * n, g, n)
+                took.append(f"{n}: {time.time() - t:.1f} s")
+        LOG.ok("MODEL", "Detector is warm. First run by number of pictures: " + ", ".join(took))
+
     @torch.inference_mode()
     def detect_many(self, items: List[Tuple[YuvFactors, np.ndarray]], gpu_idx: int, batch_size: int = 32) -> List[Detections]:
         """Detections for NV12 frames, in the same order. Frames of videos with the same size share a batch."""
@@ -710,6 +800,9 @@ class DetectorPool:
             for start in range(0, len(same), batch_size):
                 part = same[start : start + batch_size]
                 x, (r, left, top) = to_network_input(np.stack([items[k][1] for k in part]), yuv, self.imgsz, device)
+                full = next((n for n in BATCH_SIZES if n >= len(part)), len(part))
+                if full > len(part):
+                    x = torch.cat([x, x.new_full((full - len(part), *x.shape[1:]), 114 / 255)])
                 with self._gpu_locks[gpu_idx]:
                     out = model_g.predict(
                         x,
@@ -722,6 +815,7 @@ class DetectorPool:
                         verbose=False,
                         **fp16_g,
                     )
+                    out = out[: len(part)]
                     d = torch.cat([res.boxes.data[:, :6] for res in out]).float().cpu().numpy()  # one GPU -> CPU copy per batch
                 d[:, [0, 2]] = np.clip((d[:, [0, 2]] - left) / r, 0, W)
                 d[:, [1, 3]] = np.clip((d[:, [1, 3]] - top) / r, 0, H)

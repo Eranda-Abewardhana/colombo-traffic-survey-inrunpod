@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import os
 import re
@@ -52,6 +53,7 @@ EF_CO2: Dict[str, float] = {
 }
 
 
+@functools.lru_cache(maxsize=256)
 def hex_to_bgr(hex_color: str) -> Tuple[int, int, int]:
     s = hex_color.strip().lstrip("#")
     if len(s) == 3:

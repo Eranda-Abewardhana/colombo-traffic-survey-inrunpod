@@ -67,6 +67,17 @@ def video_stream_info(path: str) -> Dict[str, str]:
         return {}
 
 
+def widen_pipe(pipe: Any) -> None:
+    """Lets a whole picture wait in the pipe. With the usual 64 KB one picture takes 12 turns, and every turn waits for
+    the other videos."""
+    try:
+        import fcntl
+
+        fcntl.fcntl(pipe.fileno(), 1031, 1 << 20)  # 1031 = F_SETPIPE_SZ
+    except (ImportError, OSError, AttributeError):
+        pass
+
+
 YuvFactors = Tuple[float, float, float, float, float, float]
 
 
@@ -205,6 +216,7 @@ class PreviewWriter:
             stdin=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
+        widen_pipe(self.proc.stdin)
 
     def write(self, img: np.ndarray) -> None:
         if self.proc.stdin:

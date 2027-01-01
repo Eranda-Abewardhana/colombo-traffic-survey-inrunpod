@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote
@@ -76,8 +77,16 @@ def pick_best_pt(folder: Path, model_file: str = "") -> Optional[Path]:
 
 
 def fetch_model(settings: Settings) -> str:
-    """Downloads .pt model from Google Drive folder link, file link, HTTP URL, or local path."""
+    """Downloads .pt model from Google Drive folder link, file link, HTTP URL, or local path.
+    Several links can be given with " | " between them: the first one that works is used."""
     src = (settings.model_link or "").strip()
+    links = [link.strip() for link in src.split("|") if link.strip()]
+    for k, link in enumerate(links[:-1], start=1):
+        try:
+            return fetch_model(replace(settings, model_link=link))
+        except Exception as exc:
+            LOG.warn("MODEL", f"Model link {k} of {len(links)} does not work ({type(exc).__name__}). Counting with the next one, which may be an older model.")
+    src = links[-1] if links else ""
     model_file = settings.model_file
     model_dir = settings.model_dir
 
