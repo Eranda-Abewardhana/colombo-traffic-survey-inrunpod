@@ -44,15 +44,18 @@ def car_kinds(**p):
     return out
 
 
-def test_named_models_decide_between_car_and_van():
-    label = lambda probs, cls="Van", sources=2: label_frames.car_or_van({"box": [0, 0, 9, 9], "cls": cls, "kind": 3}, probs, sources)["cls"]
-    assert label(car_kinds(WagonR=0.9)) == label(car_kinds(Vezel=0.9)) == "Car"
-    assert label(car_kinds(Pajero=0.9), "Car") == label(car_kinds(Hilux=0.9)) == label(car_kinds(Every=0.9)) == label(car_kinds(HiAce=0.9)) == "Van"
-    assert label(car_kinds(Coaster=0.9)) == "Bus" and label(car_kinds(Lorry=0.9)) == "?"
-    assert label(car_kinds(WagonR=0.5, Every=0.5)) == "?"
-    assert label(car_kinds()) == "?" and label(car_kinds(HiAce=0.2)) == "Van" and label(car_kinds(Vitz=0.1), "Car") == "Car"  # hidden: first answer
-    assert label(car_kinds(WagonR=0.3)) == "?"  # hidden, and the little that is seen speaks against the first answer
-    assert label(car_kinds(WagonR=0.9), "?") == "Car" and label(car_kinds(WagonR=0.9), "?", 1) == "?"
+def test_second_answer_corrects_vans_and_never_turns_a_car_into_a_van():
+    def label(probs, cls="Van", kind=3, sources=2, **more):
+        return label_frames.car_or_van({"box": [0, 0, 9, 9], "cls": cls, "kind": kind, **more}, probs, sources)["cls"]
+
+    assert label(car_kinds(WagonR=0.9)) == label(car_kinds(Roomy=0.9), car_kind=1) == "Car"
+    assert label(car_kinds(Roomy=0.9), car_kind=5) == "?"  # the two answers disagree: small van or box-shaped car
+    assert label(car_kinds(HiAce=0.9)) == label(car_kinds(Hilux=0.9), kind=2) == label(car_kinds(Pajero=0.9), kind=1) == "Van"
+    assert label(car_kinds(Vezel=0.9), kind=1) == "?" and label(car_kinds(Lorry=0.9)) == "?"
+    assert label(car_kinds(Coaster=0.9)) == "Bus"
+    assert label(car_kinds()) == "Van" and label(car_kinds(), kind=1) == "?" and label(car_kinds(), "Car", 0) == "Car"  # hidden
+    assert label(car_kinds(Pajero=0.9), "Car", 0) == "Car"
+    assert label(car_kinds(WagonR=0.9), "?") == "Car" and label(car_kinds(WagonR=0.9), "?", sources=1) == "?"
 
 
 def test_second_look_changes_only_cars_and_vans(tmp_path, monkeypatch):
@@ -292,3 +295,24 @@ def test_page_serves_only_its_own_files(site):
         with pytest.raises(urllib.error.HTTPError) as err:
             get(base + path)
         assert err.value.code == 404
+
+
+def test_labels_checked_by_eye_win(tmp_path, monkeypatch):
+    for name in ("FRAMES", "LABELS", "RESULT", "SAMPLES"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(label_frames, name, tmp_path / name)
+    for name in ("REVIEWED_VANS", "REVIEWED_LABELS"):
+        monkeypatch.setattr(label_frames, name, tmp_path / f"{name}.json")
+    frames = [{"file": f"C25_a__0{k}.jpg", "split": "train"} for k in range(2)]
+    for k, f in enumerate(frames):
+        label_frames.cv2.imwrite(str(tmp_path / "FRAMES" / f["file"]), np.zeros((400, 600, 3), np.uint8))
+        boxes = [{"box": [10 + k, 10, 110, 110], "cls": "Van", "was": "Van", "kind": 3, "named": 14},
+                 {"box": [300, 10 + 100 * k, 400, 110 + 100 * k], "cls": "Van", "was": "Van", "kind": 3, "named": 14}]
+        common.write_json(tmp_path / "LABELS" / f"{f['file']}.json", boxes)
+    common.write_json(tmp_path / "REVIEWED_VANS.json", {"C25_a__01.jpg": [[[11, 10, 110, 110], "Car"]]})
+    label_frames.review(frames)
+    read = lambda k: [b["cls"] for b in common.read_json(tmp_path / "LABELS" / f"C25_a__0{k}.jpg.json")]
+    assert read(0) == ["Van", "Van"] and read(1) == ["Car", "Van"]
+    shown = common.read_json(tmp_path / "RESULT" / "review.json")["vans"]
+    assert [len(s["in"]) for s in shown] == [2, 1, 1]  # the standing one once
+    assert (tmp_path / "SAMPLES" / "check_vans_00.jpg").is_file()

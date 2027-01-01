@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List
 import cv2
 import numpy as np
 
-from .common import CAR_KINDS, CLASSES, DETS, FRAMES, KINDS, LABELS, RESULT, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
+from .common import CAR_KINDS, CLASSES, DETS, FRAMES, KINDS, LABELS, RESULT, REVIEWED_LABELS, REVIEWED_VANS, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
 
 PROMPTS = [("car", "Car"), ("van", "Van"), ("pickup truck", "Van"), ("suv", "Car"), ("bus", "Bus"), ("truck", "Freight"),
            ("motorcycle", "Motorbike"), ("auto rickshaw", "Three-wheel"), ("bicycle", None)]
@@ -25,6 +25,7 @@ COCO = {2: "Car", 3: "Motorbike", 5: "Bus", 7: "Freight"}
 TEXT_DETECTORS = ["iSEE-Laboratory/llmdet_large", "IDEA-Research/grounding-dino-base"]
 MIN_SIZE = 14.0  # sqrt of the box area in a 1920 px wide frame; the counter ignores anything smaller
 CROP = 352
+JEEP = 1  # place in common.KINDS
 COLORS = {"Car": (255, 178, 56), "Van": (220, 110, 224), "Bus": (72, 72, 245), "Freight": (212, 222, 45),
           "Motorbike": (78, 220, 62), "Three-wheel": (34, 184, 255)}
 
@@ -262,17 +263,34 @@ def draw_labels(image: np.ndarray, boxes: List[Dict[str, Any]], width: int = 128
 
 
 def car_or_van(obj: Dict[str, Any], probs: np.ndarray, sources: int = 2) -> Dict[str, Any]:
-    """Label of a car or van after the second question. If the model of the vehicle cannot be told, the first answer stays."""
+    """Adds the answer to the second question to a car, a van or a doubtful vehicle, and its label after that."""
     p = {c: float(sum(q for q, (_, cls) in zip(probs, CAR_KINDS) if cls == c)) for c in ("Car", "Van", "Bus", "Freight")}
-    told, best, was = sum(p.values()), max(p, key=p.get), obj.get("was", obj["cls"])
-    share = {c: q / max(told, 1e-9) for c, q in p.items()}
+    best, was = max(p, key=p.get), obj.get("was", obj["cls"])
+    new = {**obj, "was": was, "named": int(np.argmax(probs))}
     if was == "?":
-        cls = best if told >= 0.8 and share[best] >= 0.8 and best in ("Car", "Van") and sources >= 2 else "?"
-    elif told < 0.5:
-        cls = was if share[was] >= 0.3 else "?"
+        new["cls"] = best if p[best] >= 0.8 and best in ("Car", "Van") and sources >= 2 else "?"
+    return settled(new)
+
+
+def settled(b: Dict[str, Any]) -> Dict[str, Any]:
+    """The label after all answers. The labelling model mixes up small vans with box-shaped cars and Pajeros with
+    crossovers, so a van whose second answer says something else is doubtful. What was called a car at first is a car.
+    "car_kind" is the answer to an earlier wording of the second question, where 1 = small box-shaped car, 3 = jeep."""
+    if b.get("was") not in ("Car", "Van") or "named" not in b:
+        return b
+    name, kind = CAR_KINDS[b["named"]]
+    box = [name.startswith(("Suzuki Wagon R", "Toyota Roomy"))] + ([b["car_kind"] == 1] if "car_kind" in b else [])
+    if b["was"] == "Car":
+        cls = "Car"
+    elif kind == "Bus":
+        cls = "Bus"
+    elif b["kind"] == JEEP:
+        cls = "Van" if kind == "Van" or b.get("car_kind") == 3 else "?"
+    elif kind == "Freight":
+        cls = "?"
     else:
-        cls = best if share[best] >= 0.7 and best != "Freight" else "?"
-    return {**obj, "cls": cls, "was": was, "van": round(share["Van"], 3), "told": round(told, 3), "named": int(np.argmax(probs))}
+        cls = "Car" if all(box) else "?" if any(box) else "Van"
+    return {**b, "cls": cls}
 
 
 def asks_again(obj: Dict[str, Any]) -> bool:
@@ -295,11 +313,56 @@ def sheet(name: str, tiles: List[tuple], side: int = 150, columns: int = 12, mos
         cv2.imwrite(str(SAMPLES / f"{name}.jpg"), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 80])
 
 
+def corridor(file: str) -> bool:
+    return file.startswith(("C20_", "C25_"))
+
+
+def review(frames: List[Dict[str, Any]]) -> None:
+    """Vans of the corridor cameras: uses the labels that were checked by eye, and shows all of them on numbered sheets.
+    A vehicle that stands in several frames of a video is shown once."""
+    checked = read_json(REVIEWED_VANS, {}) or {}
+    tiles: List[tuple] = []
+    shown: List[Dict[str, Any]] = []
+    for f in frames:
+        video = f["file"].split("__")[0]
+        before, image = read_json(LABELS / f"{f['file']}.json"), None
+        labels = [settled(b) for b in before]
+        for box, cls in checked.get(f["file"], []):
+            for b in labels:
+                if "was" in b and np.abs(np.subtract(b["box"], box)).max() < 1:
+                    b["cls"] = cls
+        if labels != before:
+            write_json(LABELS / f"{f['file']}.json", labels)
+        if not corridor(f["file"]):
+            continue
+        for b in labels:
+            x1, y1, x2, y2 = b["box"]
+            if b.get("was") != "Van" or np.sqrt((x2 - x1) * (y2 - y1)) < 35:
+                continue
+            same = next((s for s in shown if s["video"] == video and iou_matrix([b["box"]], [s["box"]])[0][0, 0] > 0.75), None)
+            if same is None:
+                image = cv2.imread(str(FRAMES / f["file"])) if image is None else image
+                same = {"video": video, "box": b["box"], "in": []}
+                shown.append(same)
+                tiles.append((crop_square(image, b["box"]), str(len(shown) - 1)))
+            same["in"].append([f["file"], b["box"], b["cls"], b["kind"], b.get("named")])
+    for k in range(0, len(tiles), 96):
+        sheet(f"check_vans_{k // 96:02d}", tiles[k : k + 96])
+    tests, where = [], []
+    for file, labels in (read_json(REVIEWED_LABELS, {}) or {}).items():
+        for n, b in enumerate(labels):
+            if b["cls"] == "Van" and (FRAMES / file).is_file():
+                tests.append((crop_square(cv2.imread(str(FRAMES / file)), b["box"]), str(len(tests))))
+                where.append([file, n])
+    sheet("check_vans_test", tests)
+    write_json(RESULT / "review.json", {"vans": shown, "test": where})
+    log(f"Vans of the corridor cameras: {len(shown)} different ones, labels of {len(checked)} frames checked by eye")
+
+
 def refine(frames: List[Dict[str, Any]], batch: int) -> None:
     """Cars and vans are looked at a second time, with the kinds that the surveyors keep apart."""
     todo = []
-    corridor = lambda f: f["file"].startswith(("C20_", "C25_"))  # first, so that their labels can be checked early
-    for f in sorted(frames, key=corridor, reverse=True):
+    for f in sorted(frames, key=lambda f: corridor(f["file"]), reverse=True):  # first, so that their labels can be checked early
         labels = read_json(LABELS / f"{f['file']}.json")
         if any(asks_again(b) and "named" not in b for b in labels):
             todo.append((f, labels))
@@ -320,7 +383,7 @@ def refine(frames: List[Dict[str, Any]], batch: int) -> None:
             moved[f"{new['was']} -> {new['cls']}"] += 1
             x1, y1, x2, y2 = new["box"]
             group = "check_test" if f["split"] == "test" else f"check_{new['was']}_to_{new['cls']}".replace("?", "doubtful")
-            if np.sqrt((x2 - x1) * (y2 - y1)) >= (40 if f["split"] == "test" else 60 if corridor(f) else 90):
+            if np.sqrt((x2 - x1) * (y2 - y1)) >= (40 if f["split"] == "test" else 60 if corridor(f["file"]) else 90):
                 name = CAR_KINDS[new["named"]][0].split(",")[0].split(" or ")[0][:17]
                 tiles.setdefault(group, []).append((crop, f"{n} {k} {new['cls']} {name}"))
         write_json(LABELS / f"{f['file']}.json", labels)
@@ -328,7 +391,7 @@ def refine(frames: List[Dict[str, Any]], batch: int) -> None:
         prog.update(done, note="Cars and vans are checked a second time")
         if n % 200 == 0:
             log(f"  {n + 1}/{len(todo)} frames, {dict(moved)}")
-        if corridor(f) and not (n + 1 < len(todo) and corridor(todo[n + 1][0])):
+        if corridor(f["file"]) and not (n + 1 < len(todo) and corridor(todo[n + 1][0]["file"])):
             for name, group in tiles.items():
                 sheet(name.replace("check_", "check_corridor_"), group)
     log(f"Cars and vans checked: {dict(moved)}")
@@ -366,6 +429,7 @@ def classify(batch: int = 24) -> None:
             prog.update(done, note="A vision-language model chooses the type of each vehicle")
         del choose, batches
     refine(frames, batch)
+    review(frames)
     summary = {s: Counter() for s in ("train", "val", "test")}
     for f in frames:
         summary[f["split"]].update(b["cls"] for b in read_json(LABELS / f"{f['file']}.json") if b["cls"])
