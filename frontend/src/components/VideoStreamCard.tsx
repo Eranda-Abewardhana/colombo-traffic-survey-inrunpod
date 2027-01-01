@@ -21,6 +21,7 @@ import {
 import {
   buildMediaUrl,
   fetchAtomicLivePacket,
+  placeSheetUrl,
   removeWorkspaceVideo,
   resolveWebSocketUrl,
   updateVideoConfig,
@@ -531,6 +532,13 @@ export default function VideoStreamCard({
     ? config.outboundLabel || "OUTBOUND"
     : status.dir_labels?.out || "OUTBOUND";
 
+  // A junction counts turning movements (M1, M2, ...), no inbound and outbound
+  const isJunction = /^J\d+$/.test(video.place_code || "");
+  const hasDaySheet = isJunction || /^S\d+$/.test(video.place_code || "");
+  const movements = Object.entries(syncMeta?.od_movement_counts || video.od_movement_counts || {}).sort((a, b) =>
+    a[0].localeCompare(b[0])
+  );
+
   const fallbackImgUrl = buildMediaUrl(
     config.backendUrl,
     `/api/frame/${video.no}.jpg?v=${video.frame_ver}`
@@ -577,7 +585,8 @@ export default function VideoStreamCard({
               <>
                 Boundaries:{" "}
                 <b style={{ color: "var(--ui-accent)" }}>
-                  {syncMeta?.gates_count ?? video.gates?.length} Arm O–D Gates (Inbound · Outbound · Internal · External)
+                  {syncMeta?.gates_count ?? video.gates?.length} Arm O–D Gates
+                  {isJunction ? "" : " (Inbound · Outbound · Internal · External)"}
                 </b>
               </>
             ) : (
@@ -952,7 +961,11 @@ export default function VideoStreamCard({
 
         {/* Per-Video Direction Mode Quick Selector + Clock / Speed Rate */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
+          {isJunction ? (
+            <span className="font-black uppercase" style={{ color: "var(--ui-accent)" }}>
+              Turning movements of this camera
+            </span>
+          ) : (syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-black uppercase" style={{ color: "var(--ui-accent)" }}>
                 4-Way O–D Active:
@@ -1024,22 +1037,37 @@ export default function VideoStreamCard({
         {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
           (() => {
             const od = syncMeta?.od_counts || video.od_counts;
-            const mCounts = syncMeta?.od_movement_counts || video.od_movement_counts || {};
             const rowTotal = (bucket?: Record<string, number>) => {
               if (!bucket) return 0;
               if (typeof bucket.Total === "number") return bucket.Total;
               return visibleCats.reduce((acc, c) => acc + (bucket[c] || 0), 0);
             };
-            const odRows = [
+            const allRows = [
               { key: "inbound", label: "INBOUND", color: "#22C55E", data: od?.inbound || countsIn },
               { key: "outbound", label: "OUTBOUND", color: "#F97316", data: od?.outbound || countsOut },
               { key: "internal", label: "INTERNAL", color: "#3B82F6", data: od?.internal },
               { key: "external", label: "EXTERNAL", color: "#A855F7", data: od?.external },
             ] as const;
-            const mvEntries = Object.entries(mCounts).sort((a, b) => a[0].localeCompare(b[0]));
+            const odRows = isJunction
+              ? [{ key: "all", label: "VEHICLES", color: "var(--ui-accent)", data: od?.internal }]
+              : allRows;
 
             return (
               <div className="space-y-1.5">
+                {isJunction && movements.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5" aria-label="Vehicles per movement">
+                    {movements.map(([id, count]) => (
+                      <span
+                        key={id}
+                        className="rounded-lg border-2 px-3 py-1 text-sm font-black"
+                        style={{ backgroundColor: "var(--ui-surface-alt)", borderColor: "var(--ui-accent)" }}
+                      >
+                        <span style={{ color: "var(--ui-accent)" }}>{id}</span>{" "}
+                        <span className="font-mono tabular-nums">{count}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {odRows.map((row) => (
                   <div
                     key={row.key}
@@ -1079,10 +1107,10 @@ export default function VideoStreamCard({
                   </div>
                 ))}
 
-                {mvEntries.length > 0 && (
+                {!isJunction && movements.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px] text-neutral-300">
                     <span className="font-bold uppercase text-[#FFD600]">Movements:</span>
-                    {mvEntries.map(([mid, cnt]) => (
+                    {movements.map(([mid, cnt]) => (
                       <span key={mid} className="rounded border border-neutral-700 bg-black/50 px-1.5 py-0.5">
                         {mid}: <b className="text-[#FFD600]">{cnt}</b>
                       </span>
@@ -1170,7 +1198,7 @@ export default function VideoStreamCard({
         )}
 
         {/* File Downloads & Collapsible 15-Min Interval Matrix */}
-        {video.files.length > 0 && (
+        {(video.files.length > 0 || hasDaySheet) && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {video.files.map((f) => {
               const stem = (video.name || `video_${video.no}`).replace(/\.(mp4|mkv|avi|mov|webm|m4v)$/i, "");
@@ -1209,6 +1237,25 @@ export default function VideoStreamCard({
                 </a>
               );
             })}
+            {hasDaySheet &&
+              (["Weekday", "Weekend"] as const).map((kind) => (
+                <a
+                  key={kind}
+                  href={placeSheetUrl(
+                    config.backendUrl,
+                    video.place_code!,
+                    kind,
+                    video.name.match(/\d{4}-\d\d-\d\d/)?.[0]
+                  )}
+                  title={`${video.place_code} data entry sheet (${kind.toLowerCase()} format): the whole day, ${
+                    isJunction ? "all cameras" : "both directions"
+                  }. Empty form when there are no ${kind.toLowerCase()} videos.`}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black text-black"
+                  style={{ backgroundColor: "var(--ui-accent)" }}
+                >
+                  <Download className="h-3 w-3" /> {video.place_code} {kind} CSV
+                </a>
+              ))}
           </div>
         )}
 

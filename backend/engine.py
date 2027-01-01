@@ -44,7 +44,7 @@ from .counting import (
     TwoLineRule,
     standing_flags,
 )
-from .corridor import is_corridor
+from .corridor import is_corridor, started_late
 from .downloader import (
     VideoDownloader,
     build_deferred_job,
@@ -62,6 +62,7 @@ from .survey_presets import (
     DATASET_SHARDS,
     DAY4_VIDEOS,
     DEFAULT_VIDEOS,
+    JUNCTION_VIEWS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
     PLACE_OD_SPECS,
@@ -1421,6 +1422,7 @@ class Stream:
         self._tid_offset: int = 0
         self.decode_start_frame: int = 0
         self.last_error: Optional[str] = None
+        self._late_start: Tuple[Any, Optional[str]] = (None, None)  # (known when it was found, result) of start_clock
         self._prev_preview_part: Optional[str] = None
         self._has_real_preview_frame: bool = False
 
@@ -1565,7 +1567,7 @@ class Stream:
             LOG.ok(
                 "RESUME",
                 f"Restored mid-run checkpoint for Video {self.job['no']} ({self.job['name']}): "
-                f"{pct:.1f}% @ {clock(seen, self.job.get('start_time'))} ({len(self.rows)} counted vehicles preserved)",
+                f"{pct:.1f}% @ {clock(seen, self.start_clock())} ({len(self.rows)} counted vehicles preserved)",
             )
         except Exception as exc:
             LOG.warn("RESUME", f"Could not restore checkpoint for {self.job.get('name')}: {exc}")
@@ -1593,7 +1595,7 @@ class Stream:
         LOG.ok(
             "RESUME",
             f"Resuming Video {self.job['no']} ({self.job['name']}) from {pct:.1f}% "
-            f"(clock {clock(seen, self.job.get('start_time'))}, frame {self.done + 1}/{self.expected}, "
+            f"(clock {clock(seen, self.start_clock())}, frame {self.done + 1}/{self.expected}, "
             f"{len(self.rows)} vehicles preserved)...",
         )
         if not self.is_source_ready():
@@ -1694,6 +1696,25 @@ class Stream:
     def is_source_ready(self) -> bool:
         p_str = str(self.job.get("path") or "")
         return bool(p_str) and not self.job.get("deferred_download") and Path(p_str).is_file()
+
+    def start_clock(self) -> Optional[str]:
+        """Clock time of the first picture: the hour in the file name, or later when the recording was started late."""
+        named, length_s = self.job.get("start_time"), float(self.job.get("minutes") or 60.0) * 60
+        span_s = int(self.job.get("named_minutes") or 60) * 60
+        if not named or not self.job.get("date") or length_s >= span_s - 30:
+            return named
+        known = (len(self.hub.streams), length_s)
+        if self._late_start[0] != known:
+            def begins(job: Dict[str, Any]) -> int:
+                h, m = str(job.get("start_time") or "0:0").split(":")[:2]
+                return int(h) * 3600 + int(m) * 60
+
+            key = self._camera_view_key()
+            same = [s.job for s in list(self.hub.streams) if s.job.get("date") == self.job["date"] and s._camera_view_key() == key]
+            at = begins(self.job)
+            late = bool(key) and started_late(at, span_s, length_s, {at, *map(begins, same)})
+            self._late_start = (known, clock(at + span_s - length_s, "00:00:00") if late else named)
+        return self._late_start[1]
 
     def _camera_view_key(self) -> str:
         name = str(self.job.get("name") or "")
@@ -1848,10 +1869,9 @@ class Stream:
             self.co2,
             cur_k,
             self.settings,
-            count_mode=self.count_mode,
-            od_mode=bool(g_polys),
+            *self._tables(g_polys),
         )
-        draw_video_time(frame, cur_sec, self.count_mode, bool(g_polys))
+        draw_video_time(frame, cur_sec, *self._tables(g_polys))
         self.last_img = frame
         self.frame_ver += 1
         self._publish_ws_packet(frame, video_sec=cur_sec)
@@ -1868,7 +1888,7 @@ class Stream:
             "rate": self.shown_rate(),
             "pct": round(pct, 2),
             "video_sec": round(video_sec, 3),
-            "clock": clock(video_sec, self.job.get("start_time")),
+            "clock": clock(video_sec, self.start_clock()),
             "count_mode": self.count_mode,
             "can_resume": self.can_resume,
             "last_error": self.last_error,
@@ -2004,7 +2024,7 @@ class Stream:
             "speed": self.speed,
             "rate": self.shown_rate(),
             "pct": round(min(100.0, pct), 1),
-            "clock": clock(seen, self.job.get("start_time")),
+            "clock": clock(seen, self.start_clock()),
             "total_min": round(self.job["minutes"], 1),
             "duration_s": round(self.job["minutes"] * 60, 2),
             "width": self.job["width"],
@@ -2377,7 +2397,7 @@ class Stream:
         self.last_crossing_event = {
             "cat": cat,
             "dir": what,
-            "clock": clock(t_sec, self.job.get("start_time")),
+            "clock": clock(t_sec, self.start_clock()),
             "video_sec": t_sec,
             "tid": t.id,
         }
@@ -2415,7 +2435,7 @@ class Stream:
             info["final"] = category
             t_sec, dkey = info["time_s"], info["dir"]
             place = {"name": footage_stem, "camera_id": cam_id, "place_code": p_code, "place_name": p_name}
-            when = {"time_s": t_sec, "clock": clock(t_sec, self.job.get("start_time"))}
+            when = {"time_s": t_sec, "clock": clock(t_sec, self.start_clock())}
             row = {
                 **place,
                 "date": self.job.get("date", ""),
@@ -2503,7 +2523,8 @@ class Stream:
         (self.review_dir / "retrain" / "labels" / f"{self.tag}_id{t.id}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def table(self, end_frame: int) -> pd.DataFrame:
-        return interval_table(self.rows, self.job, self.first / self.fps, end_frame / self.fps, self.settings)
+        cfg = {**self.job, "start_time": self.start_clock()}
+        return interval_table(self.rows, cfg, self.first / self.fps, end_frame / self.fps, self.settings)
 
     def step(self, i: int, frame: np.ndarray, between: Tuple[np.ndarray, ...], det: Detections) -> None:
         """Takes in one detected frame and counts the frame LOOKAHEAD_S before it."""
@@ -2594,7 +2615,7 @@ class Stream:
         if (i / fps) >= ((self.next_report + 1) * step_sec + JOIN_STILL_S + HALVES_S + 5):
             done_tbl = self.table(i + 1)
             self.intervals_cache = done_tbl.to_dict("records")
-            start_clk = clock(max(self.next_report * step_sec, self.first / fps), self.job.get("start_time"))
+            start_clk = clock(max(self.next_report * step_sec, self.first / fps), self.start_clock())
             completed_slice = done_tbl[done_tbl["from"] == start_clk]
             if not completed_slice.empty:
                 LOG.interval(
@@ -2614,9 +2635,17 @@ class Stream:
         step_s = self.speed / SMOOTH_FPS if self.speed else max(self.rate or 1.0, 0.5) / self.live_fps
         self.next_live_t = max(self.next_live_t + step_s, i / self.fps)
 
+    def _tables(self, gates: Any) -> Tuple[str, bool]:
+        """What the tables on the picture show: (directions, whether inbound, outbound, internal and external are split).
+        The turning movements of a junction are none of these four."""
+        if gates and self.job.get("place_code") in JUNCTION_VIEWS:
+            return "internal", False
+        return self.count_mode, bool(gates)
+
     def _draw(self, frame: np.ndarray, boxes: List[VehicleBox], i: int) -> np.ndarray:
         """The picture of one frame with vehicles, lines and counts."""
         canvas, mode, gates = nv12_to_bgr(frame), self.count_mode, self.gate_polys
+        tables = self._tables(gates)
         look = look_of(self.settings)
         for _, box, category, tag, tid in boxes:
             draw_vehicle_box(canvas, box, category, self.settings, direction=tag, tid=tid)
@@ -2631,8 +2660,8 @@ class Stream:
             self.layers.paste(canvas, "lines", (look, mode, self.P.tobytes()), lambda img: draw_line(img, self.P, self.N, self.settings, count_mode=mode))
         k, live = int((i / self.fps) // (self.settings.interval_min * 60)), dict(self.live)
         shows = (look, mode, bool(gates), k, tuple(live.items()), round(self.co2[k], 1))
-        self.layers.paste(canvas, "panel", shows, lambda img: draw_panel(img, live, self.co2, k, self.settings, count_mode=mode, od_mode=bool(gates)))
-        draw_video_time(canvas, (i + 1) / self.fps, mode, bool(gates))
+        self.layers.paste(canvas, "panel", shows, lambda img: draw_panel(img, live, self.co2, k, self.settings, *tables))
+        draw_video_time(canvas, (i + 1) / self.fps, *tables)
         return canvas
 
     def close_writer(self) -> None:

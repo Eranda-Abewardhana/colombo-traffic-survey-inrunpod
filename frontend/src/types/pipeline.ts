@@ -181,11 +181,18 @@ export interface CorridorSheet {
   files: { direction: 1 | 2; label: string; name: string; total: number }[];
 }
 
+/** The weekday and the weekend file of one corridor, both directions in each. */
+export interface Corridor {
+  place_code: string;
+  files: { day_type: "Weekday" | "Weekend"; date: string; name: string }[];
+}
+
 export interface JunctionSheet {
   day_type: "Weekday" | "Weekend";
   date: string; // empty when there is no video of this kind of day yet
   weekday: string;
   name: string;
+  notes: string[]; // what the videos do not show of their hour
   bins: number;
   bins_counted: number;
   movements: {

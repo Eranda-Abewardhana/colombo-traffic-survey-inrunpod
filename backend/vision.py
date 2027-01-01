@@ -25,6 +25,7 @@ from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
 from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
+    JUNCTION_VIEWS,
     PLACE_BY_CODE,
     describe_arm_role,
     detect_camera_id,
@@ -389,13 +390,16 @@ def draw_od_panel(
     place_code: str = "",
     od_movement_counts: Optional[Counter] = None,
 ) -> None:
-    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary & legend box on the frame."""
+    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary & legend box on the frame. A junction (J2) has
+    one row per turning movement instead."""
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     row_h = int(26 * z)
-    has_mvs = bool(od_movement_counts)
-    pw = int(335 * z)
-    ph = row_h * (6 if has_mvs else 5) + int(18 * z)
+    junction = place_code in JUNCTION_VIEWS
+    turning = sorted((od_movement_counts or {}).items()) if junction else []
+    has_mvs = bool(od_movement_counts) and not junction
+    pw = int((230 if junction else 335) * z)
+    ph = row_h * (1 + (len(turning) if junction else 4) + has_mvs) + int(18 * z)
     x0 = max(6, W - pw - int(14 * z))
     y0 = int(16 * z)
     x1, y1 = min(W - 4, x0 + pw), min(H - 4, y0 + ph)
@@ -407,8 +411,14 @@ def draw_od_panel(
 
     fs = 0.52 * z
     ft = max(1, round(1.5 * z))
-    title = f"4-WAY O-D ({place_code})" if place_code else "4-WAY O-D MOVEMENTS"
+    title = f"MOVEMENTS ({place_code})" if junction else f"4-WAY O-D ({place_code})" if place_code else "4-WAY O-D MOVEMENTS"
     cv2.putText(img, title, (x0 + int(12 * z), y0 + int(22 * z)), cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 214, 255), ft, cv2.LINE_AA)
+    for idx, (name, count) in enumerate(turning, start=1):
+        ry = y0 + int(22 * z) + idx * row_h
+        for text, x in ((name, x0 + int(14 * z)), (str(count), x1 - int(80 * z))):
+            cv2.putText(img, text, (x, ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
+    if junction:
+        return
     hints = {
         "inbound": "INBOUND",
         "outbound": "OUTBOUND",
@@ -514,7 +524,8 @@ def draw_video_time(img: np.ndarray, video_sec: float, count_mode: str = "both",
     if od_mode:
         mode_tag = "4-WAY O-D: INBOUND · OUTBOUND · INTERNAL · EXTERNAL"
     else:
-        mode_tag = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY"}.get(count_mode, "BOTH DIRECTIONS")
+        names = {"inbound": "INBOUND ONLY", "outbound": "OUTBOUND ONLY", "internal": "TURNING MOVEMENTS"}
+        mode_tag = names.get(count_mode, "BOTH DIRECTIONS")
     sub_txt = f"video {int(vh):02d}:{int(vm):02d}:{vs:04.1f}  |  {mode_tag}"
     sx, sy = int(18 * z), int(78 * z)
     cv2.putText(img, sub_txt, (sx + 1, sy + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.48 * z, (0, 0, 0), max(1, round(2.2 * z)), cv2.LINE_AA)
@@ -603,6 +614,11 @@ def draw_panel(
         cols_x = [14, 230, 395] + ([530] if settings.show_co2 else [])
         pw = int((620 if settings.show_co2 else 520) * z)
         headers = ["VEHICLE", f"{im}m {dir_short['out']}", f"ALL {dir_short['out']}"] + (["CO2 kg"] if settings.show_co2 else [])
+    elif count_mode == "internal":  # a junction: its movements have no inbound and outbound
+        active_dirs = ("internal",)
+        cols_x = [14, 185, 305] + ([425] if settings.show_co2 else [])
+        pw = int((515 if settings.show_co2 else 420) * z)
+        headers = ["VEHICLE", f"{im}m", "ALL"] + (["CO2 kg"] if settings.show_co2 else [])
     else:
         active_dirs = DIRECTIONS
         cols_x = [14, 185, 305, 425, 545] + ([665] if settings.show_co2 else [])

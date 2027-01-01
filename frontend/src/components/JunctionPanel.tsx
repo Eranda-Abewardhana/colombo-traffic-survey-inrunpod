@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { Download, Waypoints } from "lucide-react";
+import SurveySection, { Progress } from "@/components/SurveySection";
 import { buildMediaUrl, fetchJunctions } from "@/lib/api";
-import { Junction, JunctionSheet, UICustomizationConfig } from "@/types/pipeline";
+import { Junction, JunctionSheet, UICustomizationConfig, VideoSnapshot } from "@/types/pipeline";
 
 const COLUMNS: [string, string][] = [
   ["MCL", "Motorbike"],
@@ -14,8 +15,19 @@ const COLUMNS: [string, string][] = [
   ["Freight", "Freight"],
 ];
 
-/** Turning movements of a junction, combined from its camera views, as CSV files in the THRIVE "Junction" layout. */
-export default function JunctionPanel({ config }: { config: UICustomizationConfig }) {
+interface JunctionPanelProps {
+  config: UICustomizationConfig;
+  videos: VideoSnapshot[]; // the videos of all junctions
+  renderCards: (videos: VideoSnapshot[]) => React.ReactNode;
+}
+
+/** "Camera22_Lens1_2026-12-12_07-00_to_08-00.mp4" is a video of the camera "Camera22 Lens1". */
+const isFrom = (camera: string, name: string) => name.startsWith(`${camera.replace(" ", "_")}_`);
+const hourOf = (name: string) => name.match(/_(\d\d)-(\d\d)_to_/)?.slice(1).join(":") ?? name;
+
+/** Every junction with its turning movements, combined from the camera views, its sheets (THRIVE "Junction" layout), its
+ * live monitoring and its videos. */
+export default function JunctionPanel({ config, videos, renderCards }: JunctionPanelProps) {
   const [junctions, setJunctions] = useState<Junction[]>([]);
 
   useEffect(() => {
@@ -32,50 +44,122 @@ export default function JunctionPanel({ config }: { config: UICustomizationConfi
     };
   }, [config.backendUrl]);
 
+  if (junctions.length === 0) return videos.length > 0 ? renderCards(videos) : null;
+
+  const known = junctions.map((j) => j.place_code);
+  const others = videos.filter((v) => !known.includes(v.place_code || ""));
+
+  return (
+    <SurveySection
+      id="junctions"
+      title="Junctions"
+      note="Turning movements, combined from several cameras"
+      icon={<Waypoints className="h-5 w-5" />}
+    >
+      {junctions.map((j) => (
+        <JunctionBlock
+          key={j.place_code}
+          junction={j}
+          config={config}
+          videos={videos.filter((v) => v.place_code === j.place_code)}
+          renderCards={renderCards}
+        />
+      ))}
+      {others.length > 0 && renderCards(others)}
+    </SurveySection>
+  );
+}
+
+/** One junction: sheets and movement table, live monitoring, video cards. */
+function JunctionBlock({
+  junction: j,
+  config,
+  videos,
+  renderCards,
+}: JunctionPanelProps & { junction: Junction }) {
+  const [view, setView] = useState<number | null>(null); // only the videos of this camera view, null = all
+  const views = j.sheets.find((s) => s.views.length > 0)?.views ?? [];
+  const viewOf = (name: string) => views.find((v) => isFrom(v.camera, name))?.view ?? null;
+  const shown = view === null ? videos : videos.filter((v) => viewOf(v.name) === view);
+
   const border = { borderColor: "var(--ui-border)" };
   const muted = { color: "var(--ui-muted)" };
+  const box = { backgroundColor: "var(--ui-surface)", ...border };
 
-  return junctions.map((j) => (
-    <section
-      key={j.place_code}
-      className="rounded-2xl border-2 p-3.5 sm:p-4"
-      style={{ backgroundColor: "var(--ui-surface)", ...border }}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wide">
-            <Waypoints className="h-4 w-4" style={{ color: "var(--ui-accent)" }} /> Junction movements
-          </h2>
-          <p className="mt-0.5 text-xs" style={muted}>
-            {j.place_code} · {j.name}
-          </p>
+  return (
+    <section id={j.place_code} aria-label={`${j.place_code} junction`} className="flex scroll-mt-24 flex-col gap-3.5 sm:gap-5">
+      <div className="rounded-2xl border-2 p-3.5 sm:p-4" style={box}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black uppercase tracking-wide">
+              <span style={{ color: "var(--ui-accent)" }}>{j.place_code}</span> junction
+            </h3>
+            <p className="mt-0.5 text-xs" style={muted}>
+              {j.name}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {j.sheets.map((s) => (
+              <a
+                key={s.name}
+                href={buildMediaUrl(config.backendUrl, `/api/junctions/${encodeURIComponent(s.name)}`)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-black text-black"
+                style={{ backgroundColor: "var(--ui-accent)" }}
+              >
+                <Download className="h-3.5 w-3.5" /> {s.day_type} format (CSV)
+                {s.date && j.sheets.filter((o) => o.day_type === s.day_type).length > 1 && ` ${s.date}`}
+              </a>
+            ))}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {j.sheets.map((s) => (
-            <a
-              key={s.name}
-              href={buildMediaUrl(config.backendUrl, `/api/junctions/${encodeURIComponent(s.name)}`)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-black text-black"
-              style={{ backgroundColor: "var(--ui-accent)" }}
-            >
-              <Download className="h-3.5 w-3.5" /> {s.day_type} format (CSV)
-              {s.date && j.sheets.filter((o) => o.day_type === s.day_type).length > 1 && ` ${s.date}`}
-            </a>
-          ))}
-        </div>
+
+        {j.sheets.map((s) =>
+          s.date ? (
+            <Movements key={s.name} sheet={s} arms={j.arms} />
+          ) : (
+            <p key={s.name} className="mt-2 text-xs" style={muted}>
+              No {s.day_type.toLowerCase()} videos of this junction yet: the {s.day_type.toLowerCase()} file is the empty form.
+            </p>
+          )
+        )}
       </div>
 
-      {j.sheets.map((s) =>
-        s.date ? (
-          <Movements key={s.name} sheet={s} arms={j.arms} />
-        ) : (
-          <p key={s.name} className="mt-2 text-xs" style={muted}>
-            No {s.day_type.toLowerCase()} videos of this junction yet: the {s.day_type.toLowerCase()} file is the empty form.
-          </p>
-        )
+      {videos.length > 0 && (
+        <div className="rounded-2xl border-2 p-3.5 sm:p-4" style={box}>
+          <h4 className="mb-2 text-sm font-black uppercase tracking-wide">{j.place_code} live monitoring</h4>
+          <Progress
+            videos={videos}
+            label={(v) => (viewOf(v.name) ? `view ${viewOf(v.name)} ${hourOf(v.name)}` : `V${v.no}`)}
+          />
+          {views.length > 1 && (
+            <div className="mt-3 flex flex-wrap gap-2 text-xs" role="group" aria-label="Show the videos of one camera">
+              {[null, ...views.map((v) => v.view)].map((n) => {
+                const own = views.find((v) => v.view === n);
+                const count = own ? videos.filter((v) => viewOf(v.name) === n).length : videos.length;
+                return (
+                  <button
+                    key={n ?? "all"}
+                    onClick={() => setView(n)}
+                    aria-pressed={view === n}
+                    title={own ? `${own.camera}: ${own.movements.join(", ")}` : "The videos of all cameras"}
+                    className="rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600]"
+                    style={
+                      view === n
+                        ? { backgroundColor: "var(--ui-accent)", borderColor: "var(--ui-accent)", color: "#000000" }
+                        : { backgroundColor: "var(--ui-surface-alt)", ...border }
+                    }
+                  >
+                    {own ? `View ${n} (${count})` : `All views (${count})`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
+      {shown.length > 0 && renderCards(shown)}
     </section>
-  ));
+  );
 }
 
 function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string, string> }) {
@@ -162,7 +246,7 @@ function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string,
       </div>
       <p className="mt-2" style={muted}>
         {sheet.bins_counted} of {sheet.bins} quarter-hours are counted for all movements. What is not counted yet is empty in
-        the file.
+        the file. {sheet.notes.join(" ")}
       </p>
 
       <div className="mt-2 grid gap-2 lg:grid-cols-2">

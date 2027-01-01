@@ -4,7 +4,7 @@ import csv
 import io
 import types
 
-from backend.corridor import best_runs, build_sheets, day_type, runs_of
+from backend.corridor import best_runs, build_sheets, corridor_codes, day_type, runs_of, workbooks
 
 
 def card(no, hour, rows=(), *, place="S4", date="2026-12-19", state="done", minutes=60.0, done=0, version=3, mode="both"):
@@ -85,3 +85,54 @@ def test_every_s4_and_s5_video_gets_its_two_lines():
     for v in S4_S5_VIDEOS:
         lines = detect_default_line_for_camera(v["name"])["lines"]
         assert lines == detect_default_line_for_camera(v["url"])["lines"] == CAMERA_DEFAULT_LINES[v["camera_id"]]["lines"]
+
+
+def test_a_recording_that_started_late_ends_on_the_hour():
+    late = card(1, 7, [(1, "in", "Car"), (500, "in", "Bus"), (1298, "in", "Van")], minutes=1299 / 60)  # 07:38:21 - 08:00
+    sheet = build_sheets([late, card(2, 8, [(1, "in", "Car")])])[0]
+    rows = list(csv.reader(io.StringIO(sheet["files"][0]["text"])))
+    assert rows[3][2:] == rows[4][2:] == [""] * 7  # 07:00 and 07:15 were not recorded: empty, not zero
+    assert rows[5][2:] == ["0", "0", "1", "0", "0", "0", "1"] and rows[6][2:] == ["0", "0", "0", "1", "1", "0", "2"]
+    assert rows[7][4] == "1" and sheet["bins_counted"] == 6
+    assert sheet["notes"] == ["The video from 07:00 starts at 07:38."]
+
+
+def test_only_the_first_video_of_a_day_can_start_late():
+    alone = build_sheets([card(1, 7, [(1, "in", "Car")], minutes=20)])[0]
+    assert table([alone])[3][4] == "1" and alone["notes"] == ["The video from 07:00 ends at 07:20."]
+    later = [card(1, 7, [(1, "in", "Car")]), card(2, 8, [(1, "in", "Car")], minutes=20), card(3, 9, [(1, "in", "Car")])]
+    assert table(build_sheets(later))[7][4] == "1"
+
+
+def test_the_clock_on_the_card_of_a_late_recording():
+    from backend.engine import Stream
+
+    def stream(hour, minutes, hub, camera="Camera22_Lens1"):
+        s = Stream.__new__(Stream)
+        name = f"{camera}_2026-12-12_{hour:02d}-00_to_{hour + 1:02d}-00.mp4"
+        s.job = {"name": name, "date": "2026-12-12", "start_time": f"{hour:02d}:00:00", "minutes": minutes, "named_minutes": 60}
+        s.hub, s._late_start = hub, (None, None)
+        hub.streams.append(s)
+        return s
+
+    hub = types.SimpleNamespace(streams=[])
+    first = stream(7, 1299 / 60, hub)
+    stream(8, 60.1, hub, camera="Camera22_Lens2")
+    assert first.start_clock() == "07:00:00"  # the next hour of this camera is not loaded yet
+    last = stream(8, 50.0, hub)
+    assert first.start_clock() == "07:38:21" and last.start_clock() == "08:00:00"
+
+
+def test_weekday_and_weekend_file_of_a_corridor():
+    cards = [card(1, 7, [(1, "in", "Car"), (1, "out", "Bus")]), card(2, 7, [(1, "in", "Car")], place="S5")]
+    assert corridor_codes(cards) == ["S4", "S5"]
+    weekday, weekend = workbooks(cards, "S4")
+    assert [(b["day_type"], b["date"], b["name"]) for b in (weekday, weekend)] == [
+        ("Weekday", "", "S4_Corridor_Weekday.csv"), ("Weekend", "2026-12-19", "S4_Corridor_Weekend.csv")
+    ]
+    both = list(csv.reader(io.StringIO(weekend["text"])))
+    tabs = [list(csv.reader(io.StringIO(f["text"]))) for f in build_sheets(cards)[0]["files"]]
+    assert both == [*tabs[0], [], *tabs[1]]
+    empty = list(csv.reader(io.StringIO(weekday["text"])))
+    assert len(empty) == len(both) and empty[0][0] == "S4 Corridor Count: Direction 1 (Weekday)"
+    assert all(set(row[2:]) == {""} for row in empty[3:52] + empty[56:])

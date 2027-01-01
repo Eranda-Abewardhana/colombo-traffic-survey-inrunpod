@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
-from .corridor import build_sheets
+from .corridor import build_sheets, corridor_codes, workbooks
 from .downloader import free_disk_gb
 from .engine import PipelineHub, query_gpu_stats
 from .junction import build_junctions
@@ -765,7 +765,11 @@ def create_app(hub: PipelineHub) -> FastAPI:
         for sheet in sheets:
             for f in sheet["files"]:
                 del f["text"]
-        return {"sheets": sheets}
+        corridors = [
+            {"place_code": code, "files": [{k: b[k] for k in ("day_type", "date", "name")} for b in workbooks(hub.streams, code)]}
+            for code in corridor_codes(hub.streams)
+        ]
+        return {"sheets": sheets, "corridors": corridors}
 
     @app.get("/api/corridor.zip")
     def api_corridor_zip() -> Response:
@@ -791,6 +795,24 @@ def create_app(hub: PipelineHub) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
                     )
         raise HTTPException(status_code=404, detail="No corridor sheet with this name")
+
+    @app.get("/api/sheets/{place_code}/{kind}.csv")
+    def api_place_sheet(place_code: str, kind: str, day: str = "") -> Response:
+        """The THRIVE weekday or weekend file of a corridor or junction: of this day, or of the newest one of that kind."""
+        code = place_code.strip().upper()
+        if code in corridor_codes(hub.streams):
+            books = workbooks(hub.streams, code)
+        else:
+            books = [s for j in build_junctions(hub.streams) if j["place_code"] == code for s in j["sheets"]]
+        books = [b for b in books if b["day_type"].lower() == kind.lower()]
+        if not books:
+            raise HTTPException(status_code=404, detail="No sheet for this place")
+        book = next((b for b in books if day and b["date"] == day), books[-1])
+        return Response(
+            content=book["text"],
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{book["name"]}"'},
+        )
 
     # ==================== Junction Movements (THRIVE data entry layout) ====================
 

@@ -11,9 +11,11 @@ import JunctionPanel from "@/components/JunctionPanel";
 import LineEditorModal from "@/components/LineEditorModal";
 import LiveProcessLogPanel from "@/components/LiveProcessLogPanel";
 import SurveyPresetsPanel from "@/components/SurveyPresetsPanel";
+import SurveySection, { Progress } from "@/components/SurveySection";
 import TelemetryStrip from "@/components/TelemetryStrip";
 import TopNavbar, { ActiveTab } from "@/components/TopNavbar";
 import VideoStreamCard from "@/components/VideoStreamCard";
+import { Route } from "lucide-react";
 import {
   fetchHistoryList,
   fetchPipelineLogs,
@@ -30,6 +32,7 @@ import {
   PipelineStatus,
   PresetsPayload,
   UICustomizationConfig,
+  VideoSnapshot,
 } from "@/types/pipeline";
 
 export default function DashboardPage() {
@@ -248,6 +251,47 @@ export default function DashboardPage() {
     ? config.outboundLabel || "OUTBOUND"
     : status?.dir_labels?.out || "OUTBOUND";
 
+  // S4, S5, ... are corridors and J2, ... junctions: each kind has its own section
+  const videos = status?.videos || [];
+  const corridorVideos = videos.filter((v) => /^S\d+$/.test(v.place_code || ""));
+  const junctionVideos = videos.filter((v) => /^J\d+$/.test(v.place_code || ""));
+  const otherVideos = videos.filter((v) => !/^[SJ]\d+$/.test(v.place_code || ""));
+  const corridorCodes = [...new Set(corridorVideos.map((v) => v.place_code))].sort().join(", ");
+  const junctionCodes = [...new Set(junctionVideos.map((v) => v.place_code))].sort().join(", ");
+
+  const renderCards = (shown: VideoSnapshot[]) =>
+    config.widgets.cameraGrid && status && shown.length > 0 ? (
+      <div className={`grid gap-3.5 sm:gap-5 ${gridColsClass}`}>
+        {shown.map((v) => (
+          <VideoStreamCard
+            key={v.no}
+            video={v}
+            status={status}
+            config={config}
+            onControl={handleControl}
+            onEditLine={(no) => setEditLineVideoNo(no)}
+            onOpenHistoryReplay={(hid) => {
+              setReplayHistoryId(hid);
+              setActiveTab("history");
+              loadHistory();
+            }}
+            onRefresh={pollNow}
+            onToast={showToast}
+          />
+        ))}
+      </div>
+    ) : null;
+
+  const inAndOut = (
+    <>
+      {/* 6-Category Fleet Summary KPIs */}
+      {status && videos.length > 0 && <FleetSummaryCards config={config} status={status} />}
+
+      {/* Directional Flow Bars */}
+      <AnalyticsCharts config={config} status={status} />
+    </>
+  );
+
   return (
     <div className="min-h-screen overflow-x-hidden pb-20 sm:pb-14">
       <TopNavbar
@@ -298,6 +342,24 @@ export default function DashboardPage() {
 
         {activeTab === "workspace" && (
           <>
+            {corridorVideos.length > 0 && junctionVideos.length > 0 && (
+              <nav aria-label="Sections" className="flex flex-wrap gap-2 text-xs font-black">
+                {[
+                  ["#corridors", `Corridors: ${corridorCodes} (${corridorVideos.length} videos)`],
+                  ["#junctions", `Junctions: ${junctionCodes} (${junctionVideos.length} videos)`],
+                ].map(([href, text]) => (
+                  <a
+                    key={href}
+                    href={href}
+                    className="rounded-lg border-2 px-3 py-2 transition hover:opacity-90"
+                    style={{ backgroundColor: "#000000", borderColor: "var(--ui-accent)", color: "var(--ui-accent)" }}
+                  >
+                    {text} ↓
+                  </a>
+                ))}
+              </nav>
+            )}
+
             {/* Colombo Survey C5-C11 / S6 Place Mappings & Default C5 (C1_Lens1) 14 Videos */}
             <SurveyPresetsPanel
               config={config}
@@ -306,12 +368,6 @@ export default function DashboardPage() {
               onAdded={pollNow}
               onToast={showToast}
             />
-
-            {/* 15-minute corridor counts in the data entry layout */}
-            <CorridorPanel config={config} />
-
-            {/* Turning movements of a junction, put together from its camera views */}
-            <JunctionPanel config={config} />
 
             {/* Frontend Video URL Ingestion & Direction Selector */}
             <AddVideoUrlPanel
@@ -329,36 +385,33 @@ export default function DashboardPage() {
               onControl={handleControl}
             />
 
-            {/* 6-Category Fleet Summary KPIs */}
-            {status && status.videos.length > 0 && (
-              <FleetSummaryCards config={config} status={status} />
+            {otherVideos.length > 0 && renderCards(otherVideos)}
+
+            {/* Corridors (S4, S5): inbound and outbound counts, sheets and video cards */}
+            {corridorVideos.length > 0 ? (
+              <SurveySection
+                id="corridors"
+                title="Corridors"
+                note={`${corridorCodes}: inbound and outbound counts`}
+                icon={<Route className="h-5 w-5" />}
+              >
+                <CorridorPanel config={config} />
+                <div
+                  className="rounded-2xl border-2 p-3.5 sm:p-4"
+                  style={{ backgroundColor: "var(--ui-surface)", borderColor: "var(--ui-border)" }}
+                >
+                  <h3 className="mb-2 text-sm font-black uppercase tracking-wide">Corridor live monitoring</h3>
+                  <Progress videos={corridorVideos} label={(v) => `V${v.no}`} />
+                </div>
+                {inAndOut}
+                {renderCards(corridorVideos)}
+              </SurveySection>
+            ) : (
+              inAndOut
             )}
 
-            {/* Directional Flow Bars */}
-            <AnalyticsCharts config={config} status={status} />
-
-            {/* Live Zero-Delay Camera Stream Cards */}
-            {config.widgets.cameraGrid && status && status.videos.length > 0 && (
-              <section className={`grid gap-3.5 sm:gap-5 ${gridColsClass}`}>
-                {status.videos.map((v) => (
-                  <VideoStreamCard
-                    key={v.no}
-                    video={v}
-                    status={status}
-                    config={config}
-                    onControl={handleControl}
-                    onEditLine={(no) => setEditLineVideoNo(no)}
-                    onOpenHistoryReplay={(hid) => {
-                      setReplayHistoryId(hid);
-                      setActiveTab("history");
-                      loadHistory();
-                    }}
-                    onRefresh={pollNow}
-                    onToast={showToast}
-                  />
-                ))}
-              </section>
-            )}
+            {/* Junctions (J2): turning movements from several cameras, sheets, monitoring and video cards */}
+            <JunctionPanel config={config} videos={junctionVideos} renderCards={renderCards} />
 
             {/* Compact Live Process Console Log Stream */}
             <LiveProcessLogPanel logs={logs} config={config} />

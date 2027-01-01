@@ -25,6 +25,7 @@ from .corridor import (
     best_runs,
     counted_quarters,
     day_type,
+    gaps,
     hhmm,
     quarter_of,
     run_of,
@@ -86,8 +87,9 @@ def _table(w: Any, cells: Cells, notes: List[str]) -> None:
     w.writerow(["Total", "", *([*totals, sum(totals)] if counted else [""] * 7), ""])
 
 
-def sheet_csv(code: str, kind: str, day: str, movements: List[Movement]) -> str:
-    """The tabs of the workbook one below the other, with the same rows and columns."""
+def sheet_csv(code: str, kind: str, day: str, movements: List[Movement], partly: Dict[Tuple[int, int], str]) -> str:
+    """The tabs of the workbook one below the other, with the same rows and columns. `partly` has a remark for a (camera
+    view, quarter of an hour) that the video shows only in part."""
     labels = PLACE_OD_SPECS[code]["arm_labels"]
     heads = ["Start Time", "End Time", *(head for head, _ in SHEET_COLUMNS), "Total"]
     buf = io.StringIO(newline="")
@@ -97,7 +99,8 @@ def sheet_csv(code: str, kind: str, day: str, movements: List[Movement]) -> str:
         origin, dest = f"{m.origin}: {labels[m.origin]}", f"{m.dest}: {labels[m.dest]}"
         w.writerow(["From", origin, "", "", "", "To", dest, "", "", ""])
         w.writerow([*heads, "Remarks"])
-        _table(w, m.cells, [f"Camera view {v}" if v else "" for v in m.views])
+        remarks = [[f"Camera view {v}", partly.get((v, k), "")] if v else [] for k, v in enumerate(m.views)]
+        _table(w, m.cells, [", ".join(filter(None, r)) for r in remarks])
         w.writerow([])
 
     w.writerow([f"{code} Junction Count total, all movements ({kind})", "", "", "", "", "", "Date", day, "", ""])
@@ -140,6 +143,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
     views = JUNCTION_VIEWS[code]["views"]
     chosen = {v["view"]: best_runs(runs.get(v["view"], [])) for v in views}
     movements = combine(code, {v["view"]: view_cells(chosen[v["view"]], v["movements"]) for v in views})
+    missing = [(view, *gap) for view, found in chosen.items() for run in found for gap in gaps(run)]
     return {
         "day_type": kind,
         "date": day,
@@ -177,7 +181,8 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
             }
             for v in views
         ],
-        "text": sheet_csv(code, kind, day, movements),
+        "notes": [f"View {view}: {sentence[0].lower()}{sentence[1:]}" for view, _, _, sentence in missing],
+        "text": sheet_csv(code, kind, day, movements, {(view, k): text for view, k, text, _ in missing}),
     }
 
 

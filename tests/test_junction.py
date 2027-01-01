@@ -193,7 +193,7 @@ def test_engine_drops_trips_of_other_views():
         )
         me = types.SimpleNamespace(
             count_mode="both", job={"place_code": "J2", "name": f"{CAMERA[2]}_2026-12-12_08-00_to_09-00.mp4"},
-            decode_start_frame=0, settings=types.SimpleNamespace(frame_stride=2, interval_min=15), fps=20.0, first=0,
+            decode_start_frame=0, settings=types.SimpleNamespace(frame_stride=2, interval_min=15), fps=20.0, first=0, start_clock=lambda: "08:00:00",
             live=dict.fromkeys([(0, "internal", "Car")], 0), unsaved=[], od_movement_counts={"M1": 0, "M9": 0},
         )
         Stream.record_trip(me, trip)
@@ -227,3 +227,49 @@ def test_a_counted_card_survives_a_restart_of_the_pod(tmp_path):
     found = sheet(hub.streams)
     # the file starts 6 s before 08:00, so the vehicle at second 3 belongs to the hour before
     assert found["movements"][0]["total"] == 2 and found["movements"][0]["bins_counted"] == 4
+
+
+def test_a_camera_that_was_started_late_is_remarked():
+    second = next(m for m in SHOWS[3] if SOURCES[m][0] == 3)
+    found = sheet([card(3, 7, [(1, second, "Car"), (1000, second, "Bus")], minutes=1324 / 60), card(3, 8, [(1, second, "Car")])])
+    rows = next(t for t in tabs(found["text"]) if t[0][0].startswith(f"J2 {second} "))
+    assert rows[3][2:] == rows[4][2:] == [""] * 8
+    assert rows[5][4] == "1" and rows[5][9] == "Camera view 3, from 07:37"
+    assert rows[6][6] == "1" and rows[6][9] == "Camera view 3"
+    assert found["notes"] == ["View 3: the video from 07:00 starts at 07:37."]
+
+
+def test_the_sheet_of_a_place_by_kind_of_day():
+    from fastapi.testclient import TestClient
+    from backend.server import create_app
+
+    corridor = card(1, 7, no=5, place="S4")
+    corridor.job["name"], corridor.rows = "C14_Lens2_2026-12-19_07-00_to_08-00.mp4", [{"time_s": 1, "dir_key": "in", "category": "Car"}]
+    hub = types.SimpleNamespace(streams=[card(3, 7, [(1, SHARED, "Car")]), corridor])
+    client = TestClient(create_app(hub))
+    for place, kind, name in (
+        ("J2", "weekday", "J2_Junction_Weekday.csv"), ("j2", "weekend", "J2_Junction_Weekend.csv"),
+        ("S4", "weekday", "S4_Corridor_Weekday.csv"), ("S4", "weekend", "S4_Corridor_Weekend.csv"),
+    ):
+        got = client.get(f"/api/sheets/{place}/{kind}.csv")
+        assert got.status_code == 200 and f'filename="{name}"' in got.headers["content-disposition"]
+        assert f"({kind.capitalize()})" in got.text.splitlines()[0]
+    assert client.get("/api/sheets/S9/weekday.csv").status_code == client.get("/api/sheets/S4/daily.csv").status_code == 404
+    assert [c["place_code"] for c in client.get("/api/corridor").json()["corridors"]] == ["S4"]
+
+
+def test_the_picture_of_a_junction_shows_its_movements(monkeypatch):
+    import numpy as np
+    from backend import vision
+    from backend.config import Settings
+
+    texts = []
+    monkeypatch.setattr(vision.cv2, "putText", lambda img, text, *a, **k: texts.append(text))
+    picture = np.zeros((720, 1280, 3), np.uint8)
+    vision.draw_od_panel(picture, {}, "J2", {"M3": 9, "M7": 13})
+    vision.draw_panel(picture, {(0, "internal", "Car"): 12, (1, "internal", "Car"): 3}, {}, 1, Settings(), "internal", False)
+    assert texts[:5] == ["MOVEMENTS (J2)", "M3", "9", "M7", "13"] and {"3", "15"} <= set(texts)
+    vision.draw_od_panel(picture, {}, "J2", {})
+    assert "INBOUND" not in texts
+    vision.draw_od_panel(picture, {}, "C5", {"C5-1": 2})
+    assert "INBOUND" in texts and "C5-1:2" in texts

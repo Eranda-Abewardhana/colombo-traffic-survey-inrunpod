@@ -1,6 +1,7 @@
 import { normalizeBackendInput } from "@/lib/defaults";
 import {
   ArmGate,
+  Corridor,
   CorridorSheet,
   CountMode,
   GatesInfo,
@@ -338,10 +339,18 @@ export async function fetchHistoryList(backendUrl: string): Promise<HistoryRecor
   return data.items || [];
 }
 
-export async function fetchCorridorSheets(backendUrl: string): Promise<CorridorSheet[]> {
+export async function fetchCorridorSheets(
+  backendUrl: string
+): Promise<{ sheets: CorridorSheet[]; corridors: Corridor[] }> {
   const res = await fetch(`${resolveApiBase(backendUrl)}/api/corridor`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Corridor sheets HTTP ${res.status}`);
-  return (await res.json()).sheets;
+  return res.json();
+}
+
+/** The weekday or weekend file of a corridor (S4) or junction (J2) in the THRIVE layout, for the day of this video. */
+export function placeSheetUrl(backendUrl: string, place: string, kind: "Weekday" | "Weekend", day = ""): string {
+  const query = day ? `?day=${day}` : "";
+  return buildMediaUrl(backendUrl, `/api/sheets/${encodeURIComponent(place)}/${kind.toLowerCase()}.csv${query}`);
 }
 
 export async function fetchJunctions(backendUrl: string): Promise<Junction[]> {
