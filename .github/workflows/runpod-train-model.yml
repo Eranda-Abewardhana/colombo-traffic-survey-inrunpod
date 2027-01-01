@@ -57,18 +57,21 @@ jobs:
       - run: python -m pip install -q numpy opencv-python-headless requests pytest
       - run: python -m pytest -q training/tests
 
-  train:
-    name: Train and evaluate on the GPU pod
+  start:
+    name: Start the training on the GPU pod
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 15
+    outputs:
+      page_url: ${{ steps.start.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python -m pip install -q requests
-      - name: Start the training, show its log and collect the result
+      - name: Start the training
+        id: start
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           POD_NAME: ${{ inputs.pod_name || 'faithful_maroon_armadillo' }}
@@ -83,7 +86,23 @@ jobs:
           TRAIN_IMGSZ: ${{ inputs.imgsz || '960' }}
           TRAIN_EPOCHS: ${{ inputs.epochs || '80' }}
           FRAMES_PER_VIDEO: ${{ inputs.frames_per_video || '16' }}
-        run: python -u training/deploy.py
+        run: python -u training/deploy.py start
+
+  follow:
+    name: "Progress page: ${{ needs.start.outputs.page_url }}"
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q requests
+      - name: Show the log and collect the result
+        env:
+          PAGE_URL: ${{ needs.start.outputs.page_url }}
+        run: python -u training/deploy.py follow
       - uses: actions/upload-artifact@v4
         if: always()
         with:

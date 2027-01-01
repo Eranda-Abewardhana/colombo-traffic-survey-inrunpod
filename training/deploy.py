@@ -1,4 +1,5 @@
-"""Runs in GitHub Actions: starts the training on the chosen RunPod pod, follows it, and collects the report and the model.
+"""Runs in GitHub Actions. `start` begins the training on the chosen RunPod pod and publishes the address of its page;
+`follow` shows the log until the end and collects the report and the model.
 
 Only the pod with the given name (or ID) is touched. It is never created, stopped or deleted here.
 """
@@ -89,7 +90,7 @@ def follow(base: str, sha: str, minutes: float) -> str:
     return "running"
 
 
-def main() -> int:
+def start() -> int:
     client = RunPodClient(os.environ.get("RUNPOD_API_KEY", "").strip())
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
     found = choose_pod(client.list_my_pods(), os.environ.get("POD_NAME", ""), os.environ.get("POD_ID", "").strip())
@@ -129,8 +130,12 @@ def main() -> int:
     gh_notice("Training progress page", f"{base} | Pod: {pod['name']} ({pod['id']}, {gpu})")
     set_gh_output("page_url", base)
     append_step_summary(f"## Training progress page\n\n[{base}]({base}) on `{pod['name']}` ({gpu})\n")
+    return 0
 
-    state = follow(base, sha, float(os.environ.get("FOLLOW_MIN") or 330))
+
+def finish() -> int:
+    base = os.environ["PAGE_URL"]
+    state = follow(base, os.environ["GITHUB_SHA"], float(os.environ.get("FOLLOW_MIN") or 330))
     ARTIFACTS.mkdir(exist_ok=True)
     raw = get_json(f"{base}/api/log?offset=0")
     if raw:
@@ -152,8 +157,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit({"start": start, "follow": finish}[sys.argv[1]]())
     except Exception as exc:
-        gh_notice("Training could not be started", str(exc)[:300])
+        gh_notice("Training problem", str(exc)[:300])
         log("FATAL", str(exc))
         sys.exit(1)
