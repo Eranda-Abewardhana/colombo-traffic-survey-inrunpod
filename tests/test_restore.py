@@ -36,3 +36,18 @@ def test_finished_and_half_counted_cards_survive_a_restart(tmp_path):
     assert [len(got[n].rows) for n in (1, 2, 3)] == [1, 1, 0]
     assert all(s.job["lines"] for s in hub.streams)
     assert got[1].counting_version < COUNTING_VERSION  # counted by the earlier method, so never mixed with new counts
+
+
+def test_two_cards_of_one_video_keep_their_own_counts(tmp_path):
+    settings = Settings(work_dir=tmp_path / "out", model_dir=tmp_path / "m" / "models", video_dir=tmp_path / "videos", live_dir=tmp_path / "live")
+    settings.work_dir.mkdir()
+    state = settings.work_dir / "workspace_state.json"
+    state.write_text(json.dumps({"videos": [card(7, 13, "paused", 20.0), card(103, 13, "done", 100.0)]}), encoding="utf-8")
+    head = "name,dir_key,direction,category,playback_s,time_s,co2_kg,track_id\n"
+    for no, n in ((7, 1), (103, 5)):
+        rows = "".join(f"v,in,INBOUND,Car,{k}.0,{k}.0,0.1,{k}\n" for k in range(1, n + 1))
+        (settings.work_dir / f"events_video{no}_from0min.csv").write_text(head + rows, encoding="utf-8")
+    for _ in range(2):  # the first restart writes the partial count of card 7 to disk, the second one reads it
+        hub = PipelineHub(settings)
+        hub.restore_workspace_from_disk()
+        assert {s.job["no"]: len(s.rows) for s in hub.streams} == {7: 1, 103: 5}

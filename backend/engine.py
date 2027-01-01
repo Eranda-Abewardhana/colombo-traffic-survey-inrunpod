@@ -1463,7 +1463,8 @@ class Stream:
         safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(self.job.get("name") or f"video_{self.job['no']}"))
         ckpt_dir = self.settings.work_dir / "checkpoints"
         ckpt_dir.mkdir(parents=True, exist_ok=True)
-        return ckpt_dir / f"ckpt_{safe_name}_s{int(self.start_min)}.json"
+        # with the number of the card: the same video can be on two cards, which must not take over each other's counts
+        return ckpt_dir / f"ckpt_{safe_name}_v{self.job['no']}_s{int(self.start_min)}.json"
 
     def _rebuild_counters_from_rows(self) -> None:
         step_sec = max(1, self.settings.interval_min * 60)
