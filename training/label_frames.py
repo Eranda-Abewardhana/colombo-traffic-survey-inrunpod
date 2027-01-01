@@ -262,15 +262,17 @@ def draw_labels(image: np.ndarray, boxes: List[Dict[str, Any]], width: int = 128
 
 
 def car_or_van(obj: Dict[str, Any], probs: np.ndarray, sources: int = 2) -> Dict[str, Any]:
-    """Label of a car or van after the second question. Doubtful ones become "?", clear ones that were doubtful are used."""
-    p = {c: float(sum(q for q, (_, cls) in zip(probs, CAR_KINDS) if cls == c)) for c in ("Car", "Van", None)}
-    share = p["Van"] / max(p["Car"] + p["Van"], 1e-9)
-    was = obj.get("was", obj["cls"])
-    if p[None] > (0.5 if was != "?" else 0.2) or 0.3 < share < 0.7 or (was == "?" and sources < 2):
-        cls = "?"
+    """Label of a car or van after the second question. If the model of the vehicle cannot be told, the first answer stays."""
+    p = {c: float(sum(q for q, (_, cls) in zip(probs, CAR_KINDS) if cls == c)) for c in ("Car", "Van", "Bus", "Freight")}
+    told, best, was = sum(p.values()), max(p, key=p.get), obj.get("was", obj["cls"])
+    share = {c: q / max(told, 1e-9) for c, q in p.items()}
+    if was == "?":
+        cls = best if told >= 0.8 and share[best] >= 0.8 and best in ("Car", "Van") and sources >= 2 else "?"
+    elif told < 0.5:
+        cls = was if share[was] >= 0.3 else "?"
     else:
-        cls = "Van" if share >= 0.7 else "Car"
-    return {**obj, "cls": cls, "was": was, "van": round(share, 3), "car_kind": int(np.argmax(probs))}
+        cls = best if share[best] >= 0.7 and best != "Freight" else "?"
+    return {**obj, "cls": cls, "was": was, "van": round(share["Van"], 3), "told": round(told, 3), "named": int(np.argmax(probs))}
 
 
 def asks_again(obj: Dict[str, Any]) -> bool:
@@ -296,9 +298,10 @@ def sheet(name: str, tiles: List[tuple], side: int = 150, columns: int = 12, mos
 def refine(frames: List[Dict[str, Any]], batch: int) -> None:
     """Cars and vans are looked at a second time, with the kinds that the surveyors keep apart."""
     todo = []
-    for f in frames:
+    corridor = lambda f: f["file"].startswith(("C20_", "C25_"))  # first, so that their labels can be checked early
+    for f in sorted(frames, key=corridor, reverse=True):
         labels = read_json(LABELS / f"{f['file']}.json")
-        if any(asks_again(b) and "car_kind" not in b for b in labels):
+        if any(asks_again(b) and "named" not in b for b in labels):
             todo.append((f, labels))
     if not todo:
         return
@@ -317,13 +320,17 @@ def refine(frames: List[Dict[str, Any]], batch: int) -> None:
             moved[f"{new['was']} -> {new['cls']}"] += 1
             x1, y1, x2, y2 = new["box"]
             group = "check_test" if f["split"] == "test" else f"check_{new['was']}_to_{new['cls']}".replace("?", "doubtful")
-            if np.sqrt((x2 - x1) * (y2 - y1)) >= (40 if f["split"] == "test" else 90):
-                tiles.setdefault(group, []).append((crop, f"{n} {k} {new['cls']} {new['car_kind']} {new['van']:.2f}"))
+            if np.sqrt((x2 - x1) * (y2 - y1)) >= (40 if f["split"] == "test" else 60 if corridor(f) else 90):
+                name = CAR_KINDS[new["named"]][0].split(",")[0].split(" or ")[0][:17]
+                tiles.setdefault(group, []).append((crop, f"{n} {k} {new['cls']} {name}"))
         write_json(LABELS / f"{f['file']}.json", labels)
         done += len(which)
         prog.update(done, note="Cars and vans are checked a second time")
         if n % 200 == 0:
             log(f"  {n + 1}/{len(todo)} frames, {dict(moved)}")
+        if corridor(f) and not (n + 1 < len(todo) and corridor(todo[n + 1][0])):
+            for name, group in tiles.items():
+                sheet(name.replace("check_", "check_corridor_"), group)
     log(f"Cars and vans checked: {dict(moved)}")
     for name, group in tiles.items():
         sheet(name, group, most=400 if name == "check_test" else 180)

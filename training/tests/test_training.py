@@ -44,11 +44,14 @@ def car_kinds(**p):
     return out
 
 
-def test_box_shaped_cars_and_crossovers_are_cars():
+def test_named_models_decide_between_car_and_van():
     label = lambda probs, cls="Van", sources=2: label_frames.car_or_van({"box": [0, 0, 9, 9], "cls": cls, "kind": 3}, probs, sources)["cls"]
     assert label(car_kinds(WagonR=0.9)) == label(car_kinds(Vezel=0.9)) == "Car"
     assert label(car_kinds(Pajero=0.9), "Car") == label(car_kinds(Hilux=0.9)) == label(car_kinds(Every=0.9)) == label(car_kinds(HiAce=0.9)) == "Van"
-    assert label(car_kinds(WagonR=0.5, Every=0.5)) == "?" and label(car_kinds(WagonR=0.3)) == "?"
+    assert label(car_kinds(Coaster=0.9)) == "Bus" and label(car_kinds(Lorry=0.9)) == "?"
+    assert label(car_kinds(WagonR=0.5, Every=0.5)) == "?"
+    assert label(car_kinds()) == "?" and label(car_kinds(HiAce=0.2)) == "Van" and label(car_kinds(Vitz=0.1), "Car") == "Car"  # hidden: first answer
+    assert label(car_kinds(WagonR=0.3)) == "?"  # hidden, and the little that is seen speaks against the first answer
     assert label(car_kinds(WagonR=0.9), "?") == "Car" and label(car_kinds(WagonR=0.9), "?", 1) == "?"
 
 
