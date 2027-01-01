@@ -72,7 +72,7 @@ def status() -> Dict[str, Any]:
         stages.append({"key": key, "title": title, "state": state, "done": s.get("done", 0) + s.get("part", 0) if state != "waiting" else 0,
                        "total": s.get("total", 0), "note": s.get("note", "") if state != "waiting" else "", "eta_s": eta,
                        "seconds": ((s.get("finished") or now) - s["started"]) if state in ("running", "done") and "started" in s else None})
-    samples = sorted((p.name for p in SAMPLES.glob("*.jpg")), key=lambda n: (["compare", "training", "labels"].index(n.split("_")[0]), n)) if SAMPLES.is_dir() else []
+    samples = sorted((p.name for p in SAMPLES.glob("*.jpg")), key=lambda n: (["compare", "training", "check", "labels"].index(n.split("_")[0]), n)) if SAMPLES.is_dir() else []
     return {"now": now, "run": run, "stages": stages, "left_s": left if run.get("state") in ("running", "installing") else 0, "left_is_firm": firm,
             "history": raw["train"].get("history") or [], "dataset": read_json(ROOT / "dataset.json"), "evaluation": read_json(RESULT / "evaluation.json"),
             "samples": samples, "files": [f for f in FILES if (RESULT / f).is_file()], "gpu": _gpu}

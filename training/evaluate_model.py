@@ -196,8 +196,10 @@ def main() -> None:
     prog = Progress("evaluate", 3 * len(test) + len(val), note="Loading both models")
     imgsz, old_error, done = config()["imgsz"], None, 0
     new = Detector(str(RESULT / "model.pt"), imgsz)
+    previous = ROOT / "previous.pt"
+    old_size, old_conf = (imgsz, 0.40) if previous.is_file() else (OLD_IMGSZ, LIVE_CONF)
     try:
-        old: Optional[Detector] = Detector(old_model_path(), OLD_IMGSZ)
+        old: Optional[Detector] = Detector(str(previous) if previous.is_file() else old_model_path(), old_size)
         log(f"Current model's classes: {old.names}")
     except Exception as exc:
         old, old_error = None, f"{type(exc).__name__}: {without_links(str(exc))[:200]}"
@@ -217,9 +219,11 @@ def main() -> None:
     results = {"new": {**score(on_test["new"], conf), "ms": new.ms_per_frame()}}
     if old:
         on_test["old"] = run(old, test, reviewed, "Testing the current model")
-        results["old"] = {**score(on_test["old"], LIVE_CONF), "ms": old.ms_per_frame()}
-        old.imgsz = imgsz
-        same_size = score(run(old, test, reviewed, "Testing the current model with larger images"), LIVE_CONF)
+        results["old"] = {**score(on_test["old"], old_conf), "ms": old.ms_per_frame()}
+        same_size = None
+        if old_size != imgsz:
+            old.imgsz = imgsz
+            same_size = score(run(old, test, reviewed, "Testing the current model with larger images"), LIVE_CONF)
     n_reviewed = sum(f["file"] in reviewed for f in test)
     note = (f"The labels of {n_reviewed} of these frames were checked and corrected one by one by Claude (an AI) from the pictures; no person has confirmed them. "
             f"Vehicles smaller than {MIN_SIDE:.0f} px at 1920 px width are left out." if n_reviewed else

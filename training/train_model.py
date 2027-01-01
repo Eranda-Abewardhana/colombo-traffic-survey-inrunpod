@@ -152,6 +152,9 @@ def main() -> None:
         done = {"best": str(folder / "weights" / "best.pt"), "epochs": len(history), "batch": batch}
         write_json(folder / "finished.json", done)
     RESULT.mkdir(parents=True, exist_ok=True)
+    previous = ROOT / "previous.pt"
+    if final.is_file() and not previous.is_file() and read_json(RESULT / "model.json", {}).get("run") != run:
+        shutil.copyfile(final, previous)  # the model in use now: the new one is compared with it
     shutil.copyfile(done["best"], final)
     write_json(RESULT / "model.json", {**cfg, "run": run, "classes": CLASSES, "epochs_done": done["epochs"]})
     SAMPLES.mkdir(parents=True, exist_ok=True)

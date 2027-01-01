@@ -27,6 +27,19 @@ KINDS: List[tuple] = [
     ("no vehicle: only people, a shop, a building, a sign or a plant", None),
 ]
 
+# Second question for everything that looks like a car or van. Tall box-shaped cars and crossovers are counted as cars by
+# the surveyors, but the first question has no such answer, so many of them were labelled "Van".
+CAR_KINDS: List[tuple] = [
+    ("low family car: sedan, hatchback or station wagon, like Toyota Corolla, Toyota Prius, Toyota Vitz or Suzuki Alto", "Car"),
+    ("small box-shaped car: tall and narrow, with a short bonnet, like Suzuki Wagon R, Suzuki Spacia, Toyota Roomy, Daihatsu Tanto or Honda N-Box", "Car"),
+    ("crossover car, like Toyota Raize, Toyota C-HR, Honda Vezel, Honda CR-V, Nissan X-Trail, Kia Sportage or MG ZS", "Car"),
+    ("jeep or large 4x4, like Mitsubishi Pajero or Montero, Toyota Prado, Toyota Land Cruiser, Land Rover or Defender", "Van"),
+    ("pickup with a passenger cabin and an open cargo bed, like Toyota Hilux, Mitsubishi L200 or Isuzu D-Max", "Van"),
+    ("small van with a flat front and no bonnet, like Suzuki Every, Daihatsu Hijet or Nissan Clipper", "Van"),
+    ("large van or minivan, like Toyota HiAce, Nissan Caravan, Toyota TownAce, Toyota Noah, Toyota Voxy or Toyota Alphard", "Van"),
+    ("something else, or a vehicle that cannot be seen well", None),
+]
+
 ROOT = Path(os.environ.get("TRAIN_ROOT", "/workspace/training"))
 FRAMES, DETS, LABELS = ROOT / "frames", ROOT / "detections", ROOT / "labels"
 DATASET, RUNS, RESULT = ROOT / "dataset", ROOT / "runs", ROOT / "result"

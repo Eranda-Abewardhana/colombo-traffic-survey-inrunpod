@@ -37,6 +37,49 @@ def test_survey_rules_for_types():
     assert find("Tata Ace") == find("tipper") == {"Freight"}
 
 
+def car_kinds(**p):
+    """Answer of the second question: probability by a word of the kind, the rest goes to "something else"."""
+    out = np.array([next((v for w, v in p.items() if w in text.replace(" ", "")), 0.0) for text, _ in common.CAR_KINDS])
+    out[-1] = 1 - out[:-1].sum()
+    return out
+
+
+def test_box_shaped_cars_and_crossovers_are_cars():
+    label = lambda probs, cls="Van", sources=2: label_frames.car_or_van({"box": [0, 0, 9, 9], "cls": cls, "kind": 3}, probs, sources)["cls"]
+    assert label(car_kinds(WagonR=0.9)) == label(car_kinds(Vezel=0.9)) == "Car"
+    assert label(car_kinds(Pajero=0.9), "Car") == label(car_kinds(Hilux=0.9)) == label(car_kinds(Every=0.9)) == label(car_kinds(HiAce=0.9)) == "Van"
+    assert label(car_kinds(WagonR=0.5, Every=0.5)) == "?" and label(car_kinds(WagonR=0.3)) == "?"
+    assert label(car_kinds(WagonR=0.9), "?") == "Car" and label(car_kinds(WagonR=0.9), "?", 1) == "?"
+
+
+def test_second_look_changes_only_cars_and_vans(tmp_path, monkeypatch):
+    for name in ("FRAMES", "DETS", "LABELS", "RESULT", "SAMPLES"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(label_frames, name, tmp_path / name)
+    monkeypatch.setattr(common, "STATUS", tmp_path)
+    label_frames.cv2.imwrite(str(tmp_path / "FRAMES" / "a.jpg"), np.zeros((400, 600, 3), np.uint8))
+    boxes = [{"box": [10, 10, 210, 210], "cls": c, "p": 0.9, "kind": k} for c, k in (("Van", 3), ("Bus", 4), ("Car", 0), ("?", 6))]
+    common.write_json(tmp_path / "LABELS" / "a.jpg.json", boxes)
+    common.write_json(tmp_path / "DETS" / "a.jpg.json", [{"box": b["box"], "sources": 2} for b in boxes])
+    asked = []
+
+    class Chooser:
+        name = "test"
+
+        def __init__(self, used):
+            assert used is common.CAR_KINDS
+
+        def __call__(self, crops):
+            asked.extend(crops)
+            return np.stack([car_kinds(WagonR=0.95)] * len(crops))
+
+    monkeypatch.setattr(label_frames, "TypeChooser", Chooser)
+    for _ in range(2):  # the second run has nothing left to ask
+        label_frames.refine([{"file": "a.jpg", "split": "train"}], 8)
+    assert [b["cls"] for b in common.read_json(tmp_path / "LABELS" / "a.jpg.json")] == ["Car", "Bus", "Car", "?"]
+    assert len(asked) == 2 and (tmp_path / "SAMPLES" / "check_Van_to_Car.jpg").is_file()
+
+
 def test_plan_keeps_whole_videos_apart():
     plan = extract_frames.plan_videos(16)
     assert len({v["name"] for v in plan}) == len(plan) > 150

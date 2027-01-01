@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List
 import cv2
 import numpy as np
 
-from .common import CLASSES, DETS, FRAMES, KINDS, LABELS, RESULT, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
+from .common import CAR_KINDS, CLASSES, DETS, FRAMES, KINDS, LABELS, RESULT, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
 
 PROMPTS = [("car", "Car"), ("van", "Van"), ("pickup truck", "Van"), ("suv", "Car"), ("bus", "Bus"), ("truck", "Freight"),
            ("motorcycle", "Motorbike"), ("auto rickshaw", "Three-wheel"), ("bicycle", None)]
@@ -215,7 +215,7 @@ def crop_square(image: np.ndarray, box: List[float]) -> np.ndarray:
 class TypeChooser:
     """Asks a vision-language model one multiple-choice question per vehicle and reads the probability of each answer."""
 
-    def __init__(self) -> None:
+    def __init__(self, kinds: List[tuple] = KINDS) -> None:
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -225,10 +225,10 @@ class TypeChooser:
         self.name = "Qwen/Qwen3-VL-8B-Instruct" if memory > 20 and disk > 25 else "Qwen/Qwen3-VL-4B-Instruct"
         self.model = AutoModelForImageTextToText.from_pretrained(self.name, dtype=torch.bfloat16).eval().to("cuda" if gpu else "cpu")
         self.proc = AutoProcessor.from_pretrained(self.name)
-        letters = [chr(65 + k) for k in range(len(KINDS))]
+        letters = [chr(65 + k) for k in range(len(kinds))]
         question = (
             "This is a street camera picture from Colombo, Sri Lanka. What is the main object in the centre of the picture?\n"
-            + "\n".join(f"{a}. {text}" for a, (text, _) in zip(letters, KINDS))
+            + "\n".join(f"{a}. {text}" for a, (text, _) in zip(letters, kinds))
             + "\nAnswer with the letter only."
         )
         chat = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": question}]}]
@@ -261,6 +261,75 @@ def draw_labels(image: np.ndarray, boxes: List[Dict[str, Any]], width: int = 128
     return image
 
 
+def car_or_van(obj: Dict[str, Any], probs: np.ndarray, sources: int = 2) -> Dict[str, Any]:
+    """Label of a car or van after the second question. Doubtful ones become "?", clear ones that were doubtful are used."""
+    p = {c: float(sum(q for q, (_, cls) in zip(probs, CAR_KINDS) if cls == c)) for c in ("Car", "Van", None)}
+    share = p["Van"] / max(p["Car"] + p["Van"], 1e-9)
+    was = obj.get("was", obj["cls"])
+    if p[None] > (0.5 if was != "?" else 0.2) or 0.3 < share < 0.7 or (was == "?" and sources < 2):
+        cls = "?"
+    else:
+        cls = "Van" if share >= 0.7 else "Car"
+    return {**obj, "cls": cls, "was": was, "van": round(share, 3), "car_kind": int(np.argmax(probs))}
+
+
+def asks_again(obj: Dict[str, Any]) -> bool:
+    cls = obj.get("was", obj["cls"])
+    return cls in ("Car", "Van") or (cls == "?" and obj["kind"] in (0, 1, 2, 3))
+
+
+def sheet(name: str, tiles: List[tuple], side: int = 150, columns: int = 12, most: int = 180) -> None:
+    """Small pictures side by side, to check the labels by eye. tiles: (picture, text)."""
+    step = max(1, len(tiles) // most)
+    cells = []
+    for crop, text in tiles[::step][:most]:
+        cell = cv2.resize(crop, (side, side), interpolation=cv2.INTER_AREA)
+        cv2.putText(cell, text, (3, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(cell, text, (3, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 255), 1, cv2.LINE_AA)
+        cells.append(cell)
+    if cells:
+        cells += [np.zeros_like(cells[0])] * (-len(cells) % columns)
+        rows = [np.hstack(cells[k : k + columns]) for k in range(0, len(cells), columns)]
+        cv2.imwrite(str(SAMPLES / f"{name}.jpg"), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 80])
+
+
+def refine(frames: List[Dict[str, Any]], batch: int) -> None:
+    """Cars and vans are looked at a second time, with the kinds that the surveyors keep apart."""
+    todo = []
+    for f in frames:
+        labels = read_json(LABELS / f"{f['file']}.json")
+        if any(asks_again(b) and "car_kind" not in b for b in labels):
+            todo.append((f, labels))
+    if not todo:
+        return
+    total = sum(asks_again(b) for _, labels in todo for b in labels)
+    prog = Progress("classify", total, note="Cars and vans: loading the vision-language model")
+    choose, batches, done = TypeChooser(CAR_KINDS), Batches(batch), 0
+    log(f"Cars or vans? Asking {choose.name} again about {total} vehicles")
+    tiles: Dict[str, List[tuple]] = {}
+    moved: Counter = Counter()
+    for n, (f, labels) in enumerate(todo):
+        image, objects = cv2.imread(str(FRAMES / f["file"])), read_json(DETS / f"{f['file']}.json")
+        which = [k for k, b in enumerate(labels) if asks_again(b)]
+        crops = [crop_square(image, labels[k]["box"]) for k in which]
+        for k, crop, probs in zip(which, crops, batches.run(lambda part: list(choose(part)), crops)):
+            new = labels[k] = car_or_van(labels[k], probs, objects[k]["sources"])
+            moved[f"{new['was']} -> {new['cls']}"] += 1
+            x1, y1, x2, y2 = new["box"]
+            group = "check_test" if f["split"] == "test" else f"check_{new['was']}_to_{new['cls']}".replace("?", "doubtful")
+            if np.sqrt((x2 - x1) * (y2 - y1)) >= (40 if f["split"] == "test" else 90):
+                tiles.setdefault(group, []).append((crop, f"{n} {k} {new['cls']} {new['car_kind']} {new['van']:.2f}"))
+        write_json(LABELS / f"{f['file']}.json", labels)
+        done += len(which)
+        prog.update(done, note="Cars and vans are checked a second time")
+        if n % 200 == 0:
+            log(f"  {n + 1}/{len(todo)} frames, {dict(moved)}")
+    log(f"Cars and vans checked: {dict(moved)}")
+    for name, group in tiles.items():
+        sheet(name, group, most=400 if name == "check_test" else 180)
+    write_json(RESULT / "labels_moved.json", dict(moved))
+
+
 def classify(batch: int = 24) -> None:
     LABELS.mkdir(parents=True, exist_ok=True)
     SAMPLES.mkdir(parents=True, exist_ok=True)
@@ -288,6 +357,8 @@ def classify(batch: int = 24) -> None:
             if n % 100 == 0:
                 log(f"  {n + 1}/{len(todo)} frames, {dict(counts)}")
             prog.update(done, note="A vision-language model chooses the type of each vehicle")
+        del choose, batches
+    refine(frames, batch)
     summary = {s: Counter() for s in ("train", "val", "test")}
     for f in frames:
         summary[f["split"]].update(b["cls"] for b in read_json(LABELS / f"{f['file']}.json") if b["cls"])
