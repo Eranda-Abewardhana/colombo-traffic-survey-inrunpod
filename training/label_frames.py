@@ -132,7 +132,7 @@ def detect(batch: int = 4) -> None:
             if k % (batch * 50) == 0:
                 log(f"  {k + len(part)}/{len(todo)} frames")
     n = sum(len(read_json(DETS / f"{f}.json")) for f in frames)
-    prog.finish(done=len(frames), note=f"{n} possible vehicles found")
+    prog.finish(done=len(frames), objects=n, note=f"{n} possible vehicles found")
     log(f"Possible vehicles: {n}")
 
 

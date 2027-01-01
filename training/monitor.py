@@ -38,9 +38,9 @@ def watch_gpu() -> None:
 def guess_seconds(key: str, stages: Dict[str, Dict[str, Any]], config: Dict[str, Any]) -> float:
     start, each, items = GUESS[key]
     if key in ("detect", "classify"):
-        items = (stages.get("frames") or {}).get("total") or items
+        items = (stages.get("frames") or {}).get("total") or 2400
         if key == "classify":
-            items *= 12
+            items = (stages.get("detect") or {}).get("objects") or items * 12
     elif key == "train":
         items = config.get("epochs") or items
     return start + each * items

@@ -83,7 +83,8 @@ def save_frames(source: str, video: Dict[str, Any], todo: List[int]) -> List[int
     return failed
 
 
-_download_slots = threading.Semaphore(2)
+_download_slots = threading.Semaphore(4)
+_streaming = {"failed": 0, "worked": 0}  # from some data centres Google Drive only allows downloads
 
 
 def save_frames_after_download(video: Dict[str, Any], todo: List[int]) -> List[int]:
@@ -110,7 +111,10 @@ def one_video(video: Dict[str, Any]) -> int:
     if todo:
         file_id = video["url"].split("/d/")[1].split("/")[0]
         link = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
-        left = save_frames(link, video, todo)
+        left = todo
+        if _streaming["worked"] or _streaming["failed"] < 8:
+            left = save_frames(link, video, todo)
+            _streaming["failed" if left == todo else "worked"] += 1
         if left:
             save_frames_after_download(video, left)
     return len(video["at"]) - len(missing())
@@ -118,6 +122,7 @@ def one_video(video: Dict[str, Any]) -> int:
 
 def main() -> None:
     FRAMES.mkdir(parents=True, exist_ok=True)
+    os.environ.pop("GDRIVE_COOKIES_B64", None)  # rclone is used for the downloads
     plan = plan_videos(config()["frames_per_video"])
     total = sum(len(v["at"]) for v in plan)
     splits = Counter(v["split"] for v in plan)

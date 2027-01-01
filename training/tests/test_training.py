@@ -191,7 +191,8 @@ def get(url):
 def test_page_shows_the_time_left(site):
     root, base = site
     assert b"Vehicle model training" in get(base + "/")
-    assert json.loads(get(base + "/api/status"))["run"]["state"] == "installing"
+    first = json.loads(get(base + "/api/status"))
+    assert first["run"]["state"] == "installing" and 3600 < first["left_s"] < 4 * 3600
     common.write_json(root / "run.json", {"state": "running", "config": {"epochs": 10}})
     p = common.Progress("frames", 100)
     p.finish(done=100)
