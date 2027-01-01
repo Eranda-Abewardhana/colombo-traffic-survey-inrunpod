@@ -322,13 +322,10 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 paced = st.state == "running" and bool(st.speed)
                 if feed.on_screen:
                     st.seen_at = time.time()
-                frame = None
-                if feed.may_send(paced):
-                    if cursor_ver >= 0 and st.frame_ver < cursor_ver:
-                        cursor_ver = -1
-                    frame = await asyncio.to_thread(st.wait_for_frame, cursor_ver, paced and cursor_ver >= 0, 0.5)
-                else:
-                    await asyncio.sleep(0.03 if feed.on_screen else 0.25)
+                if cursor_ver >= 0 and st.frame_ver < cursor_ver:
+                    cursor_ver = -1
+                # Never wait in a helper thread: with all cards open, the idle ones would keep the threads from the playing ones
+                frame = st.next_frame(cursor_ver, paced and cursor_ver >= 0) if feed.may_send(paced) else None
                 if frame is not None:
                     cursor_ver, quiet_since = frame[0], time.time()
                     size = feed.sending(cursor_ver)
@@ -355,6 +352,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     }
                     hdr_b = json.dumps(hdr).encode("utf-8")
                     await websocket.send_bytes(struct.pack(">I", len(hdr_b)) + hdr_b)
+                else:
+                    await asyncio.sleep(0.25 if not feed.on_screen else 0.015 if st.state == "running" else 0.1)
         except WebSocketDisconnect:
             pass
         except Exception:

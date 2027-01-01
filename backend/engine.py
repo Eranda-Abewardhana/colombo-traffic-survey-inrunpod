@@ -1412,7 +1412,6 @@ class Stream:
         # Zero-delay synchronized packet lock & condition for WebSocket live player
         self._source_lock = threading.Lock()
         self._pkt_lock = threading.Lock()
-        self._pkt_cond = threading.Condition(self._pkt_lock)
         self._published: Deque[Tuple[int, bytes, np.ndarray]] = deque(maxlen=60)  # (version, header, picture) of the last frames
         self._encoded: Dict[Tuple[int, int, int], bytes] = {}
         self.last_crossing_event: Optional[Dict[str, Any]] = None
@@ -1901,19 +1900,18 @@ class Stream:
         }
         hdr_bytes = json.dumps(header).encode("utf-8")
         small = shrink(canvas, self.settings.live_width)
-        with self._pkt_cond:
+        with self._pkt_lock:
             self._published.append((self.frame_ver, hdr_bytes, small))
             while not self.speed and len(self._published) > 2:  # only a chosen speed is played picture by picture
                 self._published.popleft()
-            self._pkt_cond.notify_all()
 
-    def wait_for_frame(self, since_ver: int, in_order: bool, timeout: float = 1.0) -> Optional[Tuple[int, bytes, np.ndarray]]:
-        """The next frame after `since_ver` (in_order: none is left out while it is still kept), or the newest one."""
-        with self._pkt_cond:
-            if not self._published or self._published[-1][0] <= since_ver:
-                self._pkt_cond.wait(timeout=timeout)
+    def next_frame(self, since_ver: int, in_order: bool) -> Optional[Tuple[int, bytes, np.ndarray]]:
+        """The next frame after `since_ver` (in_order: none is left out while it is still kept), or the newest one. Does not wait."""
+        if self.frame_ver <= since_ver:
+            return None
+        with self._pkt_lock:
             newer = [f for f in self._published if f[0] > since_ver]
-            return (newer[0] if in_order else newer[-1]) if newer else None
+        return (newer[0] if in_order else newer[-1]) if newer else None
 
     def ws_packet(self, frame: Tuple[int, bytes, np.ndarray], width: int, quality: int) -> bytes:
         """Header and JPEG in one message. Viewers with the same size share the JPEG."""

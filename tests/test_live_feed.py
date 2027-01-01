@@ -1,9 +1,12 @@
 """Live pictures: even at a chosen speed, never more than the connection of the viewer carries."""
 
+import asyncio
 import io
+import json
 import queue
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
@@ -91,6 +94,7 @@ pytest.importorskip("gdown")
 
 from collections import deque  # noqa: E402
 
+from backend.config import Settings  # noqa: E402
 from backend.engine import BATCH, Stream  # noqa: E402
 
 
@@ -104,7 +108,7 @@ def stream(speed, queued=BATCH):
     s.frames = queue.Queue()
     for n in range(queued):
         s.frames.put((n, None))
-    s._pkt_cond = threading.Condition(threading.Lock())
+    s._pkt_lock, s.frame_ver, s.seen_at = threading.Lock(), 0, 0.0
     s._published, s._encoded = deque(maxlen=40), {}
     return s
 
@@ -191,9 +195,57 @@ def test_pictures_come_in_order_at_a_chosen_speed_and_newest_first_otherwise():
     s = stream(1.0)
     for v in range(5, 10):
         s._published.append((v, b"{}", np.zeros((54, 96, 3), np.uint8)))
-    assert s.wait_for_frame(5, True, 0.01)[0] == 6
-    assert s.wait_for_frame(5, False, 0.01)[0] == 9
-    assert s.wait_for_frame(9, True, 0.01) is None
+        s.frame_ver = v
+    assert s.next_frame(5, True)[0] == 6
+    assert s.next_frame(5, False)[0] == 9
+    assert s.next_frame(9, True) is None
+
+
+class Page:
+    """One card of an open page. Confirms every picture, like the real one."""
+
+    def __init__(self):
+        self.pictures, self.to_confirm = 0, asyncio.Queue()
+
+    async def accept(self):
+        pass
+
+    async def receive_text(self):
+        return json.dumps({"action": "ack", "ver": await self.to_confirm.get()})
+
+    async def send_bytes(self, packet):
+        n = int.from_bytes(packet[:4], "big")
+        if len(packet) > 4 + n:
+            self.pictures += 1
+            self.to_confirm.put_nowait(json.loads(packet[4:4 + n])["ver"])
+
+
+def test_many_idle_cards_do_not_slow_down_the_playing_one():
+    from backend.server import create_app
+
+    def card(no, state):
+        s = stream(1.0)
+        s.state, s.job = state, {"no": no}
+        s.public_snapshot = lambda: dict.fromkeys(("state", "speed", "rate", "pct", "clock", "count_mode", "counts_in", "counts_out", "recent_event"))
+        return s
+
+    cards = [card(1, "running")] + [card(n, "paused") for n in range(2, 42)]
+    app = create_app(SimpleNamespace(streams=cards, settings=Settings(), control_q=queue.Queue()))
+    view = next(r.endpoint for r in app.routes if r.path == "/api/ws/video/{no}")
+
+    async def watch_all():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(4))
+        pages = [Page() for _ in cards]
+        tasks = [asyncio.create_task(view(page, c.job["no"])) for page, c in zip(pages, cards)]
+        for v in range(1, 41):  # 20 pictures per second
+            cards[0]._published.append((v, json.dumps({"ver": v}).encode(), np.zeros((54, 96, 3), np.uint8)))
+            cards[0].frame_ver = v
+            await asyncio.sleep(0.05)
+        for t in tasks:
+            t.cancel()
+        return pages[0].pictures
+
+    assert asyncio.run(watch_all()) >= 30
 
 
 def test_viewers_with_the_same_size_share_one_jpeg():
