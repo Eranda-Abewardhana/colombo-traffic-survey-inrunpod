@@ -40,9 +40,11 @@ interface GroupDef {
 }
 
 const isS4S5 = (v: DefaultVideoPreset) => v.dataset === "s4_s5";
+const isJ2 = (v: DefaultVideoPreset) => v.dataset === "j2";
+const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJ2(v);
 
 const isDay4 = (v: DefaultVideoPreset) =>
-  !isS4S5(v) && (v.dataset === "day4" || v.date === "2026-12-19");
+  !isFolderSet(v) && (v.dataset === "day4" || v.date === "2026-12-19");
 
 const VIDEO_GROUPS: GroupDef[] = [
   {
@@ -62,6 +64,12 @@ const VIDEO_GROUPS: GroupDef[] = [
     label: "S4 Folder · C25 (12)",
     sublabel: "Direction 1 & 2 · Lens 2",
     match: (v) => isS4S5(v) && v.camera_id === "C25",
+  },
+  {
+    id: "J2",
+    label: "J2 Junction · 4 cameras",
+    sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M9",
+    match: (v) => isJ2(v),
   },
   {
     id: "DAY4_RTX4090",
@@ -121,43 +129,43 @@ const VIDEO_GROUPS: GroupDef[] = [
     id: "ALL",
     label: "Day 1–3 · All 78",
     sublabel: "C5–C11 / S6 Cordon Dataset",
-    match: (v) => !isDay4(v) && !isS4S5(v),
+    match: (v) => !isDay4(v) && !isFolderSet(v),
   },
   {
     id: "C5_C1",
     label: "C5 · C1",
     sublabel: "Lens 1 · Dec 17 · 4-WAY O–D (In/Out/Int/Ext)",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C1",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C1",
   },
   {
     id: "C5_C11",
     label: "C5 · C11",
     sublabel: "Lens 1 · Dec 17 · BOTH",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C11",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C11",
   },
   {
     id: "C7_C18",
     label: "C7 · C18",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Inbound/Internal)",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C18",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C18",
   },
   {
     id: "C9_C36",
     label: "C9/S6 · C36",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C36",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C36",
   },
   {
     id: "C11_C2_1212",
     label: "C11 · C2 (Dec 12)",
     sublabel: "Lens 2 · Dec 12 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C2" && v.date === "2026-12-12",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C2" && v.date === "2026-12-12",
   },
   {
     id: "C11_C2_1217",
     label: "C11 · C2 (Dec 17)",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C2" && v.date === "2026-12-17",
+    match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C2" && v.date === "2026-12-17",
   },
 ];
 
@@ -192,8 +200,10 @@ export default function SurveyPresetsPanel({
   onToast,
 }: SurveyPresetsPanelProps) {
   const defaultTabForDataset = (ds?: string) =>
-    ds === "s4_s5"
+    ds === "s4_s5" || ds === "s4_s5_j2"
       ? "S4_S5_ALL"
+      : ds === "j2"
+      ? "J2"
       : ds === "s5"
       ? "S5_C20"
       : ds === "s4"
@@ -212,8 +222,10 @@ export default function SurveyPresetsPanel({
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedPlace, setExpandedPlace] = useState<string | null>(
-    presets?.active_dataset === "s4_s5" || presets?.active_dataset === "s5"
+    ["s4_s5", "s5", "s4_s5_j2"].includes(presets?.active_dataset ?? "")
       ? "S5"
+      : presets?.active_dataset === "j2"
+      ? "J2"
       : presets?.active_dataset === "s4"
       ? "S4"
       : "C5"
@@ -224,8 +236,10 @@ export default function SurveyPresetsPanel({
     if (want !== "C5_C1") {
       setActiveGroup(want);
     }
-    if (ds === "s4_s5" || ds === "s5") {
+    if (ds === "s4_s5" || ds === "s5" || ds === "s4_s5_j2") {
       setExpandedPlace("S5");
+    } else if (ds === "j2") {
+      setExpandedPlace("J2");
     } else if (ds === "s4") {
       setExpandedPlace("S4");
     }
@@ -253,10 +267,7 @@ export default function SurveyPresetsPanel({
   const isVideoLoaded = (v: DefaultVideoPreset) =>
     loadedSet.has(v.name.toLowerCase()) || loadedSet.has(v.url.trim());
 
-  const isIsolatedS4S5 =
-    presets.active_dataset === "s4_s5" ||
-    presets.active_dataset === "s4" ||
-    presets.active_dataset === "s5";
+  const isFolderDataset = ["s4_s5", "s4", "s5", "j2", "s4_s5_j2"].includes(presets.active_dataset ?? "");
   const availableGroups = VIDEO_GROUPS.filter((g) => presets.videos.some(g.match));
   const groupsToRender = availableGroups.length > 0 ? availableGroups : VIDEO_GROUPS;
   const currentGroupDef =
@@ -371,17 +382,18 @@ export default function SurveyPresetsPanel({
           </span>
           <div>
             <h2 className="text-sm font-black uppercase tracking-wide">
-              {isIsolatedS4S5
-                ? `Colombo Survey Presets — Isolated S4 & S5 Screenline Folders (${presets.videos.length} Videos)`
+              {isFolderDataset
+                ? `Colombo Survey Presets — ${presets.places.map((p) => p.place_code).join(", ")} Folders (${presets.videos.length} Videos)`
                 : `Colombo Survey Presets — All ${presets.videos.length} Videos (C5–C11 / S6)`}
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              {isIsolatedS4S5 ? (
+              {isFolderDataset ? (
                 <>
-                  Isolated RunPod dataset for <b style={{ color: "var(--ui-accent)" }}>S5 (C20_Lens1)</b> &amp;{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> Google Drive folders, with one{" "}
+                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>S5 (C20_Lens1)</b> &amp;{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> have one{" "}
                   <b style={{ color: "var(--ui-text)" }}>inbound</b> and one{" "}
-                  <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.
+                  <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>J2</b> is counted by arm gates in four camera views, movements M1 to M9.
                 </>
               ) : (
                 <>

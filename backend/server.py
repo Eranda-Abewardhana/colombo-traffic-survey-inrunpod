@@ -27,6 +27,7 @@ from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
 from .corridor import build_sheets
 from .downloader import free_disk_gb
 from .engine import PipelineHub, query_gpu_stats
+from .junction import build_junctions
 from .live_feed import ViewerFeed
 from .log_manager import LOG
 from .survey_presets import (
@@ -790,6 +791,28 @@ def create_app(hub: PipelineHub) -> FastAPI:
                         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
                     )
         raise HTTPException(status_code=404, detail="No corridor sheet with this name")
+
+    # ==================== Junction Movements (THRIVE data entry layout) ====================
+
+    @app.get("/api/junctions")
+    def api_junctions() -> Dict[str, Any]:
+        junctions = build_junctions(hub.streams)
+        for junction in junctions:
+            for sheet in junction["sheets"]:
+                del sheet["text"]
+        return {"junctions": junctions}
+
+    @app.get("/api/junctions/{filename}")
+    def api_junction_csv(filename: str) -> Response:
+        for junction in build_junctions(hub.streams):
+            for sheet in junction["sheets"]:
+                if sheet["name"] == filename:
+                    return Response(
+                        content=sheet["text"],
+                        media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+                    )
+        raise HTTPException(status_code=404, detail="No junction sheet with this name")
 
     @app.get("/api/download_all.zip")
     def api_zip(

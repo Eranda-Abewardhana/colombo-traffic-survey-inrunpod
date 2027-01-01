@@ -65,26 +65,25 @@ def day_type(day: str) -> str:
     return "Weekend" if Date.fromisoformat(day).weekday() >= 5 else "Weekday"
 
 
+def run_of(s: Any, rows: List[Dict[str, Any]]) -> Optional[Run]:
+    """The counts of one card of the workspace, or None when its file name does not tell the date and the hour."""
+    job = s.job
+    start = re.match(r"(\d\d):(\d\d)", str(job.get("start_time") or ""))
+    if not (job.get("date") and start):
+        return None
+    length = float(job.get("minutes") or 60.0) * 60
+    finished = s.state == "done"
+    seen = length if finished else max(0.0, (s.done + 1) / max(s.fps, 1e-6)) if rows else 0.0
+    return Run(
+        int(job["no"]), str(job.get("place_code") or "").strip().upper(), str(job["date"]),
+        int(start[1]) * 3600 + int(start[2]) * 60, int(job.get("named_minutes") or 60) * 60, length, seen, finished,
+        s.count_mode, s.counting_version, s.state, list(rows),
+    )
+
+
 def runs_of(streams: Iterable[Any]) -> List[Run]:
     """The corridor videos among the cards of the workspace."""
-    out = []
-    for s in list(streams):
-        job = s.job
-        code = str(job.get("place_code") or "").strip().upper()
-        start = re.match(r"(\d\d):(\d\d)", str(job.get("start_time") or ""))
-        if not (is_corridor(code) and job.get("date") and start):
-            continue
-        length = float(job.get("minutes") or 60.0) * 60
-        finished = s.state == "done"
-        seen = length if finished else max(0.0, (s.done + 1) / max(s.fps, 1e-6)) if s.rows else 0.0
-        out.append(
-            Run(
-                int(job["no"]), code, str(job["date"]), int(start[1]) * 3600 + int(start[2]) * 60,
-                int(job.get("named_minutes") or 60) * 60, length, seen, finished, s.count_mode, s.counting_version,
-                s.state, list(s.rows),
-            )
-        )
-    return out
+    return [run for s in list(streams) if is_corridor(s.job.get("place_code")) and (run := run_of(s, s.rows))]
 
 
 def best_runs(runs: Iterable[Run]) -> List[Run]:
@@ -101,26 +100,38 @@ def best_runs(runs: Iterable[Run]) -> List[Run]:
     return [best[k] for k in sorted(best)]
 
 
+def counted_quarters(run: Run) -> List[int]:
+    """The quarters of an hour (0 = 07:00) that this video has counted to the end."""
+    ends = run.clock_s(run.seen_s) if run.finished else run.clock_s(run.seen_s) - SETTLED_S
+    starts = {k: DAY_START_S + k * STEP_S for k in range(BINS)}
+    return [
+        k for k, a in starts.items()
+        if run.start_s <= a < run.start_s + run.span_s and ((run.finished and ends > a) or ends >= a + STEP_S)
+    ]
+
+
+def quarter_of(run: Run, t: float) -> Optional[int]:
+    """The quarter of an hour of a vehicle counted at second `t` of the video."""
+    at = run.clock_s(t)
+    if run.finished:
+        at = min(at, run.start_s + run.span_s - 1)
+    k = int((at - DAY_START_S) // STEP_S)
+    return k if at >= run.start_s and 0 <= k < BINS else None
+
+
 def sheet_cells(runs: Iterable[Run]) -> Dict[str, Cells]:
     """Direction ("in" / "out") -> counts per quarter of an hour from 07:00 to 19:00."""
     cells: Dict[str, Cells] = {"in": [None] * BINS, "out": [None] * BINS}
     names = [category for _, category in SHEET_COLUMNS]
     for run in runs:
         ways = {"both": ("in", "out"), "inbound": ("in",), "outbound": ("out",)}[run.mode]
-        ends = run.clock_s(run.seen_s) if run.finished else run.clock_s(run.seen_s) - SETTLED_S
-        for k in range(BINS):
-            a = DAY_START_S + k * STEP_S
-            inside = run.start_s <= a < run.start_s + run.span_s
-            if inside and ((run.finished and ends > a) or ends >= a + STEP_S):
-                for way in ways:
-                    cells[way][k] = [0] * len(names)
+        for k in counted_quarters(run):
+            for way in ways:
+                cells[way][k] = [0] * len(names)
         for row in run.rows:
-            at = run.clock_s(float(row["time_s"]))
-            if run.finished:
-                at = min(at, run.start_s + run.span_s - 1)
-            k = int((at - DAY_START_S) // STEP_S)
+            k = quarter_of(run, float(row["time_s"]))
             way, category = row.get("dir_key"), row.get("category")
-            if at < run.start_s or not 0 <= k < BINS or way not in ways or category not in names:
+            if k is None or way not in ways or category not in names:
                 continue
             if (found := cells[way][k]) is not None:
                 found[names.index(category)] += 1

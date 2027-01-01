@@ -5,6 +5,7 @@ import {
   CountMode,
   GatesInfo,
   HistoryRecord,
+  Junction,
   LineInfo,
   LogsResponse,
   OdCounts,
@@ -341,6 +342,12 @@ export async function fetchCorridorSheets(backendUrl: string): Promise<CorridorS
   const res = await fetch(`${resolveApiBase(backendUrl)}/api/corridor`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Corridor sheets HTTP ${res.status}`);
   return (await res.json()).sheets;
+}
+
+export async function fetchJunctions(backendUrl: string): Promise<Junction[]> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/junctions`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Junction movements HTTP ${res.status}`);
+  return (await res.json()).junctions;
 }
 
 export async function fetchHistoryDetail(

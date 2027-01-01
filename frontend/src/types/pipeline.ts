@@ -181,6 +181,33 @@ export interface CorridorSheet {
   files: { direction: 1 | 2; label: string; name: string; total: number }[];
 }
 
+export interface JunctionSheet {
+  day_type: "Weekday" | "Weekend";
+  date: string; // empty when there is no video of this kind of day yet
+  weekday: string;
+  name: string;
+  bins: number;
+  bins_counted: number;
+  movements: {
+    id: string;
+    origin: string;
+    dest: string;
+    counts: Record<string, number>;
+    total: number;
+    bins_counted: number;
+    views: number[];
+    overlap: { views: [number, number]; totals: [number, number]; bins: number } | null;
+  }[];
+  views: { view: number; camera: string; movements: string[]; hours: CorridorSheet["hours"] }[];
+}
+
+export interface Junction {
+  place_code: string;
+  name: string;
+  arms: Record<string, string>;
+  sheets: JunctionSheet[];
+}
+
 export interface LineInfo {
   line: [number, number][];
   lines?: TwoLines | null;

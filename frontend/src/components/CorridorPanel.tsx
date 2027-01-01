@@ -79,7 +79,6 @@ export default function CorridorPanel({ config }: { config: UICustomizationConfi
                 <a
                   key={f.name}
                   href={buildMediaUrl(config.backendUrl, `/api/corridor/${encodeURIComponent(f.name)}`)}
-                  download={f.name}
                   className={link}
                   style={{ backgroundColor: "var(--ui-surface-alt)", ...border }}
                 >

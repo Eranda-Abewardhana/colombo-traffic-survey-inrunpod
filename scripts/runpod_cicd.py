@@ -1428,7 +1428,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
 
             # 1c. Sync SURVEY_DATASET / GPU shard (e.g. 'day4_rtx4090' = 40 videos, 'day4_a40' = 31 videos) additively!
             survey_ds = os.environ.get("SURVEY_DATASET", "").strip().lower()
-            if survey_ds in ("day4", "day4_a40", "day4_rtx4090", "day1_3", "s4_s5", "s4", "s5"):
+            if survey_ds in ("day4", "day4_a40", "day4_rtx4090", "day1_3", "s4_s5", "s4", "s5", "j2", "s4_s5_j2"):
                 auto_st = os.environ.get("AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
                 try:
                     sr = requests.post(

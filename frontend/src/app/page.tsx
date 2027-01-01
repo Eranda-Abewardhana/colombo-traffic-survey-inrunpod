@@ -7,6 +7,7 @@ import CorridorPanel from "@/components/CorridorPanel";
 import CustomizationDrawer from "@/components/CustomizationDrawer";
 import FleetSummaryCards from "@/components/FleetSummaryCards";
 import HistoryPanel from "@/components/HistoryPanel";
+import JunctionPanel from "@/components/JunctionPanel";
 import LineEditorModal from "@/components/LineEditorModal";
 import LiveProcessLogPanel from "@/components/LiveProcessLogPanel";
 import SurveyPresetsPanel from "@/components/SurveyPresetsPanel";
@@ -308,6 +309,9 @@ export default function DashboardPage() {
 
             {/* 15-minute corridor counts in the data entry layout */}
             <CorridorPanel config={config} />
+
+            {/* Turning movements of a junction, put together from its camera views */}
+            <JunctionPanel config={config} />
 
             {/* Frontend Video URL Ingestion & Direction Selector */}
             <AddVideoUrlPanel

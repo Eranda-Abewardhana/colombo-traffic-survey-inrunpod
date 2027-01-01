@@ -1,4 +1,4 @@
-name: Deploy & Run S4 & S5 Folders on RunPod GPU (underground_rose_chimpanzee)
+name: Deploy & Run S4, S5 & J2 Folders on RunPod GPU (underground_rose_chimpanzee)
 
 on:
   workflow_dispatch:
@@ -17,16 +17,18 @@ on:
         required: false
         default: "wz8nwzmdjq11ah"
       dataset_shard:
-        description: "Isolated Google Drive folder dataset to sync ('s4_s5' = both S5 & S4 folders, 's5' = S5 folder only, 's4' = S4 folder only)"
+        description: "Google Drive folders to sync ('s4_s5_j2' = S5, S4 & the four camera folders of junction J2, 's4_s5', 's5', 's4', 'j2')"
         required: false
         type: choice
         options:
+          - s4_s5_j2
           - s4_s5
           - s5
           - s4
-        default: s4_s5
+          - j2
+        default: s4_s5_j2
       auto_start:
-        description: "Automatically load & start queueing all videos from the S5 & S4 Google Drive folders"
+        description: "Automatically load & start queueing all videos from these Google Drive folders"
         required: false
         type: boolean
         default: true
@@ -144,14 +146,15 @@ jobs:
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
 
-          # Isolated Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders
-          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5' }}
+          # Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders, then junction J2
+          # (four camera folders, see JUNCTION_VIEWS in backend/survey_presets.py)
+          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5_j2' }}
           AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
           VIDEO_LINKS: ""
 
           # Model & Drive credentials from GitHub Secrets
           # The 6-class YOLO26m trained on the survey videos. It was trained at 960 px and needs these settings.
-          MODEL_LINK: ${{ secrets.S4_S5_MODEL_LINK || 'https://vry4ei10i7czxc-8000.proxy.runpod.net/files/model.pt?v=a5fa7ca | https://drive.google.com/file/d/1Hmfoq_Vqg6Es8Ywr7SrYpsvI3sYSiR-L/view' }}
+          MODEL_LINK: ${{ secrets.S4_S5_MODEL_LINK || 'https://drive.google.com/file/d/1FzDMJdMAh9MMq9S7Zu_i0lg3WXfea__D/view' }}
           IMG_SIZE: "960"
           CONF_THRES: "0.4"
           DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'down' }}
@@ -166,8 +169,8 @@ jobs:
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
           INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
           VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || 'false' }}
-          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline (underground_rose_chimpanzee)"
-          UI_SUBTITLE: "S5 (C20_Lens1) & S4 (C25_Lens2) · Saturday 2026-12-19 · inbound + outbound line"
+          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline, J2 Junction (underground_rose_chimpanzee)"
+          UI_SUBTITLE: "S5 & S4 · Saturday 2026-12-19 · inbound + outbound line · J2 · Saturday 2026-12-12 · movements M1 to M9"
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
             echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."

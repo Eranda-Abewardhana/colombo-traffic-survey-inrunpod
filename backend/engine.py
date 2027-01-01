@@ -66,6 +66,7 @@ from .survey_presets import (
     PLACE_BY_CODE,
     PLACE_OD_SPECS,
     classify_od_movement,
+    counted_movements,
     detect_camera_id,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
@@ -1696,10 +1697,10 @@ class Stream:
 
     def _camera_view_key(self) -> str:
         name = str(self.job.get("name") or "")
-        m = re.match(r"^(C\d+_Lens\d+_\d{4}-\d\d-\d\d)", name, flags=re.I)
+        m = re.match(r"^(C(?:amera)?\d+_Lens\d+_\d{4}-\d\d-\d\d)", name, flags=re.I)
         if m:
             return m.group(1).upper()
-        m2 = re.match(r"^(C\d+_Lens\d+)", name, flags=re.I)
+        m2 = re.match(r"^(C(?:amera)?\d+_Lens\d+)", name, flags=re.I)
         return m2.group(1).upper() if m2 else ""
 
     def _clean_thumb_path(self) -> Path:
@@ -2353,6 +2354,10 @@ class Stream:
         dkey = OD_DIR_KEYS.get(trip.direction, trip.direction)
         if trip.movement is None and mode != "both" and dkey != ("in" if mode == "inbound" else "out"):
             return  # this video counts the other direction only
+        if trip.movement:
+            only = counted_movements(str(self.job.get("place_code") or ""), str(self.job.get("name") or ""))
+            if only is not None and trip.movement["id"] not in only:
+                return  # another camera of this junction counts that movement
         frame_idx = self.decode_start_frame + trip.step * self.settings.frame_stride
         t_sec = round(frame_idx / self.fps, 2)
         cat = t.category()

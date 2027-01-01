@@ -308,10 +308,11 @@ def build_deferred_job(v: Dict[str, Any], number: int, settings: Settings) -> Di
             job["minutes"] = float(named_min)
 
     if not job.get("line"):
-        job["needs_auto_line"] = True
+        gated = bool(job.get("gates"))  # arm gates count without a line
+        job["needs_auto_line"] = not gated
         job["line"] = [[0.10, 0.60], [0.90, 0.60]]
         job["inbound"] = "down"
-        job["line_source"] = "queued in rolling cache (auto-detects on download)"
+        job["line_source"] = "arm gates" if gated else "queued in rolling cache (auto-detects on download)"
     return job
 
 

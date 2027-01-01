@@ -6,7 +6,7 @@ import html
 import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 import urllib.request
 
 # Pre-calibrated kerb-to-kerb stop line & 5-Arm O-D Gates on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
@@ -236,6 +236,31 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "A->C": {"id": "M2", "type": "internal"},
         },
     },
+    "J2": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "York Street north (LK006)",
+            "B": "Sir Baron Jayathilake Mw east (LK007)",
+            "C": "York Street south (LK001)",
+            "D": "Sir Baron Jayathilake Mw west (LK005)",
+        },
+        "arm_zones": {"A": "inside", "B": "inside", "C": "inside", "D": "inside"},
+        "entry_only_arms": [],
+        "exit_only_arms": [],
+        # Numbered as in "J2 with Movements.pdf" and the J2_Junction workbooks. D->C and U-turns are not in the survey.
+        "strict_movements": True,
+        "od_movements": {
+            "A->B": {"id": "M1", "type": "internal"},
+            "B->C": {"id": "M2", "type": "internal"},
+            "B->D": {"id": "M3", "type": "internal"},
+            "B->A": {"id": "M4", "type": "internal"},
+            "C->D": {"id": "M5", "type": "internal"},
+            "C->A": {"id": "M6", "type": "internal"},
+            "C->B": {"id": "M7", "type": "internal"},
+            "D->A": {"id": "M8", "type": "internal"},
+            "D->B": {"id": "M9", "type": "internal"},
+        },
+    },
 }
 
 CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
@@ -378,6 +403,149 @@ _C18_DEC19_GATES: List[Dict[str, Any]] = [
     {"arm": "B", "line": [[0.018, 0.555], [0.302, 0.382]], "label": _C11_ARM_LABELS["B"]},
     {"arm": "C", "line": [[0.322, 0.378], [0.785, 0.540]], "label": _C11_ARM_LABELS["C"]},
 ]
+
+# Junctions filmed by several cameras. No camera sees every movement, so each video is counted for the movements listed for
+# its view only. A movement that two views show is taken from the first of its "sources", never added up (see junction.py).
+# The views are numbered as in the survey PDF; "camera" is how the file names start.
+_J2_GATES: Dict[int, List[Dict[str, Any]]] = {
+    view: [{"arm": arm, "line": line, "label": PLACE_OD_SPECS["J2"]["arm_labels"][arm]} for arm, line in gates.items()]
+    for view, gates in {
+        1: {
+            "A": [[0.030, 0.600], [0.030, 0.690]],
+            "B": [[0.270, 0.500], [0.405, 0.450], [0.430, 0.475], [0.540, 0.475], [0.600, 0.410]],
+            "C": [[0.900, 0.440], [0.940, 0.900]],
+            "D": [[0.035, 0.700], [0.045, 0.960], [0.900, 0.960]],
+        },
+        2: {
+            "A": [[0.985, 0.585], [0.600, 0.985]],
+            "B": [[0.125, 0.430], [0.150, 0.500], [0.215, 0.520], [0.235, 0.620]],
+            "C": [[0.200, 0.425], [0.420, 0.425]],
+            "D": [[0.600, 0.400], [0.740, 0.460]],
+        },
+        3: {
+            "A": [[0.000, 0.400], [0.200, 0.450], [0.420, 0.970]],
+            "B": [[0.125, 0.140], [0.125, 0.270]],
+            "C": [[0.150, 0.135], [0.420, 0.120]],
+            "D": [[0.675, 0.130], [0.900, 0.620]],
+        },
+        4: {
+            "A": [[0.045, 0.550], [0.200, 0.970]],
+            "B": [[0.045, 0.280], [0.045, 0.520]],
+            "C": [[0.330, 0.255], [0.800, 0.560]],
+            "D": [[0.250, 0.970], [0.800, 0.800]],
+        },
+    }.items()
+}
+
+JUNCTION_VIEWS: Dict[str, Dict[str, Any]] = {
+    "J2": {
+        "views": [
+            {
+                "view": 1,
+                "camera": "Camera22_Lens1",
+                "folder_id": "1rMo2mhILvUCafN7jGI5dcsD4wIVfZOJH",
+                "movements": ["M2", "M7"],
+                "gates": _J2_GATES[1],
+                "videos": {  # 2026-12-12, hour -> file
+                    7: "17PhOlb6Zv27BZg-VvRUSFMbZOYSI2JxR",
+                    8: "1geOVVVIBUrv2BSv5T2YnER01aZy6jIVA",
+                    9: "1iwEoeUaD_2AciOomo9txpMibf2Ch1DGR",
+                    10: "1uAbpwVqlKSiU9LJ7gBpZ0FLMK1_K7ZmB",
+                    11: "1-fZPRSKuJ7p9y99R9oZ1ISvVd-i09d_v",
+                    12: "1s85KVEv-JrUgjvBo_iebnyK0550ZFDG5",
+                    13: "1Zbk89pIMuegaV9pg2ifHUYq9ns3fLDag",
+                    14: "10q8RZIzhlPyz_FrGq123Q8aOriDp0c_W",
+                    15: "1wA6jqgmy8pXE2ESmC65Xqe2T_iqJoX7Y",
+                    16: "1lmkQuWrVxQss_FqpccjonWVhc6gjy6uv",
+                    17: "13DOrOmr1C2hio3ym7hlAqsZ_FZhPdzgJ",
+                    18: "1g2HuRcOY1yY0mNwAidZ3c1bM_tgFmQ6U",
+                },
+            },
+            {
+                "view": 2,
+                "camera": "Camera2_Lens2",
+                "folder_id": "1_M4ZsYBr59UDxKF8cQSRy4ZnSghhda77",
+                "movements": ["M1"],
+                "gates": _J2_GATES[2],
+                "videos": {  # 2026-12-12, hour -> file
+                    8: "1FPCq7E431ICh4VV51VhoEwo6eDOJhe0z",
+                    9: "1eW-i3xHPjrcunsT8LSa3_9-_a92I_uSn",
+                    10: "1onnxXXI6ASnmJg5re8ukTcA_kIdARPkE",
+                    11: "1YVHg_z0mkeE2ZeBCRjANH1HDTyEqvIjn",
+                    12: "1_-U1uenlL4ji9-k8KZU3ovS5uLjw4M7s",
+                    13: "1kd2XSvgceiTST9UPFFI4WdHnJe6Io0w_",
+                    14: "1KdAhsrVQpFP6726GC95VX8NDUoasr8Q1",
+                    15: "1UjkCRY-R0IYcUghzibHp_pAfVXlPnrtW",
+                    16: "1IGxzHw2mikvXszXSPU3fMD1yJGZQbX57",
+                    17: "1J8mbtVoitzZfoMkWhibj54LXbm-b8xIU",
+                    18: "1YZ28jFC526LNwy4fqauAFYuZiIn-vcQb",
+                },
+            },
+            {
+                "view": 3,
+                "camera": "Camera14_Lens2",
+                "folder_id": "10_6eCc4mfWCVUknMJSGXI3uf6s9Kk2qk",
+                "movements": ["M3", "M4", "M5", "M6", "M7", "M8", "M9"],
+                "gates": _J2_GATES[3],
+                "videos": {  # 2026-12-12, hour -> file
+                    7: "1VwPoVtlsAYlm8p55ntaE9PyCcwAyPwHt",
+                    8: "1YL1OLQJuF-3k1DEOTR5PxYpgtnxq4QVa",
+                    9: "1yEJFoM8wjY2Dx9jBUvoezciHu1p-MtOR",
+                    10: "1WU8vXknOxqPFSScSmaWnylNiMIMmyTfi",
+                    11: "1SF4mCw0yhCIC_Ye7BPZNl9FUN7dWWIKk",
+                    12: "1uW2Oc3KBgUYcwxBag7a1Ba48VoycpKY3",
+                    13: "1ab42LGeUTU5IRzld2Cd_I1FHB1nDwpIl",
+                    14: "1eJSZ_QHPCEPNXAzecERReugZEWaWF4wq",
+                    15: "1a9rebJHI9sNgAF5ouluma16idOinXry1",
+                    16: "1O0TSshA9Q7Ph1w51dpImcSmm-QHaB4DB",
+                    17: "1r921vUlIWBgYvPBpLmP9TGiTNRF2xOT0",
+                    18: "1i2O3brNUC5U_RmSIyrB4r-G1Oz8pUGUL",
+                },
+            },
+            {
+                "view": 4,
+                "camera": "Camera22_Lens2",
+                "folder_id": "100MlCIdRnEtnD3MAMoH6DIHZsAPoBLRQ",
+                "movements": ["M2", "M5", "M6", "M7"],
+                "gates": _J2_GATES[4],
+                "videos": {  # 2026-12-12, hour -> file
+                    7: "105eNpQvxPnAtnU34yDlV-zXOBXr9W_ol",
+                    8: "1Gkd5WHTbpUUJjZtNcnl6pEhcYSpyhHj2",
+                    9: "1eQJxG7Z0_c1bSJDg-uzfBDXqTK9nrWrw",
+                    10: "1wzoLx4IcnymucWTHRQe-lT4cnLpCwqFK",
+                    11: "1lfS2rCXwQ_o3DjrK4Vgwm4iki7CZnJqY",
+                    12: "1q-3zWr8VCVrHunJKwO763ndUDZh1Regi",
+                    13: "1xl4NVfaBz1PNjQahpoqPowg9epKFlXCi",
+                    14: "1ZFvaX_C9JPw3ZQ30ue21EQXvN5dhVHPg",
+                    15: "14XFc49AaQFsCKzwkYnr866iGTo2fVIG3",
+                    16: "1dniMi3ey2QBt6RRHt1c91dPVr3WgAceF",
+                    17: "1MZ1iEC7aixiUgXUtReaqY2r4z9Ca3V2o",
+                    18: "1xGYEKoJkW9ZwOE5OXtRBphzxtOeP56Q-",
+                },
+            },
+        ],
+        "sources": {
+            "M1": [2], "M2": [1, 4], "M3": [3], "M4": [3], "M5": [3, 4], "M6": [3, 4], "M7": [1, 3, 4], "M8": [3], "M9": [3],
+        },
+    },
+}
+
+
+def junction_view(name_or_url: str) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """(junction, camera view) of a file name such as Camera22_Lens1_2026-12-12_07-00_to_08-00.mp4."""
+    name = Path(name_or_url or "").name.lower()
+    for code, junction in JUNCTION_VIEWS.items():
+        for view in junction["views"]:
+            if name.startswith(view["camera"].lower() + "_"):
+                return code, view
+    return None
+
+
+def counted_movements(place_code: str, name: str) -> Optional[FrozenSet[str]]:
+    """The movements a video is counted for, or None for all of them."""
+    found = junction_view(name)
+    return frozenset(found[1]["movements"]) if found and found[0] == (place_code or "").upper() else None
+
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C4-C11).
 SURVEY_PLACES: List[Dict[str, Any]] = [
@@ -592,9 +760,27 @@ S4_S5_PLACES: List[Dict[str, Any]] = [
     },
 ]
 
+JUNCTION_PLACES: List[Dict[str, Any]] = [
+    {
+        "place_code": "J2",
+        "name": "York Street / Sir Baron Jayathilake Mawatha",
+        "camera_ids": [],  # C2 and C14 also filmed other places: these videos are known by their file names
+        "camera_label": "C22 Lens 1, C2 Lens 2, C14 Lens 2, C22 Lens 2",
+        "default_count_mode": "both",
+        "inbound_movements": [],
+        "outbound_movements": [],
+        "internal_movements": [f"{m['id']} ({od})" for od, m in PLACE_OD_SPECS["J2"]["od_movements"].items()],
+        "external_movements": [],
+        "note": "Four camera views, put together into movements M1 to M9. Weekday or weekend sheet is chosen from the date of each video.",
+        "default_line": None,
+        "default_inbound": "down",
+        "default_line_source": "J2 arm gates, one set per camera view",
+    },
+]
+
 CAMERA_TO_PLACE: Dict[str, Dict[str, Any]] = {}
 PLACE_BY_CODE: Dict[str, Dict[str, Any]] = {}
-for _place in SURVEY_PLACES + S4_S5_PLACES:
+for _place in SURVEY_PLACES + S4_S5_PLACES + JUNCTION_PLACES:
     _od = PLACE_OD_SPECS.get(_place["place_code"], {})
     _place["arms"] = _od.get("arms", ["A", "B", "C", "D", "E"])
     _place["arm_labels"] = _od.get("arm_labels", {})
@@ -802,6 +988,18 @@ S4_S5_FOLDERS: List[Dict[str, Any]] = [
 ]
 
 
+J2_FOLDERS: List[Dict[str, Any]] = [
+    {
+        "place_code": "J2",
+        "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
+        "label": f"J2 View {view['view']} — {', '.join(view['movements'])} · {view['camera'].replace('_', ' ')}",
+        "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
+        "count_mode": "both",
+    }
+    for view in JUNCTION_VIEWS["J2"]["views"]
+]
+
+
 def _make_s4_s5_video(
     place_code: str,
     camera_id: str,
@@ -833,6 +1031,39 @@ def _make_s4_s5_video(
         "line_source": cam_line["line_source"] if cam_line else place["default_line_source"],
         "gates": [],
     }
+
+
+def _make_junction_videos(place_code: str, date: str) -> List[Dict[str, Any]]:
+    """The videos of all camera views, hour by hour, so that every hour is complete as early as possible."""
+    place = PLACE_BY_CODE[place_code]
+    videos = []
+    for hour in range(24):
+        for view in JUNCTION_VIEWS[place_code]["views"]:
+            if hour not in view["videos"]:
+                continue
+            camera, lens = view["camera"].split("_")
+            h1, h2 = f"{hour:02d}", f"{hour + 1:02d}"
+            videos.append(
+                {
+                    "id": f"{place_code.lower()}_view{view['view']}_{date.replace('-', '')}_{h1}_{h2}",
+                    "dataset": place_code.lower(),
+                    "gpu_shard": place_code.lower(),
+                    "place_code": place_code,
+                    "place_name": place["name"],
+                    "camera_id": camera.replace("Camera", "C"),
+                    "lens": lens,
+                    "date": date,
+                    "name": f"{view['camera']}_{date}_{h1}-00_to_{h2}-00.mp4",
+                    "time_slot": f"{h1}:00 – {h2}:00",
+                    "url": f"https://drive.google.com/file/d/{view['videos'][hour]}/view",
+                    "count_mode": "both",
+                    "line": None,
+                    "inbound": "down",
+                    "line_source": f"{place_code} view {view['view']}: {', '.join(view['movements'])}",
+                    "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in view["gates"]],
+                }
+            )
+    return videos
 
 
 def _make_video(
@@ -1131,6 +1362,8 @@ S4_VIDEOS: List[Dict[str, Any]] = [
 
 S4_S5_VIDEOS: List[Dict[str, Any]] = S5_VIDEOS + S4_VIDEOS
 
+J2_VIDEOS: List[Dict[str, Any]] = _make_junction_videos("J2", "2026-12-12")
+
 DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day4": DAY4_VIDEOS,
     "day4_a40": DAY4_POD_A40_VIDEOS,
@@ -1141,13 +1374,19 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "s4_s5": S4_S5_VIDEOS,
     "s5": S5_VIDEOS,
     "s4": S4_VIDEOS,
+    "j2": J2_VIDEOS,
+    "s4_s5_j2": S4_S5_VIDEOS + J2_VIDEOS,
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS + J2_VIDEOS
 
 PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
     S5_FOLDER_ID: S5_VIDEOS,
     S4_FOLDER_ID: S4_VIDEOS,
+    **{
+        view["folder_id"]: [v for v in J2_VIDEOS if v["name"].startswith(view["camera"] + "_")]
+        for view in JUNCTION_VIEWS["J2"]["views"]
+    },
     "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
     "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C7"],
     "1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C9"],
@@ -1337,6 +1576,8 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
                     res_l[key] = matched_vid[key]
             return res_l
         return None
+    if junction_view(name_or_url):
+        return None  # counted by arm gates
     cam_id = detect_camera_id(name_or_url)
     if "2026-12-19" in (name_or_url or ""):
         if (cam_id or "").upper() not in DAY4_CALIBRATED_CAMERAS:
@@ -1356,6 +1597,8 @@ def detect_default_gates_for_camera(name_or_url: str) -> List[Dict[str, Any]]:
     if matched_vid is not None:
         raw_g = matched_vid.get("gates") or []
         return [dict(g, line=[list(p) for p in g["line"]]) for g in raw_g]
+    if junction := junction_view(name_or_url):
+        return [dict(g, line=[list(p) for p in g["line"]]) for g in junction[1]["gates"]]
     cam_id = detect_camera_id(name_or_url)
     if "2026-12-19" in (name_or_url or ""):
         if (cam_id or "").upper() not in DAY4_CALIBRATED_CAMERAS:
@@ -1383,6 +1626,8 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
                 "default_count_mode": str(matched_vid.get("count_mode") or "both"),
                 "default_inbound": str(matched_vid.get("inbound") or "down"),
             }
+    if junction := junction_view(name_or_url):
+        return PLACE_BY_CODE[junction[0]]
     cam_id = detect_camera_id(name_or_url)
     if "2026-12-19" in (name_or_url or ""):
         mapped_pcode = DAY4_CALIBRATED_CAMERAS.get((cam_id or "").upper(), "")
@@ -1402,23 +1647,13 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
 
 def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
-    if ds in ("s4_s5", "s4", "s5"):
-        vids = S5_VIDEOS if ds == "s5" else (S4_VIDEOS if ds == "s4" else S4_S5_VIDEOS)
-        flds = (
-            [f for f in S4_S5_FOLDERS if f["place_code"] == "S5"]
-            if ds == "s5"
-            else ([f for f in S4_S5_FOLDERS if f["place_code"] == "S4"] if ds == "s4" else S4_S5_FOLDERS)
-        )
-        plcs = (
-            [p for p in S4_S5_PLACES if p["place_code"] == "S5"]
-            if ds == "s5"
-            else ([p for p in S4_S5_PLACES if p["place_code"] == "S4"] if ds == "s4" else S4_S5_PLACES)
-        )
+    codes = {"s4_s5": ("S5", "S4"), "s5": ("S5",), "s4": ("S4",), "j2": ("J2",), "s4_s5_j2": ("S5", "S4", "J2")}.get(ds)
+    if codes:
         return {
             "active_dataset": ds,
-            "places": plcs,
-            "folders": flds,
-            "videos": vids,
+            "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES if p["place_code"] in codes],
+            "folders": [f for f in S4_S5_FOLDERS + J2_FOLDERS if f["place_code"] in codes],
+            "videos": DATASET_SHARDS[ds],
         }
     if ds in ("day4", "day4_a40", "day4_rtx4090"):
         active_ds = ds

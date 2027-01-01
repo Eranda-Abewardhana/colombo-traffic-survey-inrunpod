@@ -858,11 +858,15 @@ class TripCounter:
             if o.f[-1] < t.f[0] or o.f[0] > t.f[-1] or o.is_bike() != t.is_bike():
                 continue
             short, long = (t, o) if t.f[-1] - t.f[0] <= o.f[-1] - o.f[0] else (o, t)
-            f = np.array(short.f)
+            f, boxes = np.array(short.f), np.array(short.box)
             both = (f >= long.f[0]) & (f <= long.f[-1])
+            if isinstance(self.rule, GateRule):  # a queue, or a bus passing in front of it, covers the vehicles that wait
+                drove = ~np.array(short.still)
+                f, boxes, both = f[drove], boxes[drove], both[drove]
+                both &= np.interp(f, long.f, np.array(long.still, float)) < 0.5
             if both.sum() < max(3, 0.6 * len(f)):
                 continue
-            a, lb = np.array(short.box)[both], np.array(long.box)
+            a, lb = boxes[both], np.array(long.box)
             b = np.stack([np.interp(f[both], long.f, lb[:, k]) for k in range(4)], 1)
             wh = np.clip(np.minimum(a[:, 2:], b[:, 2:]) - np.maximum(a[:, :2], b[:, :2]), 0, None)
             if np.median(wh.prod(1) / np.minimum(size(a), size(b)) ** 2) > covered:
