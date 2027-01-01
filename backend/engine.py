@@ -106,6 +106,7 @@ from .vision import (
     resolve_counting_lines,
     resolve_video_identity,
     save_counts,
+    shrink,
     smooth_track_box,
     two_line_geometry,
 )
@@ -908,7 +909,7 @@ class PipelineHub:
             snaps = []
             for s in streams:
                 snaps.append({**s.public_snapshot(), "speed_chosen": s.speed_chosen, "counting_version": s.counting_version})
-                jpg = s.still_cache[1]
+                jpg = s.still()
                 if jpg and s._has_real_preview_frame:
                     f_dest = frames_dir / f"frame_v{s.job['no']}.jpg"
                     if not f_dest.is_file() or s.state in ("done", "paused", "failed", "stopped"):
@@ -1394,8 +1395,8 @@ class Stream:
         self._source_lock = threading.Lock()
         self._pkt_lock = threading.Lock()
         self._pkt_cond = threading.Condition(self._pkt_lock)
-        self._latest_ws_binary: bytes = b""
-        self._latest_ws_ver: int = 0
+        self._published: Deque[Tuple[int, bytes, np.ndarray]] = deque(maxlen=40)  # (version, header, picture) of the last frames
+        self._encoded: Dict[Tuple[int, int, int], bytes] = {}
         self.last_crossing_event: Optional[Dict[str, Any]] = None
         self.last_history_id: Optional[str] = None
         self._archived_current_run: bool = False
@@ -1835,10 +1836,9 @@ class Stream:
         self._publish_ws_packet(frame, video_sec=cur_sec)
 
     def _publish_ws_packet(self, canvas: np.ndarray, video_sec: float) -> None:
-        """Bundles annotated JPEG bytes + exact-frame counts into one atomic binary WebSocket frame."""
+        """Keeps the picture together with its exact counts for the viewers. Each viewer gets the JPEG size that fits."""
         totals = self.direction_totals()
         pct, _ = self._progress_pct_and_sec()
-        jpg = encode_jpg(canvas, self.settings.live_width, self.settings.live_quality)
         header = {
             "ver": self.frame_ver,
             "no": self.job["no"],
@@ -1859,18 +1859,32 @@ class Stream:
             "recent_event": self.last_crossing_event,
         }
         hdr_bytes = json.dumps(header).encode("utf-8")
-        packet = struct.pack(">I", len(hdr_bytes)) + hdr_bytes + jpg
+        small = shrink(canvas, self.settings.live_width)
         with self._pkt_cond:
-            self.still_cache = (self.frame_ver, jpg)
-            self._latest_ws_binary = packet
-            self._latest_ws_ver = self.frame_ver
+            self._published.append((self.frame_ver, hdr_bytes, small))
+            while not self.speed and len(self._published) > 2:  # only a chosen speed is played picture by picture
+                self._published.popleft()
             self._pkt_cond.notify_all()
 
-    def wait_for_ws_packet(self, since_ver: int, timeout: float = 1.0) -> Tuple[int, bytes]:
+    def wait_for_frame(self, since_ver: int, in_order: bool, timeout: float = 1.0) -> Optional[Tuple[int, bytes, np.ndarray]]:
+        """The next frame after `since_ver` (in_order: none is left out while it is still kept), or the newest one."""
         with self._pkt_cond:
-            if self._latest_ws_ver <= since_ver:
+            if not self._published or self._published[-1][0] <= since_ver:
                 self._pkt_cond.wait(timeout=timeout)
-            return self._latest_ws_ver, self._latest_ws_binary
+            newer = [f for f in self._published if f[0] > since_ver]
+            return (newer[0] if in_order else newer[-1]) if newer else None
+
+    def ws_packet(self, frame: Tuple[int, bytes, np.ndarray], width: int, quality: int) -> bytes:
+        """Header and JPEG in one message. Viewers with the same size share the JPEG."""
+        ver, header, canvas = frame
+        key = (ver, width, quality)
+        jpg = self._encoded.get(key)
+        if jpg is None:
+            jpg = encode_jpg(canvas, min(width, self.settings.live_width or width), min(quality, self.settings.live_quality))
+            if len(self._encoded) > 40:
+                self._encoded = {}
+            self._encoded[key] = jpg
+        return struct.pack(">I", len(header)) + header + jpg
 
     def still(self) -> bytes:
         ver, img = self.frame_ver, self.last_img
@@ -2262,9 +2276,11 @@ class Stream:
         finally:
             self.put(None)
 
-    def take(self) -> List[Tuple[int, np.ndarray]]:
+    def take(self, watched: bool = False) -> List[Tuple[int, np.ndarray]]:
+        """The next frames to count. watched: some video runs at a speed chosen by a viewer, so the rounds must stay short:
+        each video gets its turn only once per round."""
         got: List[Tuple[int, np.ndarray]] = []
-        want = int(max(self.speed, 2) * CHUNK) if self.speed else BATCH
+        want = 2 * CHUNK if watched and not self.speed else BATCH
         paced = bool(self.speed) and len(self.ahead) >= self.lookahead  # the look-ahead itself is filled at full speed
         self.credit_at = self.credit_at if paced else time.time()
         if paced:
@@ -3063,7 +3079,8 @@ def run_pipeline(hub: PipelineHub) -> None:
                             s.fail(exc)
 
                 active = [s for s in streams_snapshot if s.state == "running" and not s.eof]
-                work = [(s, item) for s in active for item in s.take()]
+                watched = any(s.speed for s in active)
+                work = [(s, item) for s in active for item in s.take(watched)]
                 ending = [s for s in active if s.eof]
                 futures = (
                     [

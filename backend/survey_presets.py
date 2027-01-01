@@ -50,7 +50,7 @@ _C25_INBOUND = "down"
 # Two counting lines for the corridor cameras, one per carriageway. Each runs from the median to past the kerb, square to
 # its own traffic, where vehicles are seen whole: motorbikes at the kerb enter the picture above the old single line.
 _C20_LINES = {"in": [[0.565, 0.620], [1.000, 0.560]], "out": [[0.050, 0.440], [0.460, 0.540]]}
-_C25_LINES = {"in": [[0.610, 0.640], [1.000, 0.540]], "out": [[0.000, 0.680], [0.530, 0.720]]}
+_C25_LINES = {"in": [[0.610, 0.640], [1.000, 0.540]], "out": [[0.000, 0.580], [0.540, 0.630]]}
 
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {

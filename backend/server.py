@@ -27,6 +27,7 @@ from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
 from .corridor import build_sheets
 from .downloader import free_disk_gb
 from .engine import PipelineHub, query_gpu_stats
+from .live_feed import ViewerFeed
 from .log_manager import LOG
 from .survey_presets import (
     MOVEMENT_COLORS,
@@ -296,12 +297,15 @@ def create_app(hub: PipelineHub) -> FastAPI:
             await websocket.close(code=1008)
             return
 
+        feed = ViewerFeed()
+
         async def _recv_controls() -> None:
             try:
                 while True:
                     msg = await websocket.receive_text()
                     data = json.loads(msg)
                     act = data.get("action")
+                    feed.message(data)
                     if act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
                         hub.control_q.put({**data, "no": no})
             except Exception:
@@ -309,13 +313,23 @@ def create_app(hub: PipelineHub) -> FastAPI:
 
         ctrl_task = asyncio.create_task(_recv_controls())
         cursor_ver = -1
+        quiet_since = 0.0
         try:
             while True:
-                new_ver, packet = await asyncio.to_thread(st.wait_for_ws_packet, cursor_ver, 0.8)
-                if packet and new_ver > cursor_ver:
-                    cursor_ver = new_ver
-                    await websocket.send_bytes(packet)
+                paced = st.state == "running" and bool(st.speed)
+                frame = None
+                if feed.may_send(paced):
+                    if cursor_ver >= 0 and st.frame_ver < cursor_ver:
+                        cursor_ver = -1
+                    frame = await asyncio.to_thread(st.wait_for_frame, cursor_ver, paced and cursor_ver >= 0, 0.5)
                 else:
+                    await asyncio.sleep(0.03 if feed.on_screen else 0.25)
+                if frame is not None:
+                    cursor_ver, quiet_since = frame[0], time.time()
+                    size = feed.sending(cursor_ver)
+                    await websocket.send_bytes(await asyncio.to_thread(st.ws_packet, frame, *size))
+                elif time.time() - quiet_since >= (0.8 if feed.on_screen else 3.0):
+                    quiet_since = time.time()
                     # Send lightweight state heartbeat even while paused/waiting
                     snap = st.public_snapshot()
                     hdr = {

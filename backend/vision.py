@@ -96,10 +96,14 @@ def clock(seconds: float, start_time: Optional[str] = None) -> str:
     return f"{(h % 24) if start_time else h:02d}:{m:02d}:{s:02d}"
 
 
-def encode_jpg(img: np.ndarray, width: int, quality: int) -> bytes:
+def shrink(img: np.ndarray, width: int) -> np.ndarray:
     if width and img.shape[1] > width:
-        img = cv2.resize(img, (width, int(width * img.shape[0] / img.shape[1])), interpolation=cv2.INTER_AREA)
-    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+        return cv2.resize(img, (width, int(width * img.shape[0] / img.shape[1])), interpolation=cv2.INTER_AREA)
+    return img
+
+
+def encode_jpg(img: np.ndarray, width: int, quality: int) -> bytes:
+    return cv2.imencode(".jpg", shrink(img, width), [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
 
 
 # ==================== Counting Line Geometry ====================

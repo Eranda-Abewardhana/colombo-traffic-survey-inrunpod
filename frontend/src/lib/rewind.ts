@@ -7,7 +7,7 @@ export interface BufferedFrame<M> {
 
 const KEEP_S = 30;
 const KEEP_WHILE_REWOUND_S = 60; // do not drop what the viewer is looking at
-const MAX_FRAMES_PER_S = 10;
+const MAX_FRAMES_PER_S = 20;
 
 export class RewindBuffer<M> {
   private frames: BufferedFrame<M>[] = [];

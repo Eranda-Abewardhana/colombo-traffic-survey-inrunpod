@@ -33,6 +33,7 @@ import {
   UICustomizationConfig,
   VideoSnapshot,
 } from "@/types/pipeline";
+import { playoutPosition } from "@/lib/playout";
 import { RewindBuffer } from "@/lib/rewind";
 import { useRecording } from "@/lib/useRecording";
 
@@ -105,6 +106,36 @@ export default function VideoStreamCard({
   const rewindPosRef = useRef<number | null>(null); // moment on screen while stepped back, null = live
   const drawRef = useRef<((blob: Blob, meta: SyncedFrameMeta) => Promise<void>) | null>(null);
   const [behindS, setBehindS] = useState<number | null>(null);
+  const playedEvenlyRef = useRef(false); // a chosen speed: pictures are shown by the clock, not when they arrive
+
+  // Pictures are only sent for cards on the screen
+  const cardRef = useRef<HTMLElement | null>(null);
+  const onScreenRef = useRef(true);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    let near = true;
+    const tell = () => {
+      const on = near && document.visibilityState === "visible";
+      if (on === onScreenRef.current) return;
+      onScreenRef.current = on;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: "show", on }));
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        near = entries[entries.length - 1].isIntersecting;
+        tell();
+      },
+      { rootMargin: "150px" }
+    );
+    observer.observe(card);
+    document.addEventListener("visibilitychange", tell);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", tell);
+    };
+  }, []);
 
   // A finished video plays its saved recording here
   const recording = useRecording(config.backendUrl, video.last_history_id, onToast);
@@ -156,12 +187,14 @@ export default function VideoStreamCard({
       const before = buffer.latest;
       if (before && sec < before.sec - 0.5) leaveRewind(); // the video was started again
       buffer.push({ sec, blob, meta }, rewound);
-      if (rewindPosRef.current === null) void drawBlobAndCommitMeta(blob, meta);
+      playedEvenlyRef.current = meta.speed > 0 && meta.state === "running";
+      if (rewindPosRef.current === null && !playedEvenlyRef.current) void drawBlobAndCommitMeta(blob, meta);
     };
 
     /** Only the state changed, no new picture. */
     const receiveMeta = (meta: SyncedFrameMeta) => {
-      if (rewindPosRef.current === null) setSyncMeta(meta);
+      if (meta.state !== "running") playedEvenlyRef.current = false;
+      if (rewindPosRef.current === null && !playedEvenlyRef.current) setSyncMeta(meta);
       else setSyncMeta((shown) => (shown ? { ...shown, state: meta.state, speed: meta.speed, rate: meta.rate } : meta));
     };
 
@@ -233,7 +266,9 @@ export default function VideoStreamCard({
         wsRef.current = ws;
 
         ws.onopen = () => {
-          if (!cancelled) setWsConnected(true);
+          if (cancelled) return;
+          setWsConnected(true);
+          ws.send(JSON.stringify({ action: "show", on: onScreenRef.current }));
         };
 
         ws.onmessage = (ev) => {
@@ -246,6 +281,8 @@ export default function VideoStreamCard({
 
           const hdrText = new TextDecoder().decode(new Uint8Array(buf, 4, hdrLen));
           const hdr = JSON.parse(hdrText);
+          // the counter measures the connection with this and sends pictures of a fitting size
+          if (!hdr.heartbeat && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: "ack", ver: hdr.ver }));
           const meta: SyncedFrameMeta = {
             ver: hdr.ver,
             state: hdr.state,
@@ -368,6 +405,29 @@ export default function VideoStreamCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRewound, rewindRate]);
 
+  // A chosen speed (0.5x - 4x): every picture at its own moment
+  const playsEvenly = !isRewound && (syncMeta?.speed ?? 0) > 0 && syncMeta?.state === "running";
+  useEffect(() => {
+    if (!playsEvenly) return;
+    let position: number | null = null;
+    let at = performance.now();
+    let shown: Blob | null = null;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const elapsed = (now - at) / 1000;
+      at = now;
+      const { first, latest } = bufferRef.current;
+      if (rewindPosRef.current !== null || !playedEvenlyRef.current || first === null || !latest) return;
+      position = playoutPosition(position, elapsed, first, latest.sec, latest.meta.speed || 1);
+      const frame = bufferRef.current.at(position);
+      if (frame && frame.blob !== shown) {
+        shown = frame.blob;
+        void drawRef.current?.(frame.blob, frame.meta);
+      }
+    }, 33);
+    return () => window.clearInterval(timer);
+  }, [playsEvenly]);
+
   const sendFastControl = (action: string, extra: Record<string, unknown> = {}) => {
     if (
       wsRef.current &&
@@ -457,6 +517,7 @@ export default function VideoStreamCard({
 
   return (
     <article
+      ref={cardRef}
       className="flex flex-col overflow-hidden rounded-2xl border-2 shadow-lg transition"
       style={{
         backgroundColor: "var(--ui-surface)",
@@ -553,6 +614,7 @@ export default function VideoStreamCard({
           {(!hasCanvasFrame || config.streamMode === "snapshot") && (
             <img
               src={fallbackImgUrl}
+              loading="lazy"
               alt={`Video ${video.no} annotated frame`}
               className="absolute inset-0 h-full w-full object-contain"
             />
