@@ -109,6 +109,20 @@ def _serve_mp4_with_range(video_path: Path, request: Request) -> Response:
     return StreamingResponse(_iter_file(start, chunk_len), status_code=206, media_type="video/mp4", headers=headers)
 
 
+AT_ONCE = ("video_speed", "video_skip")
+
+
+def at_once(st: Any, data: Dict[str, Any]) -> bool:
+    """Clicks that must not wait for the current round of counting. Returns whether it was one."""
+    if data.get("action") == "video_speed" and data.get("speed") is not None:
+        st.set_speed_value(float(data["speed"]))
+        return True
+    if data.get("action") == "video_skip":
+        st.skip_ahead(float(data.get("to") or 0), float(data.get("seconds") or 0))
+        return True
+    return False
+
+
 def create_app(hub: PipelineHub) -> FastAPI:
     app = FastAPI(
         title="RunPod GPU 6-Category Vehicle Counter API",
@@ -307,9 +321,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     data = json.loads(msg)
                     act = data.get("action")
                     feed.message(data)
-                    if act == "video_speed" and data.get("speed") is not None:
-                        st.set_speed_value(float(data["speed"]))  # at once, not after the current round of counting
-                    elif act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
+                    if at_once(st, data):
+                        continue
+                    if act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
                         hub.control_q.put({**data, "no": no})
             except Exception:
                 return
@@ -733,9 +747,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
     async def api_control(req: Request) -> Dict[str, Any]:
         body = await req.json()
         _verify_mutation_auth(hub, req, body)
-        if body.get("action") == "video_speed" and body.get("speed") is not None:
-            find_stream(int(body.get("no", 0))).set_speed_value(float(body["speed"]))  # at once, not after the current round
-        else:
+        if body.get("action") not in AT_ONCE or not at_once(find_stream(int(body.get("no", 0))), body):
             hub.control_q.put(body)
         return {"ok": True}
 

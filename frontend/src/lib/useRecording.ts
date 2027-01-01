@@ -1,6 +1,6 @@
 import { SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchHistoryDetail } from "@/lib/api";
-import { countEventsUpTo, momentTable } from "@/lib/replay";
+import { clockAt, countEventsUpTo, momentTable } from "@/lib/replay";
 import { HistoryRecord } from "@/types/pipeline";
 
 /** Plays the saved recording of a finished video inside its card, with the counts of the shown moment. */
@@ -42,7 +42,16 @@ export function useRecording(backendUrl: string, historyId: string | null | unde
     [backendUrl, historyId, onError]
   );
 
+  // The player itself reports its position only a few times per second
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => videoRef.current && setSec(videoRef.current.currentTime), 80);
+    return () => window.clearInterval(timer);
+  }, [playing]);
+
   const table = useMemo(() => momentTable(record?.events || []), [record]);
+  // All movements of the video from the beginning, with 0 until the first vehicle
+  const noMovements = useMemo(() => Object.fromEntries(Object.keys(table.movements[table.movements.length - 1]).map((id) => [id, 0])), [table]);
   const idx = record ? countEventsUpTo(record.events || [], sec) : 0;
 
   const seek = (to: number) => {
@@ -91,6 +100,9 @@ export function useRecording(backendUrl: string, historyId: string | null | unde
     speed,
     countsIn: table.in[idx],
     countsOut: table.out[idx],
+    odCounts: { inbound: table.in[idx], outbound: table.out[idx], internal: table.internal[idx], external: table.external[idx] },
+    movementCounts: { ...noMovements, ...table.movements[idx] },
+    clock: record ? clockAt(record.events || [], sec) : null,
     open,
     close,
     seek,

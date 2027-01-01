@@ -234,6 +234,7 @@ export interface HistoryTimelineEvent {
   dir: "in" | "out" | "internal" | "external" | string;
   cat: string;
   tid: number;
+  mv?: string; // junctions: the movement, for example "M5"
 }
 
 export interface HistoryRecord {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import shutil
@@ -283,6 +284,18 @@ class HistoryStore:
         entries.sort(key=lambda x: float(x.get("created_at", 0.0)), reverse=True)
         return entries
 
+    @staticmethod
+    def _add_movements(events: List[Dict[str, Any]], od_csv: Path) -> None:
+        """Junctions: tells for every counted vehicle which movement it made, so a recording can show the counts of any moment."""
+        if not od_csv.is_file():
+            return
+        with open(od_csv, newline="", encoding="utf-8") as f:
+            made = {(round(float(r["time_s"]), 2), int(float(r["track_id"]))): r["movement_id"] for r in csv.DictReader(f)}
+        for ev in events:
+            movement = made.get((ev["t_s"], ev["tid"]))
+            if movement:
+                ev["mv"] = movement
+
     def get_entry(self, history_id: str, include_events: bool = True) -> Optional[Dict[str, Any]]:
         try:
             folder = self._safe_dir(history_id)
@@ -295,6 +308,7 @@ class HistoryStore:
         if include_events:
             ev_file = folder / "events.json"
             data["events"] = json.loads(ev_file.read_text(encoding="utf-8")) if ev_file.is_file() else []
+            self._add_movements(data["events"], folder / "od_counts.csv")
         return data
 
     def get_file_path(self, history_id: str, filename: str) -> Optional[Path]:
