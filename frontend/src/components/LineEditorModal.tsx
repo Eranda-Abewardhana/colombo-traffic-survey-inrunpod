@@ -47,6 +47,12 @@ const ARM_COLORS: Record<string, string> = {
   E: "#A855F7", // Purple
 };
 
+type Way = "in" | "out";
+type Pt = [number, number];
+const LINE_COLORS: Record<Way, string> = { in: "#22C55E", out: "#F97316" };
+const OPPOSITE = { left: "right", right: "left", up: "down", down: "up" } as const;
+const AXIS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] } as const;
+
 const MOVEMENT_BADGE_COLORS: Record<string, string> = {
   inbound: "#22C55E",
   outbound: "#F97316",
@@ -165,13 +171,17 @@ export default function LineEditorModal({
 }: LineEditorModalProps) {
   const [editorMode, setEditorMode] = useState<"line" | "gates">("line");
 
-  // Single Yellow Line (IN/OUT) state
+  // Counting line state: one line for both directions, or one line per carriageway
+  const [twoLines, setTwoLines] = useState(false);
+  const [activeLine, setActiveLine] = useState<Way>("in");
+  const [outPoints, setOutPoints] = useState<Pt[]>([]);
+  // `points` is the single line, or the inbound line when there are two
   const [info, setInfo] = useState<LineInfo | null>(null);
   const [points, setPoints] = useState<[number, number][]>([]);
   const [inbound, setInbound] = useState<"left" | "right" | "up" | "down">("left");
   const [countMode, setCountMode] = useState<CountMode>("both");
   const [redrawMode, setRedrawMode] = useState(false);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [drag, setDrag] = useState<{ way: Way; idx: number } | null>(null);
 
   // Multi-Arm Gates (A/B/C/D/E -> Inbound / Outbound / Internal / External O-D) state
   const [gatesInfo, setGatesInfo] = useState<GatesInfo | null>(null);
@@ -196,7 +206,11 @@ export default function LineEditorModal({
       .then(([lineData, gData]) => {
         if (cancelled) return;
         setInfo(lineData);
-        setPoints(lineData.line.map((p) => [p[0], p[1]]));
+        const two = lineData.lines;
+        setTwoLines(Boolean(two));
+        setActiveLine("in");
+        setPoints((two ? two.in : lineData.line).map((p) => [p[0], p[1]]));
+        setOutPoints((two?.out || []).map((p) => [p[0], p[1]]));
         setInbound(lineData.inbound);
         setCountMode(lineData.count_mode || "both");
         setRedrawMode(false);
@@ -214,7 +228,9 @@ export default function LineEditorModal({
         }
         setEditorMode("line");
         setMsg(
-          `Source: ${lineData.source || "auto-detected"}. Drag yellow handles, or switch to 'Arm Gates (O–D)' for Inbound / Outbound / Internal / External.`
+          two
+            ? "Green counts inbound, orange counts outbound. Drag the handles: each line should cross its own carriageway completely, kerb included."
+            : `Source: ${lineData.source || "auto-detected"}. Drag yellow handles, or switch to 'Arm Gates (O–D)' for Inbound / Outbound / Internal / External.`
         );
       })
       .catch((err) => {
@@ -237,10 +253,38 @@ export default function LineEditorModal({
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
+    const edge = editorMode === "line" ? 0 : 0.005; // a counting line may reach the edge of the picture
     return [
-      Math.max(0.005, Math.min(0.995, (clientX - rect.left) / rect.width)),
-      Math.max(0.005, Math.min(0.995, (clientY - rect.top) / rect.height)),
+      Math.max(edge, Math.min(1 - edge, (clientX - rect.left) / rect.width)),
+      Math.max(edge, Math.min(1 - edge, (clientY - rect.top) / rect.height)),
     ];
+  };
+
+  const editWay: Way = twoLines ? activeLine : "in";
+  const setLine = (way: Way, change: (old: Pt[]) => Pt[]) => (way === "out" ? setOutPoints : setPoints)(change);
+
+  const switchLines = (on: boolean) => {
+    if (on === twoLines) return;
+    setTwoLines(on);
+    setRedrawMode(false);
+    setActiveLine("in");
+    if (!on) {
+      if (info) setPoints(info.line.map((p) => [p[0], p[1]]));
+      setMsg("One yellow line counts both directions.");
+      return;
+    }
+    const preset = info?.lines || info?.default_lines;
+    if (preset) {
+      setPoints(preset.in.map((p) => [p[0], p[1]]));
+      setOutPoints(preset.out.map((p) => [p[0], p[1]]));
+    } else if (points.length >= 2) {
+      // start from the two halves of the single line: with left-hand traffic the coming vehicles are on the right
+      const [a, b] = [points[0], points[points.length - 1]];
+      const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      setOutPoints([a, mid]);
+      setPoints([mid, b]);
+    }
+    setMsg("Green counts inbound, orange counts outbound. Drag each line across its own carriageway, past the kerb.");
   };
 
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -271,12 +315,12 @@ export default function LineEditorModal({
       return;
     }
 
-    if (dragIdx !== null) return;
+    if (drag !== null) return;
     if (redrawMode) {
-      setPoints([pt]);
+      setLine(editWay, () => [pt]);
       setRedrawMode(false);
     } else {
-      setPoints((prev) => [...prev, pt]);
+      setLine(editWay, (prev) => [...prev, pt]);
     }
   };
 
@@ -298,13 +342,13 @@ export default function LineEditorModal({
       return;
     }
 
-    if (editorMode === "line" && dragIdx !== null) {
-      setPoints((prev) => prev.map((old, idx) => (idx === dragIdx ? pt : old)));
+    if (editorMode === "line" && drag !== null) {
+      setLine(drag.way, (prev) => prev.map((old, idx) => (idx === drag.idx ? pt : old)));
     }
   };
 
   const handleSvgPointerUp = () => {
-    if (dragIdx !== null) setDragIdx(null);
+    if (drag !== null) setDrag(null);
     if (gateDrag !== null) setGateDrag(null);
   };
 
@@ -390,8 +434,12 @@ export default function LineEditorModal({
       return;
     }
 
-    if (points.length < 2) {
-      setMsg("Place at least 2 yellow anchor points across the road.");
+    if (points.length < 2 || (twoLines && outPoints.length < 2)) {
+      setMsg(
+        twoLines
+          ? "Place at least 2 points for both the inbound and the outbound line."
+          : "Place at least 2 yellow anchor points across the road."
+      );
       return;
     }
     const safeInbound = fitAxisToLine(points, inbound);
@@ -405,7 +453,8 @@ export default function LineEditorModal({
         points,
         safeInbound,
         countMode,
-        autoStart
+        autoStart,
+        twoLines ? { in: points, out: outPoints } : null
       );
       onSaved();
       onClose();
@@ -418,13 +467,18 @@ export default function LineEditorModal({
 
   const W = imgDim.w;
   const H = imgDim.h;
-  const pxPoints = points.map(([x, y]) => [x * W, y * H] as [number, number]);
+  const drawnLines = (twoLines ? (["in", "out"] as Way[]) : (["in"] as Way[])).map((way) => ({
+    way,
+    color: twoLines ? LINE_COLORS[way] : "#FFD600",
+    pts: (way === "out" ? outPoints : points).map(([x, y]) => [x * W, y * H] as Pt),
+  }));
 
-  const arrows: { mx: number; my: number; tx: number; ty: number; label: string }[] = [];
-  if (editorMode === "line" && pxPoints.length >= 2) {
-    const a = pxPoints[0];
-    const b = pxPoints[pxPoints.length - 1];
-    const want = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[inbound];
+  const arrows: { mx: number; my: number; tx: number; ty: number; label: string; color: string }[] = [];
+  for (const { way, color, pts } of editorMode === "line" ? drawnLines : []) {
+    if (pts.length < 2) continue;
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    const want = AXIS[way === "out" ? OPPOSITE[inbound] : inbound];
     const nx = a[1] - b[1];
     const ny = b[0] - a[0];
     const norm = Math.hypot(nx, ny) || 1;
@@ -432,13 +486,20 @@ export default function LineEditorModal({
     const mx = (a[0] + b[0]) / 2;
     const my = (a[1] + b[1]) / 2;
 
+    if (twoLines) {
+      const scale = (baseSign * H * 0.1) / norm;
+      if (countMode === "both" || countMode === (way === "in" ? "inbound" : "outbound")) {
+        arrows.push({ mx, my, tx: mx + nx * scale, ty: my + ny * scale, label: way === "in" ? inboundLabel : outboundLabel, color });
+      }
+      continue;
+    }
     if (countMode === "both" || countMode === "inbound") {
       const scale = (baseSign * H * 0.1) / norm;
-      arrows.push({ mx, my, tx: mx + nx * scale, ty: my + ny * scale, label: inboundLabel });
+      arrows.push({ mx, my, tx: mx + nx * scale, ty: my + ny * scale, label: inboundLabel, color });
     }
     if (countMode === "both" || countMode === "outbound") {
       const scale = (-baseSign * H * 0.1) / norm;
-      arrows.push({ mx, my, tx: mx + nx * scale, ty: my + ny * scale, label: outboundLabel });
+      arrows.push({ mx, my, tx: mx + nx * scale, ty: my + ny * scale, label: outboundLabel, color });
     }
   }
 
@@ -476,7 +537,7 @@ export default function LineEditorModal({
                 type="button"
                 onClick={() => {
                   setEditorMode("line");
-                  setMsg("Single Yellow Line mode (IN/OUT crossing). Drag handles or click to redraw.");
+                  setMsg("Counting lines (IN/OUT crossing). Drag handles or click to redraw.");
                 }}
                 className="rounded-md px-2.5 py-1 font-black transition"
                 style={{
@@ -484,7 +545,7 @@ export default function LineEditorModal({
                   color: editorMode === "line" ? "#000000" : "#D4D4D4",
                 }}
               >
-                Yellow Line (IN/OUT)
+                Lines (IN/OUT)
               </button>
               <button
                 type="button"
@@ -516,6 +577,39 @@ export default function LineEditorModal({
         {editorMode === "line" ? (
           <div className="flex max-h-[34dvh] flex-wrap items-center justify-between gap-2 overflow-y-auto border-b border-neutral-800 bg-[#121212] px-3 py-2 text-xs sm:max-h-none sm:gap-2.5 sm:px-5 sm:py-2.5">
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-lg border border-neutral-700 bg-black p-0.5">
+                {[false, true].map((on) => (
+                  <button
+                    key={String(on)}
+                    type="button"
+                    onClick={() => switchLines(on)}
+                    className="rounded-md px-2.5 py-1 font-black transition"
+                    style={{
+                      backgroundColor: twoLines === on ? "#FFFFFF" : "transparent",
+                      color: twoLines === on ? "#000000" : "#D4D4D4",
+                    }}
+                  >
+                    {on ? "Two lines" : "One line"}
+                  </button>
+                ))}
+              </div>
+              {twoLines &&
+                (["in", "out"] as Way[]).map((way) => (
+                  <button
+                    key={way}
+                    type="button"
+                    onClick={() => setActiveLine(way)}
+                    className="rounded-lg border-2 px-2.5 py-1 font-black transition"
+                    style={{
+                      borderColor: LINE_COLORS[way],
+                      backgroundColor: activeLine === way ? LINE_COLORS[way] : "#0A0A0A",
+                      color: activeLine === way ? "#000000" : LINE_COLORS[way],
+                    }}
+                    title="Redraw, Undo and Clear work on this line"
+                  >
+                    {way === "in" ? "Inbound line" : "Outbound line"}
+                  </button>
+                ))}
               {(
                 [
                   { id: "both", label: "Both Directions" },
@@ -569,7 +663,7 @@ export default function LineEditorModal({
 
               <button
                 type="button"
-                onClick={() => setPoints((p) => p.slice(0, -1))}
+                onClick={() => setLine(editWay, (p) => p.slice(0, -1))}
                 className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-[#1A1A1A] px-2.5 py-1.5 font-bold text-white hover:border-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Undo
@@ -577,14 +671,29 @@ export default function LineEditorModal({
 
               <button
                 type="button"
-                onClick={() => setPoints([])}
+                onClick={() => setLine(editWay, () => [])}
                 className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-[#1A1A1A] px-2.5 py-1.5 font-bold text-white hover:border-white"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Clear
               </button>
 
+              {twoLines && info?.default_lines && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPoints(info.default_lines!.in.map((p) => [p[0], p[1]]));
+                    setOutPoints(info.default_lines!.out.map((p) => [p[0], p[1]]));
+                    setMsg("Restored the two lines set for this camera.");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-[#1A1A1A] px-2.5 py-1.5 font-bold text-white hover:border-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Camera preset
+                </button>
+              )}
+
               <button
                 type="button"
+                style={{ display: twoLines ? "none" : undefined }} // it finds one line across the whole road
                 disabled={detecting}
                 onClick={handleAutoDetect}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#FFD600] bg-black px-2.5 py-1.5 font-bold text-[#FFD600] hover:bg-[#FFD600] hover:text-black"
@@ -811,10 +920,10 @@ export default function LineEditorModal({
             >
               {editorMode === "line" ? (
                 <>
-                  {pxPoints.length >= 2 && (
-                    <>
+                  {drawnLines.filter((l) => l.pts.length >= 2).map((l) => (
+                    <g key={l.way}>
                       <polyline
-                        points={pxPoints.map((p) => p.join(",")).join(" ")}
+                        points={l.pts.map((p) => p.join(",")).join(" ")}
                         fill="none"
                         stroke="#000000"
                         strokeWidth={Math.max(6, W / 160)}
@@ -822,42 +931,43 @@ export default function LineEditorModal({
                         strokeLinejoin="round"
                       />
                       <polyline
-                        points={pxPoints.map((p) => p.join(",")).join(" ")}
+                        points={l.pts.map((p) => p.join(",")).join(" ")}
                         fill="none"
-                        stroke="#FFD600"
+                        stroke={l.color}
                         strokeWidth={Math.max(3.5, W / 250)}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                    </>
-                  )}
+                    </g>
+                  ))}
                   {arrows.map((ar, idx) => (
-                    <g key={idx}>
+                    <g key={idx} onPointerDown={(e) => e.stopPropagation()}>
                       <line x1={ar.mx} y1={ar.my} x2={ar.tx} y2={ar.ty} stroke="#000000" strokeWidth={Math.max(6, W / 170)} />
-                      <line x1={ar.mx} y1={ar.my} x2={ar.tx} y2={ar.ty} stroke="#FFD600" strokeWidth={Math.max(3.2, W / 260)} />
-                      <circle cx={ar.tx} cy={ar.ty} r={Math.max(5, W / 180)} fill="#FFD600" stroke="#000000" strokeWidth={2} />
-                      <text x={ar.tx + 12} y={ar.ty + 6} fill="#FFD600" stroke="#000000" strokeWidth={5} paintOrder="stroke" fontSize={Math.max(20, W / 46)} fontWeight="900">
+                      <line x1={ar.mx} y1={ar.my} x2={ar.tx} y2={ar.ty} stroke={ar.color} strokeWidth={Math.max(3.2, W / 260)} />
+                      <circle cx={ar.tx} cy={ar.ty} r={Math.max(5, W / 180)} fill={ar.color} stroke="#000000" strokeWidth={2} />
+                      <text x={ar.tx + 12} y={ar.ty + 6} fill={ar.color} stroke="#000000" strokeWidth={5} paintOrder="stroke" fontSize={Math.max(20, W / 46)} fontWeight="900">
                         {ar.label}
                       </text>
                     </g>
                   ))}
-                  {pxPoints.map((p, idx) => (
+                  {drawnLines.flatMap((l) => l.pts.map((p, idx) => (
                     <circle
-                      key={idx}
+                      key={`${l.way}${idx}`}
                       cx={p[0]}
                       cy={p[1]}
                       r={Math.max(13, W / 78)}
-                      fill="#FFD600"
+                      fill={l.color}
                       stroke="#000000"
                       strokeWidth={3.5}
                       className="cursor-grab active:cursor-grabbing"
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         (e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId);
-                        setDragIdx(idx);
+                        setActiveLine(l.way);
+                        setDrag({ way: l.way, idx });
                       }}
                     />
-                  ))}
+                  )))}
                 </>
               ) : (
                 (() => {

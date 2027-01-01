@@ -1,0 +1,195 @@
+"""Corridor sheets (S1, S2, ...): the 15-minute counts in the layout of the THRIVE "Corridor" data entry workbooks.
+
+One CSV per workbook tab, e.g. S4_Corridor_Weekend_Direction_1.csv. Direction 1 is the inbound line, Direction 2 the
+outbound line. Weekday or Weekend follows from the date of the video. A quarter of an hour that is not counted yet stays
+empty, so it cannot be mistaken for "no vehicles".
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from collections import defaultdict
+from datetime import date as Date
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+
+# (heading in the workbook, vehicle category of the counter)
+SHEET_COLUMNS = (
+    ("MCL", "Motorbike"),
+    ("TWL", "Three-wheel"),
+    ("Car", "Car"),
+    ("Van / SUV / Jeep / Pickup", "Van"),
+    ("Bus", "Bus"),
+    ("Freight", "Freight"),
+)
+DAY_START_S, DAY_END_S, STEP_S = 7 * 3600, 19 * 3600, 15 * 60
+BINS = (DAY_END_S - DAY_START_S) // STEP_S
+SETTLED_S = 60.0  # vehicles are counted up to a minute after they passed: waiting ones may still come back into sight
+
+Cells = List[Optional[List[int]]]  # per quarter of an hour: counts in SHEET_COLUMNS order, or None when not counted
+
+
+class Run(NamedTuple):
+    """The counts of one video file."""
+
+    no: int
+    code: str
+    date: str
+    start_s: int                  # start of the hour in the file name, seconds of the day
+    span_s: int                   # length according to the file name
+    length_s: float               # real length of the video
+    seen_s: float                 # counted up to this second of the video
+    finished: bool
+    mode: str                     # both / inbound / outbound
+    version: int                  # counting method
+    state: str
+    rows: List[Dict[str, Any]]
+
+    @property
+    def lead_s(self) -> float:
+        """The recorder closes a file on the hour and opens it a few seconds early, as the clock in the picture shows.
+        Those first seconds are also the last ones of the file before."""
+        early = self.length_s - self.span_s
+        return early if -15 <= early <= 30 else 0.0
+
+    def clock_s(self, t: float) -> float:
+        return self.start_s + t - self.lead_s
+
+
+def is_corridor(code: str) -> bool:
+    return bool(re.fullmatch(r"S\d+", str(code or "").strip().upper()))
+
+
+def day_type(day: str) -> str:
+    return "Weekend" if Date.fromisoformat(day).weekday() >= 5 else "Weekday"
+
+
+def runs_of(streams: Iterable[Any]) -> List[Run]:
+    """The corridor videos among the cards of the workspace."""
+    out = []
+    for s in list(streams):
+        job = s.job
+        code = str(job.get("place_code") or "").strip().upper()
+        start = re.match(r"(\d\d):(\d\d)", str(job.get("start_time") or ""))
+        if not (is_corridor(code) and job.get("date") and start):
+            continue
+        length = float(job.get("minutes") or 60.0) * 60
+        finished = s.state == "done"
+        seen = length if finished else max(0.0, (s.done + 1) / max(s.fps, 1e-6)) if s.rows else 0.0
+        out.append(
+            Run(
+                int(job["no"]), code, str(job["date"]), int(start[1]) * 3600 + int(start[2]) * 60,
+                int(job.get("named_minutes") or 60) * 60, length, seen, finished, s.count_mode, s.counting_version,
+                s.state, list(s.rows),
+            )
+        )
+    return out
+
+
+def best_runs(runs: Iterable[Run]) -> List[Run]:
+    """One run per hour. Only the newest counting method that produced counts, so one sheet never mixes two methods."""
+    runs = list(runs)
+    newest = max((r.version for r in runs if r.rows), default=0)
+    best: Dict[int, Run] = {}
+    for r in sorted(runs, key=lambda r: r.no):
+        if r.version != newest or not r.rows:
+            r = r._replace(rows=[], seen_s=0.0, finished=False)
+        old = best.get(r.start_s)
+        if old is None or (r.finished, r.seen_s) > (old.finished, old.seen_s):
+            best[r.start_s] = r
+    return [best[k] for k in sorted(best)]
+
+
+def sheet_cells(runs: Iterable[Run]) -> Dict[str, Cells]:
+    """Direction ("in" / "out") -> counts per quarter of an hour from 07:00 to 19:00."""
+    cells: Dict[str, Cells] = {"in": [None] * BINS, "out": [None] * BINS}
+    names = [category for _, category in SHEET_COLUMNS]
+    for run in runs:
+        ways = {"both": ("in", "out"), "inbound": ("in",), "outbound": ("out",)}[run.mode]
+        ends = run.clock_s(run.seen_s) if run.finished else run.clock_s(run.seen_s) - SETTLED_S
+        for k in range(BINS):
+            a = DAY_START_S + k * STEP_S
+            inside = run.start_s <= a < run.start_s + run.span_s
+            if inside and ((run.finished and ends > a) or ends >= a + STEP_S):
+                for way in ways:
+                    cells[way][k] = [0] * len(names)
+        for row in run.rows:
+            at = run.clock_s(float(row["time_s"]))
+            if run.finished:
+                at = min(at, run.start_s + run.span_s - 1)
+            k = int((at - DAY_START_S) // STEP_S)
+            way, category = row.get("dir_key"), row.get("category")
+            if at < run.start_s or not 0 <= k < BINS or way not in ways or category not in names:
+                continue
+            if (found := cells[way][k]) is not None:
+                found[names.index(category)] += 1
+    return cells
+
+
+def hhmm(seconds: float) -> str:
+    return f"{int(seconds) // 3600:02d}:{int(seconds) // 60 % 60:02d}"
+
+
+def sheet_csv(code: str, day: str, direction: int, cells: Cells) -> str:
+    """One workbook tab: title and date, From / To (for the surveyor), headings, 48 quarters of an hour, totals."""
+    buf = io.StringIO(newline="")
+    w = csv.writer(buf)
+    w.writerow([f"{code} Corridor Count: Direction {direction} ({day_type(day)})", "", "", "", "", "", "Date", day, ""])
+    w.writerow(["From", "", "", "", "", "To", "", "", ""])
+    w.writerow(["Start Time", "End Time", *(head for head, _ in SHEET_COLUMNS), "Total"])
+    for k, counts in enumerate(cells):
+        a = DAY_START_S + k * STEP_S
+        w.writerow([hhmm(a), hhmm(a + STEP_S), *(counts + [sum(counts)] if counts is not None else [""] * 7)])
+    counted = [c for c in cells if c is not None]
+    totals = [sum(col) for col in zip(*counted)] if counted else []
+    w.writerow(["Total", "", *(totals + [sum(totals)] if totals else [""] * 7)])
+    return buf.getvalue()
+
+
+def build_sheets(streams: Iterable[Any]) -> List[Dict[str, Any]]:
+    """Every corridor and date with its two CSV files and how far counting has come."""
+    groups: Dict[Tuple[str, str], List[Run]] = defaultdict(list)
+    for run in runs_of(streams):
+        groups[(run.code, run.date)].append(run)
+    same_name = defaultdict(int)
+    for code, day in groups:
+        same_name[(code, day_type(day))] += 1
+
+    sheets = []
+    for (code, day), runs in sorted(groups.items()):
+        chosen = best_runs(runs)
+        cells = sheet_cells(chosen)
+        stem = f"{code}_Corridor_{day_type(day)}" + (f"_{day}" if same_name[(code, day_type(day))] > 1 else "")
+        short = [r for r in chosen if r.finished and r.clock_s(r.length_s) < r.start_s + r.span_s - 30]
+        sheets.append(
+            {
+                "place_code": code,
+                "date": day,
+                "weekday": Date.fromisoformat(day).strftime("%A"),
+                "day_type": day_type(day),
+                "hours": [
+                    {
+                        "video_no": r.no,
+                        "hour": hhmm(r.start_s),
+                        "state": r.state if r.rows or r.state in ("queued", "running", "throttled") else "not counted",
+                        "pct": round(100.0 * min(1.0, r.seen_s / max(r.length_s, 1.0)), 1),
+                    }
+                    for r in chosen
+                ],
+                "bins": BINS,
+                "bins_counted": sum(a is not None and b is not None for a, b in zip(cells["in"], cells["out"])),
+                "notes": [f"The video from {hhmm(r.start_s)} ends at {hhmm(r.clock_s(r.length_s))}." for r in short],
+                "files": [
+                    {
+                        "direction": n,
+                        "label": label,
+                        "name": f"{stem}_Direction_{n}.csv",
+                        "total": sum(sum(c) for c in cells[way] if c is not None),
+                        "text": sheet_csv(code, day, n, cells[way]),
+                    }
+                    for n, way, label in ((1, "in", "Inbound"), (2, "out", "Outbound"))
+                ],
+            }
+        )
+    return sheets

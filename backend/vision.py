@@ -132,6 +132,24 @@ def fit_inbound(line: List[List[float]], want: str, W: int, H: int) -> str:
 
 # ==================== HUD & Bounding Box Drawing ====================
 
+def clean_lines(raw: Any) -> Optional[Dict[str, List[List[float]]]]:
+    """The inbound and the outbound line ({"in": points, "out": points}), or None when a video uses one line."""
+    if not isinstance(raw, dict):
+        return None
+    out = {way: [[round(float(x), 4), round(float(y), 4)] for x, y in raw.get(way) or []] for way in ("in", "out")}
+    return out if all(len(p) >= 2 for p in out.values()) else None
+
+
+def two_line_geometry(cfg: Dict[str, Any], W: int, H: int) -> List[Tuple[str, np.ndarray, np.ndarray]]:
+    """(direction, points, normals along the traffic) for the inbound and the outbound line of a video."""
+    lines = clean_lines(cfg.get("lines"))
+    if not lines:
+        return []
+    toward = str(cfg.get("inbound") or "down")
+    away = {"down": "up", "up": "down", "left": "right", "right": "left"}[toward]
+    return [(way, *line_geometry({"line": lines[way], "inbound": axis}, W, H)) for way, axis in (("in", toward), ("out", away))]
+
+
 def _text_contrast_bgr(bgr: Tuple[int, int, int]) -> Tuple[int, int, int]:
     b, g, r = bgr
     lum = 0.299 * r + 0.587 * g + 0.114 * b
@@ -177,6 +195,37 @@ def draw_line(
             cv2.rectangle(img, (lx - pad, ly - th - pad), (lx + tw + pad, ly + pad), black_bgr, -1)
             cv2.rectangle(img, (lx - pad, ly - th - pad), (lx + tw + pad, ly + pad), yellow_bgr, 1)
             cv2.putText(img, text, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, fs, yellow_bgr, ft, cv2.LINE_AA)
+
+
+def draw_two_lines(
+    img: np.ndarray, lines: List[Tuple[str, np.ndarray, np.ndarray]], settings: Settings, count_mode: str = "both"
+) -> None:
+    """Inbound line in green and outbound line in orange, each with one arrow along its traffic."""
+    _, _, _, _, dir_short = settings.direction_Info()
+    z = max(img.shape[0] / 1080.0, 0.55)
+    black = (10, 10, 10)
+    for way, P, N in lines:
+        if count_mode != "both" and way != ("in" if count_mode == "inbound" else "out"):
+            continue
+        col = _OD_BGR_COLORS["inbound" if way == "in" else "outbound"]
+        pts = P.astype(np.int32)
+        cv2.polylines(img, [pts], False, black, max(4, round(5.2 * z)), cv2.LINE_AA)
+        cv2.polylines(img, [pts], False, col, max(2, round(3.0 * z)), cv2.LINE_AA)
+        for px, py in pts.tolist():
+            cv2.circle(img, (px, py), max(5, round(6.0 * z)) + 2, black, -1, cv2.LINE_AA)
+            cv2.circle(img, (px, py), max(5, round(6.0 * z)), col, -1, cv2.LINE_AA)
+        k = len(N) // 2
+        mid = (P[k] + P[k + 1]) / 2
+        tip = mid + N[k] * img.shape[0] * 0.085
+        a, b = tuple(int(v) for v in mid), tuple(int(v) for v in tip)
+        cv2.arrowedLine(img, a, b, black, max(3, round(4.8 * z)), cv2.LINE_AA, tipLength=0.28)
+        cv2.arrowedLine(img, a, b, col, max(2, round(2.8 * z)), cv2.LINE_AA, tipLength=0.28)
+        text, fs, ft = dir_short[way].upper(), 0.55 * z, max(1, round(1.6 * z))
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
+        lx, ly, pad = b[0] + round(8 * z), b[1] + th // 2, round(4 * z)
+        cv2.rectangle(img, (lx - pad, ly - th - pad), (lx + tw + pad, ly + pad), black, -1)
+        cv2.rectangle(img, (lx - pad, ly - th - pad), (lx + tw + pad, ly + pad), col, 1)
+        cv2.putText(img, text, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
 
 
 _ARM_BGR_COLORS: Dict[str, Tuple[int, int, int]] = {
@@ -524,13 +573,16 @@ def draw_panel(
 
 # ==================== Scale-Aware NMS & Multi-GPU YOLO Pool ====================
 
-def nms_keep(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
+def nms_keep(boxes: np.ndarray, scores: np.ndarray, iou_thr: float, bike: np.ndarray) -> np.ndarray:
     """Drops double boxes on one vehicle, but keeps vehicles standing close behind each other."""
     keep = np.ones(len(boxes), dtype=bool)
     if len(boxes) > 1:
         order = np.argsort(-scores)
         iou, ios, ratio = overlaps(boxes[order], boxes[order])
         clash = (iou > iou_thr) | ((ios > 0.85) & (ratio > 0.45))
+        # the rider and the lower part of the same motorbike: one box inside the other, standing on the same ground point
+        foot, tall, two = boxes[order, 3], (boxes[:, 3] - boxes[:, 1])[order], bike[order]
+        clash |= (ios > 0.85) & two[:, None] & two & (np.abs(foot[:, None] - foot) < 0.08 * np.maximum(tall[:, None], tall))
         for k in range(1, len(order)):
             keep[order[k]] = not (clash[k, :k] & keep[order[:k]]).any()
     return keep
@@ -618,7 +670,7 @@ class DetectorPool:
         ok = (cls >= 0) & (bw >= small) & (bh >= small) & ~((bw > 0.8 * W) & (bh > 0.8 * H))
         ok &= ~(bike & ((bw > 0.24 * W) | (bw > 2.8 * bh))) & ~(tuk & (bw > 0.58 * W))
         boxes, confs, cls = boxes[ok], confs[ok], cls[ok]
-        keep = nms_keep(boxes, confs, self.settings.nms_iou)
+        keep = nms_keep(boxes, confs, self.settings.nms_iou, cls == COLUMNS.index("Motorbike"))
         return boxes[keep].astype(np.float32), confs[keep].astype(np.float32), cls[keep]
 
     @torch.inference_mode()

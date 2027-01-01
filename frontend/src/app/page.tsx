@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import AddVideoUrlPanel from "@/components/AddVideoUrlPanel";
 import AnalyticsCharts from "@/components/AnalyticsCharts";
+import CorridorPanel from "@/components/CorridorPanel";
 import CustomizationDrawer from "@/components/CustomizationDrawer";
 import FleetSummaryCards from "@/components/FleetSummaryCards";
 import HistoryPanel from "@/components/HistoryPanel";
@@ -304,6 +305,9 @@ export default function DashboardPage() {
               onAdded={pollNow}
               onToast={showToast}
             />
+
+            {/* 15-minute corridor counts in the data entry layout */}
+            <CorridorPanel config={config} />
 
             {/* Frontend Video URL Ingestion & Direction Selector */}
             <AddVideoUrlPanel

@@ -1,6 +1,7 @@
 import { normalizeBackendInput } from "@/lib/defaults";
 import {
   ArmGate,
+  CorridorSheet,
   CountMode,
   GatesInfo,
   HistoryRecord,
@@ -9,6 +10,7 @@ import {
   OdCounts,
   PipelineStatus,
   PresetsPayload,
+  TwoLines,
   UICustomizationConfig,
 } from "@/types/pipeline";
 
@@ -249,13 +251,15 @@ export async function saveLineConfig(
   line: [number, number][],
   inbound: string,
   countMode: CountMode,
-  autoStart: boolean = false
+  autoStart: boolean = false,
+  lines: TwoLines | null = null
 ): Promise<void> {
   const res = await fetch(`${resolveApiBase(backendUrl)}/api/line/${videoNo}`, {
     method: "POST",
     headers: authHeaders(authPinOrToken),
     body: JSON.stringify({
       line,
+      lines,
       inbound,
       count_mode: countMode,
       auto_start: autoStart,
@@ -333,6 +337,12 @@ export async function fetchHistoryList(backendUrl: string): Promise<HistoryRecor
   return data.items || [];
 }
 
+export async function fetchCorridorSheets(backendUrl: string): Promise<CorridorSheet[]> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/corridor`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Corridor sheets HTTP ${res.status}`);
+  return (await res.json()).sheets;
+}
+
 export async function fetchHistoryDetail(
   backendUrl: string,
   historyId: string
@@ -391,6 +401,7 @@ export async function fetchAtomicLivePacket(
   ver: number;
   state: string;
   speed: number;
+  video_sec: number;
   rate: number;
   pct: number;
   clock: string;

@@ -47,6 +47,11 @@ _C20_INBOUND = "down"
 _C25_LINE = [[0.040, 0.575], [0.955, 0.575]]
 _C25_INBOUND = "down"
 
+# Two counting lines for the corridor cameras, one per carriageway. Each runs from the median to past the kerb, square to
+# its own traffic, where vehicles are seen whole: motorbikes at the kerb enter the picture above the old single line.
+_C20_LINES = {"in": [[0.565, 0.620], [1.000, 0.560]], "out": [[0.050, 0.440], [0.460, 0.540]]}
+_C25_LINES = {"in": [[0.610, 0.640], [1.000, 0.540]], "out": [[0.000, 0.680], [0.530, 0.720]]}
+
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
     "inbound": "#22C55E",   # Green (outside -> inside)
@@ -282,15 +287,17 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     },
     "C20": {
         "line": _C20_LINE,
+        "lines": _C20_LINES,
         "inbound": _C20_INBOUND,
         "count_mode": "both",
-        "line_source": "S5 / C20_Lens1 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+        "line_source": "S5 / C20_Lens1 inbound line + outbound line, one per carriageway",
     },
     "C25": {
         "line": _C25_LINE,
+        "lines": _C25_LINES,
         "inbound": _C25_INBOUND,
         "count_mode": "both",
-        "line_source": "S4 / C25_Lens2 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+        "line_source": "S4 / C25_Lens2 inbound line + outbound line, one per carriageway",
     },
 }
 
@@ -547,41 +554,41 @@ S4_FOLDER_URL = f"https://drive.google.com/drive/folders/{S4_FOLDER_ID}"
 S4_S5_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "S5",
-        "name": "Screenline S5 Corridor (Weekday D1 & D2)",
+        "name": "Screenline S5 Corridor",
         "camera_ids": ["C20"],
         "camera_label": "C20 Camera (Lens 1)",
         "default_count_mode": "both",
         "inbound_movements": [
-            "S5 Weekday D1 (07:30–07:35 ref) — Approaching Carriageway",
+            "S5 Direction 1 — approaching carriageway",
         ],
         "outbound_movements": [
-            "S5 Weekday D2 (07:40–07:45 ref) — Receding Carriageway",
+            "S5 Direction 2 — receding carriageway",
         ],
         "internal_movements": [],
         "external_movements": [],
-        "note": "Isolated Google Drive Folder (12 hourly MP4s, 07:00–19:00 on 2026-12-19). Counts Weekday D1 (07:30–07:35) & Weekday D2 (07:40–07:45).",
+        "note": "Google Drive folder with 12 hourly MP4s, 07:00–19:00 on 2026-12-19. Weekday or weekend sheet is chosen from the date of each video.",
         "default_line": _C20_LINE,
         "default_inbound": _C20_INBOUND,
-        "default_line_source": "S5 / C20_Lens1 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+        "default_line_source": CAMERA_DEFAULT_LINES["C20"]["line_source"],
     },
     {
         "place_code": "S4",
-        "name": "Screenline S4 Corridor (Weekday D1 & D2)",
+        "name": "Screenline S4 Corridor",
         "camera_ids": ["C25"],
         "camera_label": "C25 Camera (Lens 2)",
         "default_count_mode": "both",
         "inbound_movements": [
-            "S4 Weekday D1 (07:30–07:35 ref) — Approaching Carriageway",
+            "S4 Direction 1 — approaching carriageway",
         ],
         "outbound_movements": [
-            "S4 Weekday D2 (07:40–07:45 ref) — Receding Carriageway",
+            "S4 Direction 2 — receding carriageway",
         ],
         "internal_movements": [],
         "external_movements": [],
-        "note": "Isolated Google Drive Folder (12 hourly MP4s, 07:00–19:00 on 2026-12-19). Counts Weekday D1 (07:30–07:35) & Weekday D2 (07:40–07:45).",
+        "note": "Google Drive folder with 12 hourly MP4s, 07:00–19:00 on 2026-12-19. Weekday or weekend sheet is chosen from the date of each video.",
         "default_line": _C25_LINE,
         "default_inbound": _C25_INBOUND,
-        "default_line_source": "S4 / C25_Lens2 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+        "default_line_source": CAMERA_DEFAULT_LINES["C25"]["line_source"],
     },
 ]
 
@@ -781,14 +788,14 @@ S4_S5_FOLDERS: List[Dict[str, Any]] = [
     {
         "place_code": "S5",
         "camera_id": "C20",
-        "label": "S5 Folder — Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · C20",
+        "label": "S5 Folder — Direction 1 & 2 · C20",
         "url": S5_FOLDER_URL,
         "count_mode": "both",
     },
     {
         "place_code": "S4",
         "camera_id": "C25",
-        "label": "S4 Folder — Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · C25",
+        "label": "S4 Folder — Direction 1 & 2 · C25",
         "url": S4_FOLDER_URL,
         "count_mode": "both",
     },
@@ -821,6 +828,7 @@ def _make_s4_s5_video(
         "url": f"https://drive.google.com/file/d/{file_id}/view",
         "count_mode": "both",
         "line": cam_line["line"] if cam_line else place["default_line"],
+        "lines": cam_line.get("lines") if cam_line else None,
         "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
         "line_source": cam_line["line_source"] if cam_line else place["default_line_source"],
         "gates": [],
@@ -1089,7 +1097,7 @@ DAY4_POD_A40_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[:31]
 DAY4_POD_RTX4090_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[31:]
 
 # Isolated Screenline S5 & S4 Folder Videos (24 MP4s) for RunPod Pod underground_rose_chimpanzee (wz8nwzmdjq11ah)
-# Source Folder S5 (Weekday D1 07:30-07:35 & D2 07:40-07:45): https://drive.google.com/drive/folders/1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0
+# Source Folder S5: https://drive.google.com/drive/folders/1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0
 S5_VIDEOS: List[Dict[str, Any]] = [
     _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 7, "1XKtrM2wVNUJtMjByzysKdeab54SNymXo"),
     _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 8, "1h5PS7ou2k6NRmxWATO1n093WxNmA3Umg"),
@@ -1105,7 +1113,7 @@ S5_VIDEOS: List[Dict[str, Any]] = [
     _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 18, "1CjaNuLcctWMzODa0XWlLCaypOq2j7FYK"),
 ]
 
-# Source Folder S4 (Weekday D1 07:30-07:35 & D2 07:40-07:45): https://drive.google.com/drive/folders/1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax
+# Source Folder S4: https://drive.google.com/drive/folders/1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax
 S4_VIDEOS: List[Dict[str, Any]] = [
     _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 7, "11G74lCLgmLnawNc-_JXwP2SG3JGOzhFF"),
     _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 8, "1e6l54AEymBkGKK10p_x4FI8CUtwzC7xp"),
@@ -1324,8 +1332,9 @@ def detect_default_line_for_camera(name_or_url: str) -> Optional[Dict[str, Any]]
                 "inbound": matched_vid["inbound"],
                 "line_source": matched_vid.get("line_source", "preset yellow boundary"),
             }
-            if matched_vid.get("count_mode"):
-                res_l["count_mode"] = matched_vid["count_mode"]
+            for key in ("count_mode", "lines"):
+                if matched_vid.get(key):
+                    res_l[key] = matched_vid[key]
             return res_l
         return None
     cam_id = detect_camera_id(name_or_url)

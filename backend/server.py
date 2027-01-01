@@ -24,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 
 from .config import COLUMNS, DIRECTIONS, apply_ui_overrides
+from .corridor import build_sheets
 from .downloader import free_disk_gb
 from .engine import PipelineHub, query_gpu_stats
 from .log_manager import LOG
@@ -32,10 +33,11 @@ from .survey_presets import (
     PLACE_BY_CODE,
     PLACE_OD_SPECS,
     detect_default_gates_for_camera,
+    detect_default_line_for_camera,
     get_presets_payload,
     resolve_footage_stem,
 )
-from .vision import fit_inbound, line_geometry, moving_tracks, suggest_line
+from .vision import clean_lines, fit_inbound, line_geometry, moving_tracks, suggest_line, two_line_geometry
 
 
 def _verify_mutation_auth(hub: PipelineHub, req: Request, body: Optional[Dict[str, Any]] = None) -> None:
@@ -354,6 +356,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "speed": snap["speed"],
             "rate": snap["rate"],
             "pct": snap["pct"],
+            "video_sec": round(st._progress_pct_and_sec()[1], 3),
             "clock": snap["clock"],
             "count_mode": snap["count_mode"],
             "can_resume": snap.get("can_resume", False),
@@ -377,6 +380,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "line": j["line"],
             "inbound": j["inbound"],
             "count_mode": j.get("count_mode", "both"),
+            "lines": clean_lines(j.get("lines")),
+            "default_lines": clean_lines((detect_default_line_for_camera(j["name"]) or {}).get("lines")),
             "source": j.get("line_source", ""),
             "auto": auto,
             "auto_inbound": fit_inbound(auto, hub.settings.default_inbound, j["width"], j["height"]) if auto else None,
@@ -431,11 +436,15 @@ def create_app(hub: PipelineHub) -> FastAPI:
         body = await req.json()
         _verify_mutation_auth(hub, req, body)
         try:
-            line = [[round(float(x), 4), round(float(y), 4)] for x, y in body["line"]]
-            if not 2 <= len(line) <= 20 or not all(0 <= v <= 1 for p in line for v in p):
-                raise ValueError("Place between 2 and 20 points inside the video frame")
-            if any(np.hypot(b[0] - a[0], b[1] - a[1]) < 0.004 for a, b in zip(line, line[1:])):
-                raise ValueError("Two anchor points overlap")
+            lines = clean_lines(body.get("lines"))
+            if body.get("lines") and not lines:
+                raise ValueError("Place at least 2 points for both the inbound and the outbound line")
+            line = lines["in"] if lines else [[round(float(x), 4), round(float(y), 4)] for x, y in body["line"]]
+            for part in lines.values() if lines else (line,):
+                if not 2 <= len(part) <= 20 or not all(0 <= v <= 1 for p in part for v in p):
+                    raise ValueError("Place between 2 and 20 points inside the video frame")
+                if any(np.hypot(b[0] - a[0], b[1] - a[1]) < 0.004 for a, b in zip(part, part[1:])):
+                    raise ValueError("Two anchor points overlap")
             inbound = fit_inbound(
                 line,
                 str(body.get("inbound", j.get("inbound", "left"))).lower(),
@@ -445,8 +454,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
             count_mode = str(body.get("count_mode", j.get("count_mode", "both"))).lower()
             if count_mode not in ("both", "inbound", "outbound"):
                 count_mode = "both"
-            new = {"line": line, "inbound": inbound, "count_mode": count_mode}
+            new = {"line": line, "lines": lines, "inbound": inbound, "count_mode": count_mode}
             line_geometry(new, j["width"], j["height"])
+            two_line_geometry(new, j["width"], j["height"])
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=f"Line not saved: {exc}")
 
@@ -455,7 +465,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
         saved = json.loads(lines_file.read_text(encoding="utf-8")) if lines_file.is_file() else {}
         saved[j["name"]] = new
         lines_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        LOG.ok("LINE", f"Video {no} yellow counting line updated: mode={count_mode.upper()} inbound={inbound} pts={line}")
+        LOG.ok("LINE", f"Video {no} counting line updated: mode={count_mode.upper()} inbound={inbound} pts={lines or line}")
 
         if st.state == "waiting" and st.cap is None and not body.get("auto_start"):
             st.render_initial_preview()
@@ -724,6 +734,41 @@ def create_app(hub: PipelineHub) -> FastAPI:
             "report": hub.final_report,
             "history": hub.history.list_entries(),
         }
+
+    # ==================== Corridor Sheets (THRIVE data entry layout) ====================
+
+    @app.get("/api/corridor")
+    def api_corridor() -> Dict[str, Any]:
+        sheets = build_sheets(hub.streams)
+        for sheet in sheets:
+            for f in sheet["files"]:
+                del f["text"]
+        return {"sheets": sheets}
+
+    @app.get("/api/corridor.zip")
+    def api_corridor_zip() -> Response:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for sheet in build_sheets(hub.streams):
+                for f in sheet["files"]:
+                    zf.writestr(f"Corridor/{sheet['day_type']}/{f['name']}", f["text"])
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": "attachment; filename=corridor_sheets.zip"},
+        )
+
+    @app.get("/api/corridor/{filename}")
+    def api_corridor_csv(filename: str) -> Response:
+        for sheet in build_sheets(hub.streams):
+            for f in sheet["files"]:
+                if f["name"] == filename:
+                    return Response(
+                        content=f["text"],
+                        media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+                    )
+        raise HTTPException(status_code=404, detail="No corridor sheet with this name")
 
     @app.get("/api/download_all.zip")
     def api_zip(

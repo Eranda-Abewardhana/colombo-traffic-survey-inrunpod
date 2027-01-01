@@ -1,0 +1,38 @@
+"""Cards of an earlier run come back after a restart of the pod, with their counts and the two lines."""
+
+import json
+
+import pytest
+
+pytest.importorskip("torch")
+pytest.importorskip("gdown")
+
+from backend.config import Settings  # noqa: E402
+from backend.counting import COUNTING_VERSION  # noqa: E402
+from backend.engine import PipelineHub  # noqa: E402
+
+
+def card(no, hour, state, pct):
+    return {
+        "no": no, "name": f"C25_Lens2_2026-12-19_{hour:02d}-00_to_{hour + 1:02d}-00.mp4", "state": state, "pct": pct, "count_mode": "both",
+        "place_code": "S4", "line": [[0.04, 0.575], [0.955, 0.575]], "inbound": "down", "line_source": "S4 / C25_Lens2 Calibrated",
+        "duration_s": 3600, "fps": 20.0,
+    }
+
+
+def test_finished_and_half_counted_cards_survive_a_restart(tmp_path):
+    settings = Settings(work_dir=tmp_path / "out", model_dir=tmp_path / "m" / "models", video_dir=tmp_path / "videos", live_dir=tmp_path / "live")
+    settings.work_dir.mkdir()
+    cards = [card(1, 9, "done", 100.0), card(2, 10, "paused", 40.0), card(3, 11, "waiting", 0.0)]
+    (settings.work_dir / "workspace_state.json").write_text(json.dumps({"videos": cards}), encoding="utf-8")
+    head = "name,camera_id,place_code,place_name,date,playback_s,time_s,clock,dir_key,direction,category,co2_kg,track_id,model_category,freight_prob\n"
+    for no in (1, 2):
+        row = f"v,C25,S4,x,2026-12-19,5.0,5.0,09:00:05,in,INBOUND,Car,0.1,{no},Car,\n"
+        (settings.work_dir / f"events_video{no}_from0min.csv").write_text(head + row, encoding="utf-8")
+    hub = PipelineHub(settings)
+    assert hub.restore_workspace_from_disk() == 3
+    got = {s.job["no"]: s for s in hub.streams}
+    assert [got[n].state for n in (1, 2, 3)] == ["done", "paused", "waiting"]
+    assert [len(got[n].rows) for n in (1, 2, 3)] == [1, 1, 0]
+    assert all(s.job["lines"] for s in hub.streams)
+    assert got[1].counting_version < COUNTING_VERSION  # counted by the earlier method, so never mixed with new counts

@@ -48,19 +48,19 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "S4_S5_ALL",
     label: "S4 & S5 · All 24",
-    sublabel: "Isolated Screenline Folders · S5 (C20) & S4 (C25) · Weekday D1 & D2",
+    sublabel: "Isolated Screenline Folders · S5 (C20) & S4 (C25) · inbound + outbound line",
     match: (v) => isS4S5(v),
   },
   {
     id: "S5_C20",
     label: "S5 Folder · C20 (12)",
-    sublabel: "Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · Lens 1",
+    sublabel: "Direction 1 & 2 · Lens 1",
     match: (v) => isS4S5(v) && v.camera_id === "C20",
   },
   {
     id: "S4_C25",
     label: "S4 Folder · C25 (12)",
-    sublabel: "Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · Lens 2",
+    sublabel: "Direction 1 & 2 · Lens 2",
     match: (v) => isS4S5(v) && v.camera_id === "C25",
   },
   {
@@ -379,9 +379,9 @@ export default function SurveyPresetsPanel({
               {isIsolatedS4S5 ? (
                 <>
                   Isolated RunPod dataset for <b style={{ color: "var(--ui-accent)" }}>S5 (C20_Lens1)</b> &amp;{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> Google Drive folders — Weekday{" "}
-                  <b style={{ color: "var(--ui-text)" }}>D1 (07:30–07:35)</b> &amp;{" "}
-                  <b style={{ color: "var(--ui-text)" }}>D2 (07:40–07:45)</b> with pre-calibrated dual-carriageway yellow lines.
+                  <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> Google Drive folders, with one{" "}
+                  <b style={{ color: "var(--ui-text)" }}>inbound</b> and one{" "}
+                  <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.
                 </>
               ) : (
                 <>

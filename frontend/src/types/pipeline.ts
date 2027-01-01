@@ -53,6 +53,12 @@ export interface CrossingFlashEvent {
   tid: number;
 }
 
+/** One counting line per carriageway. */
+export interface TwoLines {
+  in: [number, number][];
+  out: [number, number][];
+}
+
 export interface VideoSnapshot {
   no: number;
   name: string;
@@ -68,6 +74,7 @@ export interface VideoSnapshot {
   fps: number;
   count_mode: CountMode;
   line: [number, number][];
+  lines?: TwoLines | null;
   line_source: string;
   inbound: string;
   place_code?: string;
@@ -162,8 +169,22 @@ export interface LogsResponse {
   error: string | null;
 }
 
+export interface CorridorSheet {
+  place_code: string;
+  date: string;
+  weekday: string;
+  day_type: "Weekday" | "Weekend";
+  hours: { video_no: number; hour: string; state: string; pct: number }[];
+  bins: number;
+  bins_counted: number;
+  notes: string[];
+  files: { direction: 1 | 2; label: string; name: string; total: number }[];
+}
+
 export interface LineInfo {
   line: [number, number][];
+  lines?: TwoLines | null;
+  default_lines?: TwoLines | null;
   inbound: "left" | "right" | "up" | "down";
   count_mode: CountMode;
   source: string;

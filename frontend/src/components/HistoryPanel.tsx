@@ -24,9 +24,9 @@ import {
   uploadHistoryBackupZip,
 } from "@/lib/api";
 import { CANONICAL_CATEGORIES } from "@/lib/defaults";
+import { countEventsUpTo, momentTable } from "@/lib/replay";
 import {
   HistoryRecord,
-  HistoryTimelineEvent,
   UICustomizationConfig,
 } from "@/types/pipeline";
 
@@ -39,31 +39,13 @@ interface HistoryPanelProps {
   onToast: (msg: string) => void;
 }
 
-const PLAYBACK_SPEEDS = [0.5, 1, 1.5, 2, 3, 4] as const;
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.5, 2, 3, 4] as const;
 
 function formatSec(sec: number): string {
   const s = Math.max(0, sec || 0);
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${String(m).padStart(2, "0")}:${r.toFixed(1).padStart(4, "0")}`;
-}
-
-/**
- * Binary search upper_bound: returns number of sorted events with p_s <= currentTime.
- */
-function countEventsUpTo(events: HistoryTimelineEvent[], currentTime: number): number {
-  let lo = 0;
-  let hi = events.length;
-  const target = currentTime + 0.02; // slight 20ms frame tolerance
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (events[mid].p_s <= target) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return lo;
 }
 
 export default function HistoryPanel({
@@ -138,44 +120,12 @@ export default function HistoryPanel({
   }, [activeReplay]);
 
   // Precompute prefix sums so any playback moment computes exact 6-category IN/OUT/INT/EXT counts in O(1)!
-  const prefixSums = useMemo(() => {
-    const events = activeReplay?.events || [];
-    const zero = () => ({ Car: 0, Van: 0, Motorbike: 0, "Three-wheel": 0, Bus: 0, Freight: 0, Total: 0 });
-    const inSnaps: Record<string, number>[] = [zero()];
-    const outSnaps: Record<string, number>[] = [zero()];
-    const intSnaps: Record<string, number>[] = [zero()];
-    const extSnaps: Record<string, number>[] = [zero()];
-    for (let i = 0; i < events.length; i++) {
-      const ev = events[i];
-      const nextIn = { ...inSnaps[i] };
-      const nextOut = { ...outSnaps[i] };
-      const nextInt = { ...intSnaps[i] };
-      const nextExt = { ...extSnaps[i] };
-      if (ev.dir === "in") {
-        nextIn[ev.cat] = (nextIn[ev.cat] || 0) + 1;
-        nextIn.Total += 1;
-      } else if (ev.dir === "internal") {
-        nextInt[ev.cat] = (nextInt[ev.cat] || 0) + 1;
-        nextInt.Total += 1;
-      } else if (ev.dir === "external") {
-        nextExt[ev.cat] = (nextExt[ev.cat] || 0) + 1;
-        nextExt.Total += 1;
-      } else {
-        nextOut[ev.cat] = (nextOut[ev.cat] || 0) + 1;
-        nextOut.Total += 1;
-      }
-      inSnaps.push(nextIn);
-      outSnaps.push(nextOut);
-      intSnaps.push(nextInt);
-      extSnaps.push(nextExt);
-    }
-    return { inSnaps, outSnaps, intSnaps, extSnaps };
-  }, [activeReplay]);
+  const prefixSums = useMemo(() => momentTable(activeReplay?.events || []), [activeReplay]);
 
-  const momentIn = prefixSums.inSnaps[activeEventIdx] || prefixSums.inSnaps[0];
-  const momentOut = prefixSums.outSnaps[activeEventIdx] || prefixSums.outSnaps[0];
-  const momentInt = prefixSums.intSnaps[activeEventIdx] || prefixSums.intSnaps[0];
-  const momentExt = prefixSums.extSnaps[activeEventIdx] || prefixSums.extSnaps[0];
+  const momentIn = prefixSums.in[activeEventIdx] || prefixSums.in[0];
+  const momentOut = prefixSums.out[activeEventIdx] || prefixSums.out[0];
+  const momentInt = prefixSums.internal[activeEventIdx] || prefixSums.internal[0];
+  const momentExt = prefixSums.external[activeEventIdx] || prefixSums.external[0];
   const hasOdHistory = Boolean(
     activeReplay &&
       ((activeReplay.final_counts?.internal?.Total || 0) > 0 ||

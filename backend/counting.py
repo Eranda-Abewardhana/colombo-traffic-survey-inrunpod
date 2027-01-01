@@ -23,7 +23,7 @@ from scipy.optimize import linear_sum_assignment
 from .config import COLUMNS
 
 BIKE = COLUMNS.index("Motorbike")
-COUNTING_VERSION = 2  # stored with every run: counts of different versions are never mixed inside one video
+COUNTING_VERSION = 3  # stored with every run: counts of different versions are never mixed inside one video
 
 MOVE_MIN = 0.7        # A vehicle counts after moving 0.7 x its own size
 MIN_FRAMES = 5        # ...seen in at least this many frames while moving
@@ -425,6 +425,72 @@ class LineRule:
         return Trip(t, "in" if hit[1] else "out", t.f[-1], inferred=True) if hit else None
 
 
+class TwoLineRule:
+    """Two carriageways, each with its own line: an inbound line and an outbound line.
+
+    A line counts only vehicles that cross it in its own direction. So a line can lie where vehicles on its carriageway are
+    seen best, can reach past the kerb, and a box that jumps around on the other carriageway never counts for it.
+    `lines` holds (direction "in" / "out", points, normals that point the way the traffic on this line drives).
+    """
+
+    EDGE_STEPS = 6  # a vehicle already in sight when the video starts was counted in the video before
+
+    def __init__(self, lines: Sequence[Tuple[str, np.ndarray, np.ndarray]], width: int, height: int) -> None:
+        self.scale = float(max(width, height))
+        self.lines: List[Tuple[str, Boundary]] = []
+        for way, points, normals in lines:
+            ahead = points.mean(axis=0) + normals.mean(axis=0) * self.scale
+            points = np.array(points, float)
+            for end, inner in ((0, 1), (-1, -2)):  # a line that ends at the picture edge goes on outside the picture
+                x, y = points[end]
+                if min(x, width - x) < 0.01 * width or min(y, height - y) < 0.01 * height:
+                    out = points[end] - points[inner]
+                    points[end] += out / np.hypot(*out) * 0.25 * self.scale
+            self.lines.append((way, Boundary(way, points, (float(ahead[0]), float(ahead[1])))))
+
+    def start(self, t: Track, p: Point) -> None:
+        pass
+
+    def progress(self, way: str, p: Point) -> float:
+        """How far p lies past the middle of a line, along the traffic of that line (negative: still before it)."""
+        line = next(b for name, b in self.lines if name == way)
+        return sum((p[0] - line.middle[0]) * n[0] + (p[1] - line.middle[1]) * n[1] for _, _, n in line.segments)
+
+    def crossed(self, p: Point, q: Point) -> Optional[str]:
+        """Direction of the line that p -> q crosses the right way."""
+        hits = [(hit[0], way) for way, line in self.lines if (hit := line.crossing(p, q)) and hit[1]]
+        return min(hits)[1] if hits else None
+
+    def advance(self, t: Track, p: Point, q: Point, step: int) -> None:
+        way = self.crossed(p, q)
+        if way:
+            t.exit = (way, step, False)
+
+    def leave(self, t: Track) -> Optional[Trip]:
+        assert t.exit is not None
+        return Trip(t, t.exit[0], t.exit[1])
+
+    def finish(self, t: Track) -> Optional[Trip]:
+        """Hidden behind another vehicle while it passed the line: first seen driving just behind it, or lost just before it.
+        One that started from a parking place, or that the start or end of the video cut off, did not pass unseen."""
+        for at_start, cut_off in ((True, t.f[0] < self.EDGE_STEPS), (False, bool(t.info.get("video_end")))):
+            seq = t.path[:6] if at_start else t.path[-6:]
+            if cut_off or len(seq) < 3:
+                continue
+            (px, py), (qx, qy) = seq[0], seq[-1]
+            own = float(np.median(size(np.array(t.box[:6] if at_start else t.box[-6:]))))
+            moved = math.hypot(qx - px, qy - py)
+            if moved < 0.15 * own:
+                continue
+            k = 1.5 * own / moved
+            a, b = ((px - (qx - px) * k, py - (qy - py) * k), (px, py)) if at_start else ((qx, qy), (qx + (qx - px) * k, qy + (qy - py) * k))
+            way = self.crossed(a, b)
+            if way:
+                t.info["seen_after_line"] = at_start
+                return Trip(t, way, t.f[0] if at_start else t.f[-1], inferred=True)
+        return None
+
+
 # ==================== Tracking + counting ====================
 
 class TripCounter:
@@ -441,6 +507,7 @@ class TripCounter:
         self.settle = max(3, round(SETTLE_S * fps))
         self.unassigned = 0               # drove through the junction but fits no movement in the survey table
         self.rejoined = 0
+        self.split = 0                    # oncoming vehicles found on the track of a counted one
 
     # ---------- public ----------
     def update(self, step: int, det: Detections, still: np.ndarray) -> Tuple[List[Track], List[Trip]]:
@@ -478,7 +545,7 @@ class TripCounter:
             if not t.settled and step - t.f[0] >= self.settle and len(t.f) >= 3:
                 t = self.live[k] = self._rejoin(t)
             if t.settled and t.f[-1] == step:
-                self._follow(t, trips)
+                self.live[k] = self._follow(t, trips)
         waiting: List[Track] = []
         for t in self.ended:
             (self._close(t, trips) if step - t.f[-1] > t.info["wait"] else waiting.append(t))
@@ -492,6 +559,7 @@ class TripCounter:
         """End of the video."""
         trips: List[Trip] = []
         for t in self.live:
+            t.info["video_end"] = True
             self._end(t, trips)
         self.live = []
         for t in self.ended:
@@ -529,16 +597,20 @@ class TripCounter:
         ri, cj = {i for i, _ in hit}, {j for _, j in hit}
         return hit, [i for i in range(len(tracks)) if i not in ri], [j for j in range(len(box)) if j not in cj]
 
+    def _vote(self, b: np.ndarray, s: float) -> float:
+        """Weight of one box for the vehicle type of the whole trip: big, clear, uncut views weigh most."""
+        x1, y1, x2, y2 = (float(v) for v in b)
+        cut = x1 <= 3 or y1 <= 3 or x2 >= self.w - 3 or y2 >= self.h - 3
+        return float(s) * (0.002 + (x2 - x1) * (y2 - y1) / (self.w * self.h)) * (0.3 if cut else 1.0)
+
     def _extend(self, t: Track, step: int, b: np.ndarray, s: float, c: int, still: bool) -> None:
         if t.f:
             last = t.box[-1]
             move = ((b[:2] + b[2:]) - (last[:2] + last[2:])) / 2 / (step - t.f[-1])
             t.v = move if len(t.f) == 1 else 0.6 * t.v + 0.4 * move
         t.bike = 0.85 * t.bike + 0.15 * (c == BIKE)
-        x1, y1, x2, y2 = (float(v) for v in b)
-        cut = x1 <= 3 or y1 <= 3 or x2 >= self.w - 3 or y2 >= self.h - 3
-        # vehicle type from the whole trip: big, clear, uncut views weigh most
-        t.votes[c] += float(s) * (0.002 + (x2 - x1) * (y2 - y1) / (self.w * self.h)) * (0.3 if cut else 1.0)
+        x1, _, x2, y2 = (float(v) for v in b)
+        t.votes[c] += self._vote(b, s)
         t.f.append(step)
         t.box.append(b)
         t.conf.append(float(s))
@@ -587,7 +659,7 @@ class TripCounter:
             return
         if not t.settled:
             t = self._rejoin(t)
-        self._follow(t, trips, to_end=True)
+        t = self._follow(t, trips, to_end=True)
         p, v, s, grow = self._end_state(t, True)
         still = bool(np.hypot(*v) < 0.25 * s)
         if not still:  # a waiting vehicle being covered by another one: only its box shrinks
@@ -649,11 +721,11 @@ class TripCounter:
         return a
 
     # ---------- counting ----------
-    def _follow(self, t: Track, trips: List[Trip], to_end: bool = False) -> None:
-        """Moves the smoothed ground path forward and asks the rule whether the trip is complete."""
-        n = len(t.feet)
-        upto = n if to_end else n - 2
-        while t.checked < upto and not t.closed_for_counting:
+    def _follow(self, t: Track, trips: List[Trip], to_end: bool = False) -> Track:
+        """Moves the smoothed ground path forward and asks the rule whether the trip is complete.
+        Returns the track, or the part of it that belongs to another vehicle."""
+        two_lines = isinstance(self.rule, TwoLineRule)
+        while t.checked < len(t.feet) - (0 if to_end else 2) and (two_lines or not t.closed_for_counting):
             k = t.checked
             near = t.feet[max(0, k - 2) : k + 3]
             p = (sorted(x for x, _ in near)[len(near) // 2], sorted(y for _, y in near)[len(near) // 2])
@@ -662,9 +734,35 @@ class TripCounter:
             if len(t.path) == 1:
                 self.rule.start(t, p)
                 continue
+            if t.closed_for_counting:
+                way = self.rule.crossed(t.path[-2], p)
+                if t.exit and way and way != t.exit[0]:
+                    return self._follow(self._split(t, way), trips, to_end)
+                continue
             self.rule.advance(t, t.path[-2], p, t.f[k])
             if t.exit and self._is_trip(t):
                 self._left(t, trips)
+        return t
+
+    def _split(self, t: Track, way: str) -> Track:
+        """A counted vehicle drove out of sight in the far queue and its track went on with an oncoming one, which now crosses
+        the other line. Cuts the track where it turned round and returns the second part as a vehicle of its own."""
+        assert t.exit is not None
+        since = next(k for k in range(t.checked) if t.f[k] >= t.exit[1])
+        cut = max(1, min(range(since, t.checked), key=lambda k: self.rule.progress(way, t.path[k])))
+        new = Track(self.next_id)
+        self.next_id += 1
+        for key in ("f", "box", "conf", "cls", "still", "feet"):
+            setattr(new, key, getattr(t, key)[cut:])
+            del getattr(t, key)[cut:]
+        del t.path[cut:]
+        t.checked = cut
+        for b, s, c in zip(new.box, new.conf, new.cls):
+            new.votes[c] += self._vote(b, s)
+        t.votes = np.maximum(t.votes - new.votes, 0.0)
+        new.v, new.bike, new.settled = t.v, t.bike, True
+        self.split += 1
+        return new
 
     def _left(self, t: Track, trips: List[Trip]) -> None:
         """The vehicle has clearly moved and has left the junction."""
@@ -703,7 +801,7 @@ class TripCounter:
             far = math.hypot(q[0] - p[0], q[1] - p[1])
             speed = max(float(np.hypot(*a.v)), float(np.hypot(*t.v))) * self.fps
             ahead = far < 0.7 * own or _toward(p, _heading(a.path, sa, at_start=False), q) > 0
-            if max(sa, sb) <= 2.2 * min(sa, sb) and ahead and far <= own + 1.5 * speed * gap:
+            if max(sa, sb) <= (3.0 if isinstance(self.rule, TwoLineRule) else 2.2) * min(sa, sb) and ahead and far <= own + 1.5 * speed * gap:
                 found.append((far / own + 0.3 * gap, a.id, a))
         return min(found)[2] if found else None
 
@@ -723,14 +821,38 @@ class TripCounter:
 
     def _count(self, trip: Trip, trips: List[Trip], covered: float = 0.7) -> None:
         t = trip.track
-        if self._rides_on_counted(t, covered):
+        if isinstance(self.rule, TwoLineRule):
+            self._forget_standing(t, trip.step)
+        other = self._rides_on_counted(t, covered)
+        if other or (t.info.get("seen_after_line") and self._continues_counted(t)):
+            if other and isinstance(self.rule, TwoLineRule):
+                other.votes += t.votes  # the whole truck decides the type, not the box around its cab
             t.duplicate = True
             return
         t.trip = trip
         self.recent.append(t)
         trips.append(trip)
 
-    def _rides_on_counted(self, t: Track, covered: float) -> bool:
+    def _forget_standing(self, t: Track, crossed: int) -> None:
+        """A parked vehicle that a passing one covered can pass its track on to it. Only the part that drove is the counted
+        vehicle: the type and the search for double boxes must not use the parked one."""
+        end = run = 0
+        drive = sum(f <= crossed for f in t.f) + MIN_FRAMES
+        for k, still in enumerate(t.still[: drive - MIN_FRAMES]):
+            run = run + 1 if still else 0
+            if run >= self.fps:
+                end = k + 1
+        if not end or len(t.f) - end < MIN_FRAMES or np.mean(t.still[end:drive]) > 0.3:
+            return
+        for part in (t.f, t.box, t.conf, t.cls, t.still, t.feet, t.path):
+            del part[:end]
+        t.checked = len(t.path)
+        t.trimmed = True
+        t.votes = np.zeros(len(COLUMNS))
+        for b, s, c in zip(t.box, t.conf, t.cls):
+            t.votes[c] += self._vote(b, s)
+
+    def _rides_on_counted(self, t: Track, covered: float) -> Optional[Track]:
         """Two tracks on top of each other for most of the shorter one's life are one vehicle with two boxes (front and whole)."""
         for o in self.recent:
             if o.f[-1] < t.f[0] or o.f[0] > t.f[-1] or o.is_bike() != t.is_bike():
@@ -744,11 +866,43 @@ class TripCounter:
             b = np.stack([np.interp(f[both], long.f, lb[:, k]) for k in range(4)], 1)
             wh = np.clip(np.minimum(a[:, 2:], b[:, 2:]) - np.maximum(a[:, :2], b[:, :2]), 0, None)
             if np.median(wh.prod(1) / np.minimum(size(a), size(b)) ** 2) > covered:
+                return o
+        return None
+
+    def _continues_counted(self, t: Track) -> bool:
+        """First seen just behind the line where a counted vehicle was lost moments before: the same one."""
+        p, own = centre(t.box[0]), float(size(t.box[0]))
+        cars = ("Car", "Van")
+        for o in self.recent:
+            gap, last = (t.f[0] - o.f[-1]) / self.fps, float(size(o.box[-1]))
+            alike = o.category() == t.category() or (o.category() in cars and t.category() in cars)
+            if o is t or o.info.get("gone") or not -0.5 <= gap <= 1.5 or not alike or max(own, last) > 2.5 * min(own, last):
+                continue
+            speed = max(float(np.hypot(*o.v)), float(np.hypot(*t.v))) * self.fps
+            if float(np.hypot(*(p - centre(o.box[-1])))) <= own + speed * max(gap, 0.0):
                 return True
         return False
 
+    def _drove(self, t: Track) -> bool:
+        """Drove a long, straight and steady way. In dense traffic the next vehicles pass the same places within seconds,
+        so the boxes of a moving vehicle can look like standing ones."""
+        b = median_filter(np.array(t.box, float), size=(5, 1), mode="nearest")
+        idx = np.unique(np.linspace(0, len(b) - 1, min(len(b), 150)).astype(int))
+        p, s = centre(b[idx]), size(b[idx])
+        d = np.hypot(p[:, None, 0] - p[None, :, 0], p[:, None, 1] - p[None, :, 1])
+        i, j = sorted(np.unravel_index(d.argmax(), d.shape))
+        own = float(np.median(s[i : j + 1]))
+        if d[i, j] < max(2.0 * own, 0.1 * self.h) or overlaps(b[idx[i]][None], b[idx[j]][None])[1][0, 0] > 0.05:
+            return False
+        steps = np.hypot(*np.diff(p[i : j + 1], axis=0).T)
+        way = p[np.unique(np.linspace(i, j, 7).astype(int))]
+        steady = steps[steps < 0.5 * own].sum()  # a track that hops along a row of parked vehicles moves in jumps
+        return bool(steady >= 0.7 * steps.sum() and d[i, j] >= 0.8 * np.hypot(*np.diff(way, axis=0).T).sum())
+
     def _is_trip(self, t: Track) -> bool:
         """The vehicle has clearly left its spot (a parked one, or a sign, never does)."""
+        if len(t.f) >= MIN_FRAMES and isinstance(self.rule, TwoLineRule) and self._drove(t):
+            return True
         go = np.flatnonzero(~np.array(t.still))  # boxes that are not standing in one place
         runs = np.split(go, np.flatnonzero(np.diff(go) > 4) + 1)  # unbroken stretches of driving
         return any(self._travelled(t, run) for run in runs if len(run) >= MIN_FRAMES)

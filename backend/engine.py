@@ -40,8 +40,10 @@ from .counting import (
     Track,
     Trip,
     TripCounter,
+    TwoLineRule,
     standing_flags,
 )
+from .corridor import is_corridor
 from .downloader import (
     VideoDownloader,
     build_deferred_job,
@@ -89,11 +91,13 @@ from .vision import (
     as_csv,
     as_text,
     box_iou,
+    clean_lines,
     clock,
     draw_gates,
     draw_line,
     draw_od_panel,
     draw_panel,
+    draw_two_lines,
     draw_vehicle_box,
     encode_jpg,
     fit_inbound,
@@ -103,9 +107,10 @@ from .vision import (
     resolve_video_identity,
     save_counts,
     smooth_track_box,
+    two_line_geometry,
 )
 
-SPEEDS = [1, 2, 4, 0]  # 0 = Max unthrottled GPU throughput
+SPEEDS = [0.5, 0.75, 1, 2, 4, 0]  # 0.5 and 0.75: slow motion for checking heavy traffic; 0 = Max unthrottled GPU throughput
 CHUNK = 4
 BATCH = 32
 TILE_SECONDS = 0.5
@@ -1072,7 +1077,7 @@ class PipelineHub:
                 resolved_pcode = str(v.get("place_code") or (place["place_code"] if place else "")).strip()
                 resolved_pname = (
                     place["name"]
-                    if newly_assigned_place
+                    if newly_assigned_place or (place and is_corridor(resolved_pcode))
                     else str(v.get("place_name") or (place["name"] if place else ""))
                 )
                 cam_cm = str(cam_line.get("count_mode") or "") if cam_line else ""
@@ -1098,7 +1103,7 @@ class PipelineHub:
                     "start_time": None,
                 }
                 job = build_deferred_job(spec, no, self.settings)
-                job["minutes"] = float(v.get("total_min") or job.get("minutes") or 60.0)
+                job["minutes"] = float(v.get("duration_s") or 0.0) / 60 or float(v.get("total_min") or job.get("minutes") or 60.0)
                 job["fps"] = float(v.get("fps") or job.get("fps") or 20.0)
                 job["width"] = w_est
                 job["height"] = h_est
@@ -1113,7 +1118,7 @@ class PipelineHub:
                 st = Stream(job, self, self.review_dir)
                 st.fps = float(job["fps"] or 20.0)
                 if v.get("speed_chosen") in SPEEDS:
-                    st.set_speed_value(int(v["speed_chosen"]))
+                    st.set_speed_value(v["speed_chosen"])
                 if not st._resume_pending:
                     st.counting_version = int(v.get("counting_version") or 1)
                 st.last_history_id = v.get("last_history_id")
@@ -1175,7 +1180,7 @@ class PipelineHub:
                     tbl = st.table(st.done + 1)
                     if st.rows:
                         st.intervals_cache = tbl.to_dict("records")
-                        self._safe_disk_write(lambda: save_counts(tbl, st.tag, self.settings, cfg=st.job))
+                        st._safe_disk_write(lambda: save_counts(tbl, st.tag, self.settings, cfg=st.job))
                         self.results[:] = [r for r in self.results if r[0]["no"] != no]
                         self.results.append((st.job, st.rows, tbl, None, st.tag))
                     elif v.get("intervals"):
@@ -1197,7 +1202,7 @@ class PipelineHub:
                         st.done = max(st.first, pct_f, max_row_f)
                         st.intervals_cache = st.table(st.done + 1).to_dict("records")
                         st._resume_pending = True
-                        self._safe_disk_write(lambda: st._save_checkpoint())
+                        st._safe_disk_write(lambda: st._save_checkpoint())
                     if orig_state in ("running", "queued", "throttled"):
                         st.state = "queued"
                         if not st.is_source_ready():
@@ -1318,10 +1323,12 @@ class ResourceManager:
         ram_pct = psutil.virtual_memory().percent
         cpu_pct = psutil.cpu_percent(interval=None)
         avg_rt = float(np.mean([s.rate for s in warm])) if warm else None
+        # a video someone slowed down to check it says nothing about how busy the GPU is
+        free_running = [s.rate for s in warm if not (s.speed and s.rate >= 0.9 * s.speed)]
 
         if now - self.last_action >= 15.0:
             mem_tight = (min_free_vram < 1.2) or (ram_pct > 88.0)
-            too_slow = avg_rt is not None and avg_rt < self.min_rt * 0.90
+            too_slow = bool(free_running) and float(np.mean(free_running)) < self.min_rt * 0.90
             self.slow_streak = self.slow_streak + 1 if too_slow else 0
 
             if (mem_tight or self.slow_streak >= 2) and self.effective > self.min_slots and len(running) > self.min_slots:
@@ -1369,8 +1376,8 @@ class Stream:
 
         self.state = "waiting"
         # Runs at full GPU speed unless SMOOTH_LIVE asks for 1x playback or the viewer picks a speed
-        self.speed = SPEEDS[0] if self.settings.smooth_live else 0
-        self.speed_chosen: Optional[int] = None
+        self.speed: float = 1 if self.settings.smooth_live else 0
+        self.speed_chosen: Optional[float] = None
         self.counting_version = COUNTING_VERSION  # method that produced the rows held by this card
         self.cap: Optional[subprocess.Popen] = None
         self.eof = False
@@ -1419,6 +1426,8 @@ class Stream:
         self.gate_polys: List[Tuple[str, np.ndarray, str]] = []
         self.gate_center: np.ndarray = np.array([0.0, 0.0])
         self._load_saved_gates()
+        self.line_geo: List[Tuple[str, np.ndarray, np.ndarray]] = []
+        self._load_two_lines()
 
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 20
         self.credit = 0.0
@@ -1613,6 +1622,28 @@ class Stream:
                         self.job["place_code"] = pl["place_code"]
                         self.job["place_name"] = pl["name"]
 
+    def _load_two_lines(self) -> None:
+        """One line per carriageway: as saved in the editor, otherwise as set for this camera."""
+        lines_file = self.settings.work_dir / "lines.json"
+        try:
+            saved = json.loads(lines_file.read_text(encoding="utf-8")).get(self.job["name"]) if lines_file.is_file() else None
+        except Exception:
+            saved = None
+        if saved:
+            self.job["lines"] = clean_lines(saved.get("lines"))
+            return
+        camera = detect_default_line_for_camera(str(self.job.get("name") or "")) or detect_default_line_for_camera(
+            str(self.job.get("url") or "")
+        )
+        if camera and camera.get("lines") and not self.job.get("gates"):
+            self.job.update(
+                line=[list(p) for p in camera["line"]],
+                lines=clean_lines(camera["lines"]),
+                inbound=camera["inbound"],
+                line_source=camera["line_source"],
+                needs_auto_line=False,
+            )
+
     def _compile_gate_polys(self, w: int, h: int) -> List[Tuple[str, np.ndarray, str]]:
         polys: List[Tuple[str, np.ndarray, str]] = []
         for g in self.job.get("gates") or []:
@@ -1776,12 +1807,16 @@ class Stream:
                     frame.shape[1],
                     frame.shape[0],
                 )
-            draw_line(
-                frame,
-                *line_geometry(self.job, frame.shape[1], frame.shape[0]),
-                self.settings,
-                count_mode=self.count_mode,
-            )
+            two = two_line_geometry(self.job, frame.shape[1], frame.shape[0])
+            if two:
+                draw_two_lines(frame, two, self.settings, count_mode=self.count_mode)
+            else:
+                draw_line(
+                    frame,
+                    *line_geometry(self.job, frame.shape[1], frame.shape[0]),
+                    self.settings,
+                    count_mode=self.count_mode,
+                )
         _, cur_sec = self._progress_pct_and_sec()
         cur_k = int(cur_sec // max(1, self.settings.interval_min * 60))
         draw_panel(
@@ -1858,9 +1893,9 @@ class Stream:
     def next_speed(self) -> None:
         self.set_speed_value(SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)])
 
-    def set_speed_value(self, speed_val: int) -> None:
+    def set_speed_value(self, speed_val: float) -> None:
         if speed_val in SPEEDS:
-            self.speed = self.speed_chosen = speed_val
+            self.speed = self.speed_chosen = SPEEDS[SPEEDS.index(speed_val)]
             lbl = f"{self.speed}x" if self.speed else "Max"
             LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
 
@@ -1930,6 +1965,7 @@ class Stream:
             "pct": round(min(100.0, pct), 1),
             "clock": clock(seen, self.job.get("start_time")),
             "total_min": round(self.job["minutes"], 1),
+            "duration_s": round(self.job["minutes"] * 60, 2),
             "width": self.job["width"],
             "height": self.job["height"],
             "fps": round(self.fps, 1),
@@ -1937,6 +1973,7 @@ class Stream:
             "place_code": self.job.get("place_code", ""),
             "place_name": self.job.get("place_name", ""),
             "line": self.job.get("line", []),
+            "lines": self.job.get("lines"),
             "line_source": self.job.get("line_source", ""),
             "inbound": self.job.get("inbound", "left"),
             "counts_in": dict(totals["in"]),
@@ -2032,6 +2069,7 @@ class Stream:
                 self.N = np.array([[0.0, 1.0]], dtype=float)
             else:
                 raise
+        self.line_geo = [] if self.gate_polys else two_line_geometry(self.job, self.w, self.h)
         self.max_gap = max(6, round(1.5 * fps))
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
         step_fps = fps / self.settings.frame_stride
@@ -2149,6 +2187,8 @@ class Stream:
         self.reader.start()
 
     def _direction_rule(self, step_fps: float) -> Any:
+        if self.line_geo:
+            return TwoLineRule(self.line_geo, self.w, self.h)
         if not self.gate_polys:
             return LineRule(self.P, self.N, self.w, self.h)
         place = str(self.job.get("place_code") or "").upper()
@@ -2223,7 +2263,7 @@ class Stream:
 
     def take(self) -> List[Tuple[int, np.ndarray]]:
         got: List[Tuple[int, np.ndarray]] = []
-        want = max(self.speed, 2) * CHUNK if self.speed else BATCH
+        want = int(max(self.speed, 2) * CHUNK) if self.speed else BATCH
         paced = bool(self.speed) and len(self.ahead) >= self.lookahead  # the look-ahead itself is filled at full speed
         self.credit_at = self.credit_at if paced else time.time()
         if paced:
@@ -2460,6 +2500,8 @@ class Stream:
                     place_code=str(self.job.get("place_code") or ""),
                 )
                 draw_od_panel(canvas, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
+            elif self.line_geo:
+                draw_two_lines(canvas, self.line_geo, self.settings, count_mode=mode)
             else:
                 draw_line(canvas, self.P, self.N, self.settings, count_mode=mode)
             draw_panel(
@@ -2950,7 +2992,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                 target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
                 if target:
                     if "speed" in cmd and cmd["speed"] is not None:
-                        target.set_speed_value(int(cmd["speed"]))
+                        target.set_speed_value(float(cmd["speed"]))
                     else:
                         target.next_speed()
 

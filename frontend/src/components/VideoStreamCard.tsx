@@ -7,10 +7,12 @@ import {
   ChevronUp,
   Download,
   Edit3,
+  FastForward,
   History,
   Maximize2,
   Pause,
   Play,
+  Rewind,
   RotateCcw,
   Square,
   Trash2,
@@ -31,6 +33,8 @@ import {
   UICustomizationConfig,
   VideoSnapshot,
 } from "@/types/pipeline";
+import { RewindBuffer } from "@/lib/rewind";
+import { useRecording } from "@/lib/useRecording";
 
 interface VideoStreamCardProps {
   video: VideoSnapshot;
@@ -61,12 +65,21 @@ interface SyncedFrameMeta {
   recent_event?: CrossingFlashEvent | null;
 }
 
+const SKIP_S = 5;
+
 const SPEED_OPTIONS = [
+  { val: 0.5, label: "0.5×" },
+  { val: 0.75, label: "0.75×" },
   { val: 1, label: "1×" },
   { val: 2, label: "2×" },
   { val: 4, label: "4×" },
   { val: 0, label: "MAX" },
 ] as const;
+
+function minSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
 
 export default function VideoStreamCard({
   video,
@@ -86,6 +99,15 @@ export default function VideoStreamCard({
   const [hasCanvasFrame, setHasCanvasFrame] = useState(false);
   const [syncMeta, setSyncMeta] = useState<SyncedFrameMeta | null>(null);
   const [showIntervals, setShowIntervals] = useState(false);
+
+  // Stepping back on a live card: the picture is played again from a buffer, counting goes on
+  const bufferRef = useRef(new RewindBuffer<SyncedFrameMeta>());
+  const rewindPosRef = useRef<number | null>(null); // moment on screen while stepped back, null = live
+  const drawRef = useRef<((blob: Blob, meta: SyncedFrameMeta) => Promise<void>) | null>(null);
+  const [behindS, setBehindS] = useState<number | null>(null);
+
+  // A finished video plays its saved recording here
+  const recording = useRecording(config.backendUrl, video.last_history_id, onToast);
 
   // Zero-delay binary WebSocket stream (or atomic JSON+Base64 fallback)
   useEffect(() => {
@@ -125,6 +147,24 @@ export default function VideoStreamCard({
       }
     };
 
+    const buffer = bufferRef.current;
+    drawRef.current = drawBlobAndCommitMeta;
+
+    /** New frame from the counter: kept for stepping back, and shown unless the viewer has stepped back. */
+    const receiveFrame = (blob: Blob, meta: SyncedFrameMeta, sec: number) => {
+      const rewound = rewindPosRef.current !== null;
+      const before = buffer.latest;
+      if (before && sec < before.sec - 0.5) leaveRewind(); // the video was started again
+      buffer.push({ sec, blob, meta }, rewound);
+      if (rewindPosRef.current === null) void drawBlobAndCommitMeta(blob, meta);
+    };
+
+    /** Only the state changed, no new picture. */
+    const receiveMeta = (meta: SyncedFrameMeta) => {
+      if (rewindPosRef.current === null) setSyncMeta(meta);
+      else setSyncMeta((shown) => (shown ? { ...shown, state: meta.state, speed: meta.speed, rate: meta.rate } : meta));
+    };
+
     const startHttpAtomicFallback = () => {
       if (cancelled || fallbackTimer !== null) return;
       let busy = false;
@@ -140,7 +180,7 @@ export default function VideoStreamCard({
             const bin = atob(pkt.frame_b64);
             const bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            await drawBlobAndCommitMeta(new Blob([bytes], { type: "image/jpeg" }), {
+            receiveFrame(new Blob([bytes], { type: "image/jpeg" }), {
               ver: pkt.ver,
               state: pkt.state,
               speed: pkt.speed,
@@ -156,9 +196,9 @@ export default function VideoStreamCard({
               od_movement_counts: pkt.od_movement_counts,
               gates_count: pkt.gates_count,
               recent_event: pkt.recent_event,
-            });
+            }, pkt.video_sec);
           } else {
-            setSyncMeta({
+            receiveMeta({
               ver: pkt.ver,
               state: pkt.state,
               speed: pkt.speed,
@@ -226,9 +266,9 @@ export default function VideoStreamCard({
 
           if (!hdr.heartbeat && buf.byteLength > 4 + hdrLen) {
             const jpgBytes = new Uint8Array(buf, 4 + hdrLen);
-            drawBlobAndCommitMeta(new Blob([jpgBytes], { type: "image/jpeg" }), meta);
+            receiveFrame(new Blob([jpgBytes], { type: "image/jpeg" }), meta, hdr.video_sec);
           } else {
-            setSyncMeta(meta);
+            receiveMeta(meta);
           }
         };
 
@@ -250,6 +290,8 @@ export default function VideoStreamCard({
 
     return () => {
       cancelled = true;
+      buffer.clear();
+      leaveRewind();
       if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
       if (wsRef.current) {
         wsRef.current.close();
@@ -257,6 +299,74 @@ export default function VideoStreamCard({
       }
     };
   }, [video.no, config.backendUrl, config.streamMode, video.count_mode]);
+
+  function leaveRewind() {
+    rewindPosRef.current = null;
+    setBehindS(null);
+  }
+
+  const showLive = () => {
+    leaveRewind();
+    const newest = bufferRef.current.latest;
+    if (newest) void drawRef.current?.(newest.blob, newest.meta);
+  };
+
+  /** -5 s / +5 s. Counting is not touched: on a running video only the picture steps back. */
+  const skip = (delta: number) => {
+    if (recording.record) {
+      recording.seek(recording.sec + delta);
+      return;
+    }
+    if (isOver) {
+      if (!video.last_history_id) onToast("This run has no saved recording.");
+      else void recording.open(delta < 0 ? "end" : "start");
+      return;
+    }
+    const buffer = bufferRef.current;
+    const newest = buffer.latest;
+    const first = buffer.first;
+    if (!newest || first === null) return;
+    const from = rewindPosRef.current ?? newest.sec;
+    const to = from + delta;
+    if (to >= newest.sec) {
+      if (delta > 0 && rewindPosRef.current === null) onToast("This is the newest counted moment.");
+      showLive();
+      return;
+    }
+    if (to < first) onToast(`While counting runs you can step back ${Math.round(newest.sec - first)} s.`);
+    rewindPosRef.current = Math.max(first, to);
+    setBehindS(newest.sec - rewindPosRef.current);
+    const frame = buffer.at(rewindPosRef.current);
+    if (frame) void drawRef.current?.(frame.blob, frame.meta);
+  };
+
+  const isRewound = behindS !== null;
+  const rewindRate = (syncMeta?.speed ?? video.speed) || 1;
+  useEffect(() => {
+    if (!isRewound) return;
+    let shownAt = performance.now();
+    let shown: Blob | null = null;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const newest = bufferRef.current.latest;
+      if (rewindPosRef.current === null || !newest) return;
+      const first = bufferRef.current.first ?? 0;
+      rewindPosRef.current = Math.max(first, rewindPosRef.current + ((now - shownAt) / 1000) * rewindRate);
+      shownAt = now;
+      if (rewindPosRef.current >= newest.sec) {
+        showLive();
+        return;
+      }
+      setBehindS(newest.sec - rewindPosRef.current);
+      const frame = bufferRef.current.at(rewindPosRef.current);
+      if (frame && frame.blob !== shown) {
+        shown = frame.blob;
+        void drawRef.current?.(frame.blob, frame.meta);
+      }
+    }, 60);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRewound, rewindRate]);
 
   const sendFastControl = (action: string, extra: Record<string, unknown> = {}) => {
     if (
@@ -313,13 +423,14 @@ export default function VideoStreamCard({
 
   // Use zero-delay frame-synced metadata when available!
   const activeState = syncMeta?.state || video.state;
-  const activeSpeed = syncMeta?.speed ?? video.speed;
+  const isOver = activeState === "done" || activeState === "stopped";
+  const activeSpeed = recording.record ? recording.speed : syncMeta?.speed ?? video.speed;
   const activeRate = syncMeta?.rate ?? video.rate;
   const activePct = syncMeta?.pct ?? video.pct;
   const activeClock = syncMeta?.clock || video.clock;
   const activeMode: CountMode = syncMeta?.count_mode || video.count_mode || "both";
-  const countsIn = syncMeta?.counts_in || video.counts_in;
-  const countsOut = syncMeta?.counts_out || video.counts_out;
+  const countsIn = recording.record ? recording.countsIn : syncMeta?.counts_in || video.counts_in;
+  const countsOut = recording.record ? recording.countsOut : syncMeta?.counts_out || video.counts_out;
   const recentEvt = syncMeta?.recent_event || video.recent_event;
   const canResume = Boolean(
     syncMeta?.can_resume ??
@@ -389,7 +500,7 @@ export default function VideoStreamCard({
               </>
             ) : (
               <>
-                Yellow Line:{" "}
+                {video.lines ? "Counting lines" : "Yellow Line"}:{" "}
                 <b style={{ color: "var(--ui-accent)" }}>{video.line_source || "auto-detected"}</b>
               </>
             )}
@@ -446,6 +557,23 @@ export default function VideoStreamCard({
               className="absolute inset-0 h-full w-full object-contain"
             />
           )}
+          {recording.record && (
+            <video
+              {...recording.videoProps}
+              src={buildMediaUrl(config.backendUrl, `/api/history/${recording.record.id}/video.mp4`, true)}
+              onClick={recording.togglePlay}
+              className="absolute inset-0 z-10 h-full w-full cursor-pointer bg-black object-contain"
+            />
+          )}
+          {behindS !== null && !recording.record && (
+            <button
+              onClick={showLive}
+              className="absolute left-2.5 top-2.5 z-10 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-black text-[#FFD600]"
+              title="Back to the newest counted moment"
+            >
+              {behindS.toFixed(0)} s back · Go to live
+            </button>
+          )}
           <canvas
             ref={canvasRef}
             className={`absolute inset-0 h-full w-full object-contain ${
@@ -478,7 +606,7 @@ export default function VideoStreamCard({
 
           <button
             onClick={toggleFullscreen}
-            className="absolute right-2.5 top-2.5 rounded-lg border border-[#FFD600] bg-black/80 p-1.5 text-[#FFD600] opacity-90 transition sm:right-3 sm:top-3 sm:opacity-0 sm:group-hover:opacity-100"
+            className="absolute right-2.5 top-2.5 z-20 rounded-lg border border-[#FFD600] bg-black/80 p-1.5 text-[#FFD600] opacity-90 transition sm:right-3 sm:top-3 sm:opacity-0 sm:group-hover:opacity-100"
             title="Toggle fullscreen"
           >
             <Maximize2 className="h-4 w-4" />
@@ -541,6 +669,32 @@ export default function VideoStreamCard({
           </div>
         )}
 
+        {/* Position in the saved recording */}
+        {recording.record && (
+          <div className="flex items-center gap-2 text-xs">
+            <input
+              type="range"
+              min={0}
+              max={recording.duration || 1}
+              step={0.1}
+              value={recording.sec}
+              onChange={(e) => recording.seek(Number(e.target.value))}
+              className="h-2 flex-1 cursor-pointer accent-[#FFD600]"
+              aria-label="Position in the recording"
+            />
+            <span className="font-mono font-bold">
+              {minSec(recording.sec)} / {minSec(recording.duration)}
+            </span>
+            <button
+              onClick={recording.close}
+              className="rounded-lg border px-2 py-1 font-bold transition hover:border-[#FFD600]"
+              style={{ borderColor: "var(--ui-border)" }}
+            >
+              Close recording
+            </button>
+          </div>
+        )}
+
         {/* Player Transport Bar: Play/Resume, Restart 0%, Pause, Stop, Speed 1x/2x/4x/Max, Yellow Line */}
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2 text-xs"
@@ -550,16 +704,35 @@ export default function VideoStreamCard({
           }}
         >
           <div className="flex flex-wrap items-center gap-1.5">
+            {isOver && video.last_history_id && (
+              <button
+                onClick={() => (recording.record ? recording.togglePlay() : void recording.open("start"))}
+                disabled={recording.loading}
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black text-black transition hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: "var(--ui-accent)" }}
+                title="Play the counted recording here"
+              >
+                {recording.playing ? <Pause className="h-3.5 w-3.5 fill-black" /> : <Play className="h-3.5 w-3.5 fill-black" />}
+                {recording.loading ? "Opening..." : recording.playing ? "Pause video" : "Play video"}
+              </button>
+            )}
+
             <button
-              onClick={() =>
+              onClick={() => {
+                recording.close();
                 sendFastControl(
                   activeState === "failed" || canResume ? "video_resume" : "video_start"
-                )
+                );
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border-2 px-3 py-1 font-black transition hover:opacity-90"
+              style={
+                isOver && video.last_history_id
+                  ? { backgroundColor: "var(--ui-surface)", borderColor: "var(--ui-border)", color: "var(--ui-text)" }
+                  : { backgroundColor: "var(--ui-accent)", borderColor: "var(--ui-accent)", color: "#000000" }
               }
-              className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-black text-black transition hover:opacity-90"
-              style={{ backgroundColor: "var(--ui-accent)" }}
+              title={isOver ? "Count this video again from the beginning" : undefined}
             >
-              <Play className="h-3.5 w-3.5 fill-black" />
+              {isOver ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-black" />}
               {activeState === "failed"
                 ? canResume
                   ? `Resume (${activePct.toFixed(1)}%)`
@@ -567,7 +740,7 @@ export default function VideoStreamCard({
                 : canResume && (activeState === "waiting" || activeState === "paused")
                 ? `Resume (${activePct.toFixed(1)}%)`
                 : activeState === "done" || activeState === "stopped"
-                ? "Replay / Re-run"
+                ? "Count again"
                 : "Play"}
             </button>
 
@@ -620,6 +793,25 @@ export default function VideoStreamCard({
               <Square className="h-3.5 w-3.5" style={{ color: "var(--ui-accent)" }} /> Stop
             </button>
 
+            {/* Step 5 seconds back or forward */}
+            <div className="inline-flex items-center gap-1">
+              {[-SKIP_S, SKIP_S].map((delta) => (
+                <button
+                  key={delta}
+                  onClick={() => skip(delta)}
+                  disabled={activeState === "waiting" || activeState === "queued" || activeState === "failed"}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600] disabled:opacity-40"
+                  style={{ backgroundColor: "var(--ui-surface)", borderColor: "var(--ui-border)" }}
+                  title={`${delta < 0 ? "Back" : "Forward"} ${SKIP_S} seconds (the counts do not change)`}
+                >
+                  {delta < 0 && <Rewind className="h-3.5 w-3.5" />}
+                  {delta < 0 ? "−" : "+"}
+                  {SKIP_S}s
+                  {delta > 0 && <FastForward className="h-3.5 w-3.5" />}
+                </button>
+              ))}
+            </div>
+
             {/* Direct Speed Selector Buttons */}
             <div
               className="ml-1 flex items-center rounded-lg border p-0.5"
@@ -628,18 +820,20 @@ export default function VideoStreamCard({
                 borderColor: "var(--ui-border)",
               }}
             >
-              {SPEED_OPTIONS.map((sp) => {
+              {SPEED_OPTIONS.filter((sp) => !recording.record || sp.val > 0).map((sp) => {
                 const isSel = activeSpeed === sp.val;
                 return (
                   <button
                     key={sp.label}
-                    onClick={() => sendFastControl("video_speed", { speed: sp.val })}
+                    onClick={() =>
+                      recording.record ? recording.setSpeed(sp.val) : sendFastControl("video_speed", { speed: sp.val })
+                    }
                     className="rounded-md px-2 py-1 font-mono text-[11px] font-black transition"
                     style={{
                       backgroundColor: isSel ? "var(--ui-accent)" : "transparent",
                       color: isSel ? "#000000" : "var(--ui-text)",
                     }}
-                    title={`Set playback & counting speed to ${sp.label}`}
+                    title={`${recording.record ? "Play" : "Play and count"} at ${sp.label === "MAX" ? "full speed" : sp.label}`}
                   >
                     {sp.label}
                   </button>

@@ -51,10 +51,10 @@ on:
         required: false
         default: "15"
       verify_van_freight:
-        description: "Enable GPU CLIP Van vs Freight verification"
+        description: "Enable GPU CLIP Van vs Freight verification (off: the new model separates them, CLIP calls pickups freight)"
         required: false
         type: boolean
-        default: true
+        default: false
       cleanup_action:
         description: "Pod action after 'deploy_and_attach' finishes"
         required: false
@@ -150,9 +150,10 @@ jobs:
           VIDEO_LINKS: ""
 
           # Model & Drive credentials from GitHub Secrets
-          MODEL_LINK: ${{ secrets.MODEL_LINK }}
-          MODEL_FILE: ${{ secrets.MODEL_FILE || 'best_yolo26n_camera.pt' }}
-          CLASS_OVERRIDE: ${{ secrets.CLASS_OVERRIDE }}
+          # The 6-class YOLO26m trained on the survey videos. It was trained at 960 px and needs these settings.
+          MODEL_LINK: ${{ secrets.S4_S5_MODEL_LINK || 'https://drive.google.com/file/d/1Hmfoq_Vqg6Es8Ywr7SrYpsvI3sYSiR-L/view' }}
+          IMG_SIZE: "960"
+          CONF_THRES: "0.4"
           DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'down' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
@@ -164,12 +165,12 @@ jobs:
           # Survey & runtime parameters
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
           INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
-          VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || secrets.VERIFY_VAN_FREIGHT || 'true' }}
+          VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || 'false' }}
           UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline (underground_rose_chimpanzee)"
-          UI_SUBTITLE: "S5 Folder (C20_Lens1) & S4 Folder (C25_Lens2) · Weekday D1 (07:30–07:35) & D2 (07:40–07:45)"
+          UI_SUBTITLE: "S5 (C20_Lens1) & S4 (C25_Lens2) · Saturday 2026-12-19 · inbound + outbound line"
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
-            echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY and MODEL_LINK in Settings -> Secrets and variables -> Actions."
+            echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."
             exit 0
           fi
           python -u scripts/runpod_cicd.py

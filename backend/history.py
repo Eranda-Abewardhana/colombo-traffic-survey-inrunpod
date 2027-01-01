@@ -165,6 +165,7 @@ class HistoryStore:
             "source_url": src_url,
             "count_mode": count_mode,
             "line": job.get("line", []),
+            "lines": job.get("lines"),
             "inbound": job.get("inbound", "left"),
             "line_source": job.get("line_source", ""),
             "duration_s": duration_s,
