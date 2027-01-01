@@ -6,6 +6,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export TRAIN_ROOT="${TRAIN_ROOT:-/workspace/training}" PYTHONUNBUFFERED=1 PIP_BREAK_SYSTEM_PACKAGES=1 DEBIAN_FRONTEND=noninteractive
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export DEPLOY_SHA="${DEPLOY_SHA:-$(git rev-parse HEAD)}" TRAIN_BRANCH="${TRAIN_BRANCH:-}"
 mkdir -p "$TRAIN_ROOT"
 LOG="$TRAIN_ROOT/pipeline.log"

@@ -12,7 +12,7 @@ import shutil
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, Iterator, List
 
 import cv2
 import numpy as np
@@ -27,6 +27,32 @@ MIN_SIZE = 14.0  # sqrt of the box area in a 1920 px wide frame; the counter ign
 CROP = 352
 COLORS = {"Car": (255, 178, 56), "Van": (220, 110, 224), "Bus": (72, 72, 245), "Freight": (212, 222, 45),
           "Motorbike": (78, 220, 62), "Three-wheel": (34, 184, 255)}
+
+
+class Batches:
+    """Gives a function its items in batches, and halves the batch for good when the GPU memory is too small."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def run(self, fn: Callable[[List[Any]], List[Any]], items: List[Any]) -> Iterator[Any]:
+        k = 0
+        while k < len(items):
+            part, full = items[k : k + self.size], False
+            try:
+                results = fn(part)
+            except RuntimeError as exc:
+                if "out of memory" not in str(exc) or self.size == 1:
+                    raise
+                full = True
+            if full:  # outside of "except", so that the failed batch is no longer held in memory
+                self.size = max(1, self.size // 2)
+                log(f"  Not enough GPU memory, continuing with batches of {self.size}")
+                if "torch" in sys.modules:
+                    sys.modules["torch"].cuda.empty_cache()
+                continue
+            k += len(part)
+            yield from results
 
 
 # ==================== Step 2: find the vehicles ====================
@@ -102,7 +128,7 @@ def load_text_detector() -> tuple:
     raise RuntimeError("No text-prompted detector could be loaded")
 
 
-def detect(batch: int = 4) -> None:
+def detect(batch: int = 2) -> None:
     import torch
     from ultralytics import YOLO
 
@@ -115,22 +141,30 @@ def detect(batch: int = 4) -> None:
         coco = YOLO("yolo26x.pt")
         log(f"Finding vehicles in {len(todo)} frames with {name} and YOLO26x")
         text = " ".join(f"{p}." for p, _ in PROMPTS)
-        for k in range(0, len(todo), batch):
-            part = todo[k : k + batch]
+
+        def find(part: List[str]) -> List[int]:
             images = [cv2.imread(str(FRAMES / f)) for f in part]
             size = images[0].shape[:2]
             if any(im.shape[:2] != size for im in images):
-                raise RuntimeError(f"Frames of different sizes: {part}")
+                raise ValueError(f"Frames of different sizes: {part}")
             x = proc(images=[im[:, :, ::-1].copy() for im in images], text=[text] * len(part), return_tensors="pt").to(model.device)
             with torch.inference_mode():
                 found = text_detections(model(**x), x["input_ids"], size)
-            for im, f, dets, r in zip(images, part, found, coco.predict(images, imgsz=1536, conf=0.25, classes=list(COCO), verbose=False, **fp16())):
+            counts = []
+            for f, dets, r in zip(part, found, coco.predict(images, imgsz=1536, conf=0.25, classes=list(COCO), verbose=False, **fp16())):
                 dets += [{"box": b, "score": s, "cls": COCO[int(c)], "src": "coco"}
                          for b, s, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
-                write_json(DETS / f"{f}.json", merge_detections(dets, size))
-            prog.update(len(frames) - len(todo) + k + len(part), note="Two detectors mark every vehicle")
-            if k % (batch * 50) == 0:
-                log(f"  {k + len(part)}/{len(todo)} frames")
+                objects = merge_detections(dets, size)
+                write_json(DETS / f"{f}.json", objects)
+                counts.append(len(objects))
+            return counts
+
+        seen = 0
+        for k, n in enumerate(Batches(batch).run(find, todo), 1):
+            seen += n
+            prog.update(len(frames) - len(todo) + k, note="Two detectors mark every vehicle")
+            if k % 200 == 0:
+                log(f"  {k}/{len(todo)} frames, {seen} objects")
     n = sum(len(read_json(DETS / f"{f}.json")) for f in frames)
     prog.finish(done=len(frames), objects=n, note=f"{n} possible vehicles found")
     log(f"Possible vehicles: {n}")
@@ -209,7 +243,7 @@ class TypeChooser:
 
         x = self.proc(text=[self.text] * len(crops), images=[Image.fromarray(c[:, :, ::-1]) for c in crops], return_tensors="pt", padding=True)
         with torch.inference_mode():
-            logits = self.model(**x.to(self.model.device), logits_to_keep=1).logits[:, -1, self.letter_ids]
+            logits = self.model(**x.to(self.model.device), logits_to_keep=1, use_cache=False).logits[:, -1, self.letter_ids]
         return logits.float().softmax(-1).cpu().numpy()
 
 
@@ -240,10 +274,11 @@ def classify(batch: int = 24) -> None:
     if todo:
         choose = TypeChooser()
         log(f"Checking the type of {total - done} objects with {choose.name}")
+        batches = Batches(batch)
         for n, f in enumerate(todo):
             image, objects = cv2.imread(str(FRAMES / f["file"])), read_json(DETS / f"{f['file']}.json")
             crops = [crop_square(image, o["box"]) for o in objects]
-            probs = [p for k in range(0, len(crops), batch) for p in choose(crops[k : k + batch])]
+            probs = list(batches.run(lambda part: list(choose(part)), crops))
             labels = [decide(o, p) for o, p in zip(objects, probs)]
             write_json(LABELS / f"{f['file']}.json", labels)
             counts.update(str(b["cls"]) for b in labels)

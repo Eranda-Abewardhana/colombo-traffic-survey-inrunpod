@@ -97,6 +97,23 @@ def test_type_follows_the_survey_rules():
     assert label_frames.decide({**obj, "score": 0.25, "sources": 1}, kinds(Hilux=0.7, building=0.3))["cls"] == "?"
 
 
+def test_batches_get_smaller_when_the_memory_is_full():
+    sizes = []
+
+    def work(part):
+        sizes.append(len(part))
+        if len(part) > 2:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 6 GiB")
+        return [x * 10 for x in part]
+
+    batches = label_frames.Batches(8)
+    assert list(batches.run(work, list(range(5)))) == [0, 10, 20, 30, 40]
+    assert sizes == [5, 4, 2, 2, 1] or sizes == [5, 5, 2, 2, 1]
+    assert batches.size == 2
+    with pytest.raises(RuntimeError, match="other"):
+        list(batches.run(lambda part: (_ for _ in ()).throw(RuntimeError("other problem")), [1]))
+
+
 def test_crop_has_a_fixed_size():
     image = np.zeros((1080, 1920, 3), np.uint8)
     for box in ([0, 0, 30, 20], [1900, 1000, 1920, 1080], [0, 0, 1920, 1080]):
