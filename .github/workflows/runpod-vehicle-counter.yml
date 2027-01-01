@@ -50,15 +50,6 @@ on:
           - stop
           - keep
         default: terminate
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "scripts/**"
-      - "Dockerfile"
-      - ".github/workflows/runpod-vehicle-counter.yml"
 
 permissions:
   contents: read

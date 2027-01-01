@@ -1,4 +1,4 @@
-"""Computer vision core: YOLO26n 6-class detection, scale-aware NMS, line geometry, tracking, CLIP verifier, and HUD."""
+"""Computer vision core: YOLO26n 6-class detection, scale-aware NMS, line geometry, CLIP verifier, and HUD."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from ultralytics import YOLO
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
+from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
     PLACE_BY_CODE,
@@ -28,21 +29,30 @@ from .survey_presets import (
     detect_place_from_name,
     resolve_footage_stem,
 )
+from .video_io import YuvFactors
 
-FREIGHT_PROMPTS = [
-    "a photo of a lorry carrying goods",
-    "a photo of a small goods truck with an open cargo bed",
-    "a photo of a mini truck with a box shaped cargo body",
-    "a photo of a tipper truck",
-    "a photo of a delivery truck with a cargo box behind the cab",
-]
-VAN_PROMPTS = [
-    "a photo of a passenger van with side windows",
-    "a photo of a Toyota HiAce van",
-    "a photo of a double cab pickup",
-    "a photo of an SUV or jeep",
-    "a photo of a minivan",
-]
+# Second opinion on "Van", the class the detector mixes up most
+CLIP_PROMPTS: Dict[str, List[str]] = {
+    "Car": [
+        "a photo of a passenger car, sedan, or compact hatchback on a street",
+        "a photo of a compact tall hatchback car like Suzuki Wagon R, Alto, Toyota Aqua, or Prius",
+        "a photo of a family SUV, crossover, or station wagon car",
+    ],
+    "Van": [
+        "a photo of a large commercial commuter van like a long Toyota HiAce KDH or Nissan Caravan",
+        "a photo of a full-size 12-seater passenger van with a long flat body",
+    ],
+    "Freight": [
+        "a photo of a lorry or goods truck carrying cargo",
+        "a photo of a small goods mini-truck or pickup truck with an open or covered cargo bed",
+        "a photo of a commercial box truck, delivery truck, or tipper truck",
+    ],
+    "Three-wheel": [
+        "a photo of a three wheeler auto rickshaw tuk tuk",
+        "a close up overhead view of a three wheeler tuk tuk dark fabric roof canopy",
+        "a photo of a Sri Lankan Bajaj three wheeler trishaw on a street",
+    ],
+}
 
 
 def _fp16_kwargs(device: str) -> Dict[str, Any]:
@@ -104,33 +114,6 @@ def line_geometry(cfg: Dict[str, Any], W: int, H: int) -> Tuple[np.ndarray, np.n
     if abs(dot) < 0.2:
         raise ValueError("The counting line is almost parallel to the inbound direction. Rotate the line or change inbound axis.")
     return P, N * np.sign(dot)
-
-
-def side_of(pt: np.ndarray, P: np.ndarray, N: np.ndarray) -> float:
-    a, d = P[:-1], np.diff(P, axis=0)
-    u = np.clip(((pt - a) * d).sum(1) / (d * d).sum(1), 0, 1)
-    k = int(np.linalg.norm(pt - a - u[:, None] * d, axis=1).argmin())
-    return float((pt - a[k]) @ N[k])
-
-
-def crosses(q0: np.ndarray, q1: np.ndarray, P: np.ndarray) -> bool:
-    r = q1 - q0
-    for a, b in zip(P[:-1], P[1:]):
-        d, w = b - a, a - q0
-        den = r[0] * d[1] - r[1] * d[0]
-        if abs(den) > 1e-9:
-            u = (w[0] * d[1] - w[1] * d[0]) / den
-            v = (w[0] * r[1] - w[1] * r[0]) / den
-            if 0 <= u <= 1 and 0 <= v <= 1:
-                return True
-    return False
-
-
-def within_line_span(pt: np.ndarray, P: np.ndarray) -> bool:
-    a, d = P[:-1], np.diff(P, axis=0)
-    u = ((pt - a) * d).sum(1) / (d * d).sum(1)
-    k = int(np.linalg.norm(pt - a - np.clip(u, 0, 1)[:, None] * d, axis=1).argmin())
-    return not ((k == 0 and u[0] < 0) or (k == len(a) - 1 and u[-1] > 1))
 
 
 def fit_inbound(line: List[List[float]], want: str, W: int, H: int) -> str:
@@ -541,38 +524,35 @@ def draw_panel(
 
 # ==================== Scale-Aware NMS & Multi-GPU YOLO Pool ====================
 
-def overlaps(a: np.ndarray, b: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    lt = np.maximum(a[:, None, :2], b[None, :, :2])
-    rb = np.minimum(a[:, None, 2:], b[None, :, 2:])
-    inter = np.prod(np.clip(rb - lt, 0, None), axis=2)
-    area_a = np.prod(np.clip(a[:, 2:] - a[:, :2], 0, None), axis=1)[:, None]
-    area_b = np.prod(np.clip(b[:, 2:] - b[:, :2], 0, None), axis=1)[None, :]
-    smaller = np.minimum(area_a, area_b)
-    larger = np.maximum(area_a, area_b)
-    iou = inter / (area_a + area_b - inter + 1e-6)
-    ios = inter / (smaller + 1e-6)
-    area_ratio = smaller / (larger + 1e-6)
-    return iou, ios, area_ratio
-
-
-def nms_keep(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.50) -> np.ndarray:
-    n = len(boxes)
-    if n <= 1:
-        return np.ones(n, dtype=bool)
-    order = np.argsort(-scores)
-    keep = np.zeros(n, dtype=bool)
-    picked: List[int] = []
-    for idx in order:
-        if not picked:
-            picked.append(int(idx))
-            keep[idx] = True
-            continue
-        iou, ios, ar = overlaps(boxes[idx : idx + 1], boxes[picked])
-        dup = (iou > iou_thr) | ((ios > 0.74) & (ar > 0.30))
-        if not dup.any():
-            picked.append(int(idx))
-            keep[idx] = True
+def nms_keep(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
+    """Drops double boxes on one vehicle, but keeps vehicles standing close behind each other."""
+    keep = np.ones(len(boxes), dtype=bool)
+    if len(boxes) > 1:
+        order = np.argsort(-scores)
+        iou, ios, ratio = overlaps(boxes[order], boxes[order])
+        clash = (iou > iou_thr) | ((ios > 0.85) & (ratio > 0.45))
+        for k in range(1, len(order)):
+            keep[order[k]] = not (clash[k, :k] & keep[order[:k]]).any()
     return keep
+
+
+def to_network_input(nv12: np.ndarray, yuv: YuvFactors, size: int, device: str) -> Tuple[torch.Tensor, Tuple[float, int, int]]:
+    """Batch of NV12 frames -> RGB letterbox on the GPU, and (scale, pad x, pad y) to map the boxes back."""
+    n, H, W = len(nv12), nv12.shape[1] * 2 // 3, nv12.shape[2]
+    r = min(size / H, size / W)
+    nw, nh = round(W * r), round(H * r)
+    pad_x, pad_y = -nw % 32, -nh % 32
+    left, top = pad_x // 2, pad_y // 2
+    x = torch.from_numpy(nv12).to(device, non_blocking=True)
+    y = x[:, :H].float()[:, None]
+    uv = x[:, H:].reshape(n, H // 2, W // 2, 2).permute(0, 3, 1, 2).float()
+    y = F.interpolate(y, size=(nh, nw), mode="bilinear", align_corners=False, antialias=True)
+    uv = F.interpolate(uv, size=(nh, nw), mode="bilinear", align_corners=False) - 128.0
+    ys, y0, rv, gu, gv, bu = yuv
+    y = (y - y0) * ys
+    u, v = uv[:, :1], uv[:, 1:]
+    rgb = torch.cat([y + rv * v, y - gu * u - gv * v, y + bu * u], 1).clamp_(0, 255).div_(255.0)
+    return F.pad(rgb, (left, pad_x - left, top, pad_y - top), value=114 / 255), (r, left, top)
 
 
 class DetectorPool:
@@ -626,45 +606,20 @@ class DetectorPool:
         self._line_model: YOLO = YOLO(model_path)
         self._line_device: str = primary_device
 
-    def clean_detections(self, frame_shape: Tuple[int, ...], raw_out: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> sv.Detections:
+    def clean_detections(self, frame_shape: Tuple[int, ...], raw_out: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> Detections:
+        """Drops impossible and double boxes. Returns boxes, confidences and class indices in COLUMNS."""
         H, W = frame_shape[:2]
-        boxes, confs, cls = raw_out
+        boxes, confs, raw_cls = raw_out
         boxes = boxes.reshape(-1, 4)
-        if len(boxes) == 0:
-            return sv.Detections(
-                xyxy=np.empty((0, 4), dtype=np.float32),
-                confidence=np.empty(0, dtype=np.float32),
-                class_id=np.empty(0, dtype=int),
-            )
-
-        cats = [self.model_map.get(int(c)) for c in cls]
-        bw = boxes[:, 2] - boxes[:, 0]
-        bh = boxes[:, 3] - boxes[:, 1]
-        min_px = max(10.0, 0.008 * min(W, H))
-
-        valid = np.array([cat in COLUMNS for cat in cats], dtype=bool)
-        valid &= (bw >= min_px) & (bh >= min_px) & ~((bw > 0.80 * W) & (bh > 0.80 * H))
-        for idx, cat in enumerate(cats):
-            if not valid[idx]:
-                continue
-            if cat == "Motorbike" and (bw[idx] > 0.20 * W or bw[idx] / (bh[idx] + 1e-6) > 2.5):
-                valid[idx] = False
-            elif cat == "Three-wheel" and bw[idx] > 0.48 * W:
-                valid[idx] = False
-
-        boxes, confs = boxes[valid], confs[valid]
-        cats_valid = [cat for cat, k in zip(cats, valid) if k and cat is not None]
-
-        if len(boxes) > 1:
-            keep = nms_keep(boxes, confs, iou_thr=self.settings.nms_iou)
-            boxes, confs = boxes[keep], confs[keep]
-            cats_valid = [cat for cat, k in zip(cats_valid, keep) if k]
-
-        return sv.Detections(
-            xyxy=boxes.reshape(-1, 4).astype(np.float32),
-            confidence=confs.astype(np.float32),
-            class_id=np.array([COLUMNS.index(cat) for cat in cats_valid], dtype=int),
-        )
+        cls = np.array([COLUMNS.index(c) if (c := self.model_map.get(int(k))) in COLUMNS else -1 for k in raw_cls], dtype=int)
+        bw, bh = boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]
+        bike, tuk = cls == COLUMNS.index("Motorbike"), cls == COLUMNS.index("Three-wheel")
+        small = 5.0 * W / 960
+        ok = (cls >= 0) & (bw >= small) & (bh >= small) & ~((bw > 0.8 * W) & (bh > 0.8 * H))
+        ok &= ~(bike & ((bw > 0.24 * W) | (bw > 2.8 * bh))) & ~(tuk & (bw > 0.58 * W))
+        boxes, confs, cls = boxes[ok], confs[ok], cls[ok]
+        keep = nms_keep(boxes, confs, self.settings.nms_iou)
+        return boxes[keep].astype(np.float32), confs[keep].astype(np.float32), cls[keep]
 
     @torch.inference_mode()
     def detect_single(self, frame: np.ndarray) -> sv.Detections:
@@ -681,34 +636,27 @@ class DetectorPool:
                 **self.fp16,
             )[0].boxes
             raw = (b.xyxy.cpu().numpy(), b.conf.cpu().numpy(), b.cls.cpu().numpy().astype(int))
-        return self.clean_detections(frame.shape, raw)
+        boxes, confs, cls = self.clean_detections(frame.shape, raw)
+        return sv.Detections(xyxy=boxes, confidence=confs, class_id=cls)
 
     @torch.inference_mode()
-    def detect_many(self, items: List[Tuple[int, np.ndarray]], gpu_idx: int, batch_size: int = 16) -> List[sv.Detections]:
-        if not items:
-            return []
+    def detect_many(self, items: List[Tuple[YuvFactors, np.ndarray]], gpu_idx: int, batch_size: int = 32) -> List[Detections]:
+        """Detections for NV12 frames, in the same order. Frames of videos with the same size share a batch."""
         model_g, device = self.models[gpu_idx]
-        lock_g = self._gpu_locks[gpu_idx]
         fp16_g = _fp16_kwargs(device)
-        found: List[Optional[sv.Detections]] = [None] * len(items)
-        shapes: Dict[Tuple[int, ...], List[int]] = {}
-        for k, (_, frame) in enumerate(items):
-            shapes.setdefault(frame.shape, []).append(k)
+        found: List[Any] = [None] * len(items)
+        groups: Dict[Any, List[int]] = {}
+        for k, (yuv, frame) in enumerate(items):
+            groups.setdefault((yuv, frame.shape), []).append(k)
 
-        for (H, W, _), same in shapes.items():
-            r = min(self.imgsz / H, self.imgsz / W)
-            nw, nh = round(W * r), round(H * r)
-            dw, dh = ((self.imgsz - nw) % 32) / 2, ((self.imgsz - nh) % 32) / 2
-            left, right, top, bottom = round(dw - 0.1), round(dw + 0.1), round(dh - 0.1), round(dh + 0.1)
+        for (yuv, shape), same in groups.items():
+            H, W = shape[0] * 2 // 3, shape[1]
             for start in range(0, len(same), batch_size):
                 part = same[start : start + batch_size]
-                x = torch.from_numpy(np.stack([items[k][1] for k in part])).to(device)
-                x = x.permute(0, 3, 1, 2).float()
-                x = F.interpolate(x, size=(nh, nw), mode="bilinear", align_corners=False)
-                x = F.pad(x, (left, right, top, bottom), value=114.0)
-                with lock_g:
+                x, (r, left, top) = to_network_input(np.stack([items[k][1] for k in part]), yuv, self.imgsz, device)
+                with self._gpu_locks[gpu_idx]:
                     out = model_g.predict(
-                        x.flip(1) / 255.0,
+                        x,
                         imgsz=self.imgsz,
                         conf=self.settings.det_conf_floor,
                         iou=self.settings.nms_iou,
@@ -718,18 +666,13 @@ class DetectorPool:
                         verbose=False,
                         **fp16_g,
                     )
-                    preds = [
-                        (res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy(), res.boxes.cls.cpu().numpy().astype(int))
-                        for res in out
-                    ]
-                for k, raw in zip(part, preds):
-                    frame = items[k][1]
-                    boxes, confs, cls = raw
-                    if len(boxes):
-                        boxes = (boxes - [left, top, left, top]) / r
-                        boxes = np.clip(boxes, 0, [frame.shape[1], frame.shape[0]] * 2)
-                    found[k] = self.clean_detections(frame.shape, (boxes, confs, cls))
-        return [f for f in found if f is not None]
+                    d = torch.cat([res.boxes.data[:, :6] for res in out]).float().cpu().numpy()  # one GPU -> CPU copy per batch
+                d[:, [0, 2]] = np.clip((d[:, [0, 2]] - left) / r, 0, W)
+                d[:, [1, 3]] = np.clip((d[:, [1, 3]] - top) / r, 0, H)
+                ends = np.cumsum([len(res.boxes) for res in out])[:-1]
+                for k, p in zip(part, np.split(d, ends)):
+                    found[k] = self.clean_detections((H, W), (p[:, :4], p[:, 4], p[:, 5]))
+        return found
 
 
 # ==================== Automatic Counting Line Suggestion ====================
@@ -859,7 +802,7 @@ def resolve_counting_lines(jobs: List[Dict[str, Any]], pool: DetectorPool, setti
         )
 
 
-# ==================== Track Smoothing, Voting & Crossing Logic ====================
+# ==================== Box Smoothing For Drawing ====================
 
 def smooth_track_box(t: Dict[str, Any], raw_xyxy: np.ndarray, frame_idx: int, max_gap: int) -> np.ndarray:
     x1, y1, x2, y2 = map(float, raw_xyxy)
@@ -887,101 +830,13 @@ def smooth_track_box(t: Dict[str, Any], raw_xyxy: np.ndarray, frame_idx: int, ma
     return np.array([nx - 0.5 * nw, ny - 0.5 * nh, nx + 0.5 * nw, ny + 0.5 * nh], dtype=float)
 
 
-def best_category(t: Dict[str, Any], fallback_cat: Optional[str]) -> Optional[str]:
-    if t.get("final"):
-        return t["final"]
-    votes = t["votes"]
-    return max(votes, key=votes.get) if votes else fallback_cat
-
-
-def update_crossing(
-    t: Dict[str, Any],
-    pt: np.ndarray,
-    P: np.ndarray,
-    N: np.ndarray,
-    H: int,
-    confirm_frames: int,
-    min_travel: float = 0.03,
-) -> Optional[str]:
-    s = side_of(pt, P, N)
-    if t["start"] is None:
-        t["start"] = s
-    if abs(s) <= 0.005 * H:
-        return None
-    past = s > 0
-    t["seen"] = t["seen"] + 1 if past == t["was_past"] else 1
-    t["was_past"] = past
-    t["past" if past else "before"] = pt
-    other = t["before" if past else "past"]
-    if other is None or t["seen"] < confirm_frames or not crosses(other, pt, P):
-        return None
-    moved = s - t["start"] if past else t["start"] - s
-    if moved < min_travel * H:
-        return None
-    return "in" if past else "out"
-
-
-def late_crossing(
-    t: Dict[str, Any],
-    pt: np.ndarray,
-    P: np.ndarray,
-    N: np.ndarray,
-    H: int,
-    confirm_frames: int,
-    late_band: float = 0.10,
-    late_travel: float = 0.05,
-) -> Optional[str]:
-    if t["start"] is None:
-        return None
-    for move, sign, came_from in (("in", 1, "before"), ("out", -1, "past")):
-        if t[came_from] is not None:
-            continue
-        key = "late_" + move
-        if t[key] is None:
-            t[key] = bool(-0.005 * H <= sign * t["start"] <= late_band * H and within_line_span(pt, P))
-        if (
-            t[key]
-            and t["was_past"] == (sign > 0)
-            and t["seen"] >= confirm_frames + 1
-            and sign * (side_of(pt, P, N) - t["start"]) >= late_travel * H
-        ):
-            return move
-    return None
-
-
-def box_overlap(a: np.ndarray, b: np.ndarray) -> Tuple[float, float]:
-    iw = min(a[2], b[2]) - max(a[0], b[0])
-    ih = min(a[3], b[3]) - max(a[1], b[1])
-    area_a = max(a[2] - a[0], 0.0) * max(a[3] - a[1], 0.0)
-    area_b = max(b[2] - b[0], 0.0) * max(b[3] - b[1], 0.0)
-    small, large = min(area_a, area_b), max(area_a, area_b)
-    if iw <= 0 or ih <= 0 or small <= 0:
-        return 0.0, small / (large + 1e-6)
-    return iw * ih / small, small / (large + 1e-6)
-
-
 def box_iou(a: np.ndarray, b: np.ndarray) -> float:
     inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
     union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
     return inter / (union + 1e-6)
 
 
-def same_vehicle_already_counted(
-    t: Dict[str, Any], tracks: Dict[int, Dict[str, Any]], i: int, fps: float, direction: str
-) -> bool:
-    cat = best_category(t, None)
-    for o in tracks.values():
-        if o is t or not o["counted"] or o["dir"] != direction or o["box"] is None or i - o["last"] > fps:
-            continue
-        if (o.get("model_final") or best_category(o, None)) != cat:
-            continue
-        inside, ratio = box_overlap(t["box"], o["box"])
-        if inside > 0.60 and ratio > 0.20:
-            return True
-    return False
-
-
-# ==================== CLIP Van vs Freight Second-Stage Verifier ====================
+# ==================== CLIP Second Opinion On Vans ====================
 
 def _square_pad(img: np.ndarray) -> np.ndarray:
     h, w = img.shape[:2]
@@ -990,14 +845,17 @@ def _square_pad(img: np.ndarray) -> np.ndarray:
     return cv2.copyMakeBorder(img, top, s - h - top, left, s - w - left, cv2.BORDER_CONSTANT, value=(114, 114, 114))
 
 
-class ClipVanFreightVerifier:
+class ClipVanVerifier:
+    """Checks vehicles the detector called "Van" against Car / Van / Freight / Three-wheel, many vehicles per batch."""
+
     def __init__(self, settings: Settings, num_gpus: int) -> None:
         self.enabled = False
         self.model = None
         self.processor = None
         self.device = "cpu"
+        self._lock = threading.Lock()  # shared by all video streams
         if not settings.verify_van_freight:
-            LOG.info("CLIP", "Van/Freight second-stage CLIP check disabled via VERIFY_VAN_FREIGHT=false.")
+            LOG.info("CLIP", "Second-stage CLIP check on vans disabled via VERIFY_VAN_FREIGHT=false.")
             return
         try:
             from transformers import CLIPModel, CLIPProcessor
@@ -1010,24 +868,31 @@ class ClipVanFreightVerifier:
             self.model = net
             self.processor = CLIPProcessor.from_pretrained(settings.clip_model)
             self.enabled = True
-            self.freight_probability([np.zeros((64, 96, 3), np.uint8)])
-            LOG.ok("CLIP", f"Van/Freight CLIP verifier ready ({settings.clip_model} on {self.device}, switch >= {settings.freight_switch})")
+            self.verify([[np.zeros((64, 96, 3), np.uint8)]])
+            LOG.ok("CLIP", f"Van check ready ({settings.clip_model} on {self.device})")
         except Exception as exc:
             self.enabled = False
-            LOG.warn("CLIP", f"CLIP Van/Freight check disabled (failed to load {settings.clip_model}): {exc}")
+            LOG.warn("CLIP", f"CLIP van check disabled (failed to load {settings.clip_model}): {exc}")
 
     @torch.inference_mode()
-    def freight_probability(self, crops: List[np.ndarray]) -> float:
-        if not self.enabled or self.model is None or self.processor is None:
-            return 0.0
-        images = [cv2.cvtColor(_square_pad(c), cv2.COLOR_BGR2RGB) for c in crops]
-        x = self.processor(
-            text=FREIGHT_PROMPTS + VAN_PROMPTS, images=images, return_tensors="pt", padding=True
-        ).to(self.device)
-        if self.device != "cpu":
-            x["pixel_values"] = x["pixel_values"].half()
-        p = self.model(**x).logits_per_image.float().softmax(-1)
-        return float(p[:, : len(FREIGHT_PROMPTS)].sum(-1).mean())
+    def verify(self, vehicles: List[List[np.ndarray]]) -> List[Dict[str, float]]:
+        """Probability of each category per vehicle, averaged over its pictures (BGR crops)."""
+        images = [cv2.cvtColor(_square_pad(c), cv2.COLOR_BGR2RGB) for crops in vehicles for c in crops]
+        prompts = [p for group in CLIP_PROMPTS.values() for p in group]
+        probs = []
+        with self._lock:
+            for k in range(0, len(images), 32):
+                x = self.processor(text=prompts, images=images[k : k + 32], return_tensors="pt", padding=True).to(self.device)
+                if self.device != "cpu":
+                    x["pixel_values"] = x["pixel_values"].half()
+                probs.append(self.model(**x).logits_per_image.float().softmax(-1).cpu().numpy())
+        per_image = iter(np.concatenate(probs))
+        found = []
+        for crops in vehicles:
+            p = np.mean([next(per_image) for _ in crops], axis=0)
+            ends = np.cumsum([len(group) for group in CLIP_PROMPTS.values()])[:-1]
+            found.append({cat: round(float(s.sum()), 3) for cat, s in zip(CLIP_PROMPTS, np.split(p, ends))})
+        return found
 
 
 # ==================== 15-Minute Tables, CSV Block Matrix & Text Formatting ====================

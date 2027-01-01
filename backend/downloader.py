@@ -680,7 +680,23 @@ def download_video_specs(
     eager_downloads = 0
     deferred_count = 0
 
-    for idx, v in enumerate(videos_spec, start=1):
+    from .survey_presets import expand_folder_url_to_items
+
+    expanded_specs: List[Dict[str, Any]] = []
+    for v in videos_spec:
+        src_u = str(v.get("url") or "")
+        folder_items = expand_folder_url_to_items(
+            src_u,
+            count_mode=str(v.get("count_mode") or ""),
+            inbound=str(v.get("inbound") or ""),
+        )
+        if folder_items:
+            for fit in folder_items:
+                expanded_specs.append({**v, **fit})
+        else:
+            expanded_specs.append(v)
+
+    for idx, v in enumerate(expanded_specs, start=1):
         src_url = str(v.get("url") or "")
         name_hint = str(v.get("name") or "")
         existing_local = None if is_expandable_source(src_url) else find_cached_or_local_video(src_url, name_hint, settings)

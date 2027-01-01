@@ -55,15 +55,6 @@ on:
           - stop
           - terminate
         default: keep
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "scripts/**"
-      - "Dockerfile"
-      - ".github/workflows/runpod-day4-pod.yml"
 
 permissions:
   contents: read

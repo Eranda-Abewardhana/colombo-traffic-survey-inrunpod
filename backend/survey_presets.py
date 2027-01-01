@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import os
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
+import urllib.request
 
 # Pre-calibrated kerb-to-kerb stop line & 5-Arm O-D Gates on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
 # C11/C18/C36/C2 are different camera angles, so they use YOLO26n auto-detection (+ manual drag in UI).
@@ -38,6 +40,12 @@ _C2_DEC12_INBOUND = "down"
 
 _C18_DEC19_LINE = [[0.018, 0.555], [0.302, 0.382]]
 _C18_DEC19_INBOUND = "down"
+
+_C20_LINE = [[0.045, 0.585], [0.965, 0.615]]
+_C20_INBOUND = "down"
+
+_C25_LINE = [[0.040, 0.575], [0.955, 0.575]]
+_C25_INBOUND = "down"
 
 MOVEMENT_TYPES = ("inbound", "outbound", "internal", "external")
 MOVEMENT_COLORS = {
@@ -271,6 +279,18 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
         "line": _C2_LINE,
         "inbound": _C2_INBOUND,
         "line_source": "C11 / C2_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+    },
+    "C20": {
+        "line": _C20_LINE,
+        "inbound": _C20_INBOUND,
+        "count_mode": "both",
+        "line_source": "S5 / C20_Lens1 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+    },
+    "C25": {
+        "line": _C25_LINE,
+        "inbound": _C25_INBOUND,
+        "count_mode": "both",
+        "line_source": "S4 / C25_Lens2 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
     },
 }
 
@@ -518,9 +538,56 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     },
 ]
 
+S5_FOLDER_ID = "1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0"
+S4_FOLDER_ID = "1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax"
+S5_FOLDER_URL = f"https://drive.google.com/drive/folders/{S5_FOLDER_ID}"
+S4_FOLDER_URL = f"https://drive.google.com/drive/folders/{S4_FOLDER_ID}"
+
+# Isolated Screenline S5 & S4 Places for RunPod pod underground_rose_chimpanzee (wz8nwzmdjq11ah)
+S4_S5_PLACES: List[Dict[str, Any]] = [
+    {
+        "place_code": "S5",
+        "name": "Screenline S5 Corridor (Weekday D1 & D2)",
+        "camera_ids": ["C20"],
+        "camera_label": "C20 Camera (Lens 1)",
+        "default_count_mode": "both",
+        "inbound_movements": [
+            "S5 Weekday D1 (07:30–07:35 ref) — Approaching Carriageway",
+        ],
+        "outbound_movements": [
+            "S5 Weekday D2 (07:40–07:45 ref) — Receding Carriageway",
+        ],
+        "internal_movements": [],
+        "external_movements": [],
+        "note": "Isolated Google Drive Folder (12 hourly MP4s, 07:00–19:00 on 2026-12-19). Counts Weekday D1 (07:30–07:35) & Weekday D2 (07:40–07:45).",
+        "default_line": _C20_LINE,
+        "default_inbound": _C20_INBOUND,
+        "default_line_source": "S5 / C20_Lens1 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+    },
+    {
+        "place_code": "S4",
+        "name": "Screenline S4 Corridor (Weekday D1 & D2)",
+        "camera_ids": ["C25"],
+        "camera_label": "C25 Camera (Lens 2)",
+        "default_count_mode": "both",
+        "inbound_movements": [
+            "S4 Weekday D1 (07:30–07:35 ref) — Approaching Carriageway",
+        ],
+        "outbound_movements": [
+            "S4 Weekday D2 (07:40–07:45 ref) — Receding Carriageway",
+        ],
+        "internal_movements": [],
+        "external_movements": [],
+        "note": "Isolated Google Drive Folder (12 hourly MP4s, 07:00–19:00 on 2026-12-19). Counts Weekday D1 (07:30–07:35) & Weekday D2 (07:40–07:45).",
+        "default_line": _C25_LINE,
+        "default_inbound": _C25_INBOUND,
+        "default_line_source": "S4 / C25_Lens2 Calibrated Dual-Carriageway Screenline Boundary (D1 & D2)",
+    },
+]
+
 CAMERA_TO_PLACE: Dict[str, Dict[str, Any]] = {}
 PLACE_BY_CODE: Dict[str, Dict[str, Any]] = {}
-for _place in SURVEY_PLACES:
+for _place in SURVEY_PLACES + S4_S5_PLACES:
     _od = PLACE_OD_SPECS.get(_place["place_code"], {})
     _place["arms"] = _od.get("arms", ["A", "B", "C", "D", "E"])
     _place["arm_labels"] = _od.get("arm_labels", {})
@@ -533,12 +600,16 @@ for _place in SURVEY_PLACES:
         CAMERA_TO_PLACE[_cam.upper()] = _place
 
 
-def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Optional[Dict[str, str]]:
+def classify_od_movement(
+    place_code: str, origin_arm: str, dest_arm: str, observed: bool = False
+) -> Optional[Dict[str, str]]:
     """
     Maps (place_code, origin_arm, dest_arm) -> {'id': 'M6', 'type': 'inbound'|'outbound'|'internal'|'external'}.
     Uses exact survey diagram movement IDs first, then applies the universal Colombo study-area cordon rule
     (outside->inside = inbound, inside->outside = outbound, inside->inside = internal, outside->outside = external)
     while rejecting origins from one-way exit-only arms and exits into one-way entry-only arms.
+    With observed=True (the vehicle was really seen driving that way) the one-way rejection is skipped and the cordon
+    rule applies, e.g. St Paul's Mw -> Sea St north at C11 is outbound with id 'C->B'.
     """
     spec = PLACE_OD_SPECS.get((place_code or "").upper())
     if not spec:
@@ -550,9 +621,7 @@ def classify_od_movement(place_code: str, origin_arm: str, dest_arm: str) -> Opt
     if o_arm == d_arm:
         # Same-arm U-turns are only valid when explicitly listed in the survey movement table (e.g. C3 M5 / M6).
         return spec["od_movements"].get(f"{o_arm}->{d_arm}")
-    if o_arm in (spec.get("exit_only_arms") or []):
-        return None
-    if d_arm in (spec.get("entry_only_arms") or []):
+    if not observed and (o_arm in (spec.get("exit_only_arms") or []) or d_arm in (spec.get("entry_only_arms") or [])):
         return None
     key = f"{o_arm}->{d_arm}"
     exact = spec["od_movements"].get(key)
@@ -708,6 +777,56 @@ DEFAULT_FOLDERS: List[Dict[str, Any]] = [
 ]
 
 
+S4_S5_FOLDERS: List[Dict[str, Any]] = [
+    {
+        "place_code": "S5",
+        "camera_id": "C20",
+        "label": "S5 Folder — Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · C20",
+        "url": S5_FOLDER_URL,
+        "count_mode": "both",
+    },
+    {
+        "place_code": "S4",
+        "camera_id": "C25",
+        "label": "S4 Folder — Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · C25",
+        "url": S4_FOLDER_URL,
+        "count_mode": "both",
+    },
+]
+
+
+def _make_s4_s5_video(
+    place_code: str,
+    camera_id: str,
+    lens: str,
+    date: str,
+    hour_start: int,
+    file_id: str,
+) -> Dict[str, Any]:
+    place = PLACE_BY_CODE[place_code]
+    h1 = f"{hour_start:02d}"
+    h2 = f"{hour_start + 1:02d}"
+    cam_line = CAMERA_DEFAULT_LINES.get(camera_id.upper())
+    return {
+        "id": f"s4s5_{place_code.lower()}_{camera_id.lower()}_{date.replace('-', '')}_{h1}_{h2}",
+        "dataset": "s4_s5",
+        "gpu_shard": "s4_s5",
+        "place_code": place_code,
+        "place_name": place["name"],
+        "camera_id": camera_id,
+        "lens": lens,
+        "date": date,
+        "name": f"{camera_id}_{lens}_{date}_{h1}-00_to_{h2}-00.mp4",
+        "time_slot": f"{h1}:00 – {h2}:00",
+        "url": f"https://drive.google.com/file/d/{file_id}/view",
+        "count_mode": "both",
+        "line": cam_line["line"] if cam_line else place["default_line"],
+        "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
+        "line_source": cam_line["line_source"] if cam_line else place["default_line_source"],
+        "gates": [],
+    }
+
+
 def _make_video(
     place_code: str,
     camera_id: str,
@@ -749,6 +868,8 @@ DAY4_CALIBRATED_CAMERAS: Dict[str, str] = {
     "C14": "C9",
     "C18": "C11",
     "C16": "C3",
+    "C20": "S5",
+    "C25": "S4",
 }
 
 
@@ -967,6 +1088,41 @@ for _idx, _dv in enumerate(DAY4_VIDEOS):
 DAY4_POD_A40_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[:31]
 DAY4_POD_RTX4090_VIDEOS: List[Dict[str, Any]] = DAY4_VIDEOS[31:]
 
+# Isolated Screenline S5 & S4 Folder Videos (24 MP4s) for RunPod Pod underground_rose_chimpanzee (wz8nwzmdjq11ah)
+# Source Folder S5 (Weekday D1 07:30-07:35 & D2 07:40-07:45): https://drive.google.com/drive/folders/1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0
+S5_VIDEOS: List[Dict[str, Any]] = [
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 7, "1XKtrM2wVNUJtMjByzysKdeab54SNymXo"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 8, "1h5PS7ou2k6NRmxWATO1n093WxNmA3Umg"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 9, "1eDcIft6jmQdlWX21WHXqE4lE_EHD_ntH"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 10, "1ST4W0qKuG77O_fin-iQJFYbLEHqu4pKb"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 11, "1yJIEkxUOBP1FFeB3ONQyLBSYAY30r6jv"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 12, "1Dq2irvfaT9YuB7KUFCyqbQ_t5c9UHg81"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 13, "1486E36_WdMzHzZd9XZST5kfcm5-w8GkS"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 14, "1w-GZ-N2DNsfa84YEs3ItX6EVcyy_SSiY"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 15, "1xL0UcSbit1g830s7tt1eD2F_tj1VaX45"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 16, "194AoEBltXmwk8Udc1bnf1I6Ezfq_AXe1"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 17, "1AFX3HF_qLHw6uzNUnaXHNN451J7zzILN"),
+    _make_s4_s5_video("S5", "C20", "Lens1", "2026-12-19", 18, "1CjaNuLcctWMzODa0XWlLCaypOq2j7FYK"),
+]
+
+# Source Folder S4 (Weekday D1 07:30-07:35 & D2 07:40-07:45): https://drive.google.com/drive/folders/1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax
+S4_VIDEOS: List[Dict[str, Any]] = [
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 7, "11G74lCLgmLnawNc-_JXwP2SG3JGOzhFF"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 8, "1e6l54AEymBkGKK10p_x4FI8CUtwzC7xp"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 9, "1QSSz-VV92WaY2SJMadw6IwngvxdWK8ck"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 10, "1-TZ10GtTpW2Ew3Q2B4O0gD6bwksFDI2G"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 11, "16T8vwCJw7Z6_WA5NtO5VytKETHYSXkoS"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 12, "1iQsWnKvFGKrETBimWzBBdt6WgTYZdVCw"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 13, "1-reACujsw6sjbMBcMnU_BSXKzBkS1VAg"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 14, "1jX-CjJb8J6UedMPC9_WatepShIrEk5CU"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 15, "1bYXQvj5tEpE-ThRRlTYe9cOdR9Rogqbx"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 16, "1ENCKlRTVwiIBHDEnWqq0-_CxXmaXRYJv"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 17, "1vvAL-CeP-zv9iU35C_DvZGu4SacN6Me4"),
+    _make_s4_s5_video("S4", "C25", "Lens2", "2026-12-19", 18, "16cyWYrpS-oDpVFojhiH_djzocTsfSg0t"),
+]
+
+S4_S5_VIDEOS: List[Dict[str, Any]] = S5_VIDEOS + S4_VIDEOS
+
 DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day4": DAY4_VIDEOS,
     "day4_a40": DAY4_POD_A40_VIDEOS,
@@ -974,9 +1130,126 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day1_3": DEFAULT_VIDEOS,
     "day1": DEFAULT_VIDEOS,
     "cordon": DEFAULT_VIDEOS,
+    "s4_s5": S4_S5_VIDEOS,
+    "s5": S5_VIDEOS,
+    "s4": S4_VIDEOS,
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS
+
+PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
+    S5_FOLDER_ID: S5_VIDEOS,
+    S4_FOLDER_ID: S4_VIDEOS,
+    "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
+    "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C7"],
+    "1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C9"],
+    "10hAvpPmpdBDom06GAPwmY_mp6si8nanN": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C11"],
+}
+
+_GDRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([a-zA-Z0-9_\-]+)", re.I)
+
+
+def extract_gdrive_folder_id(url: str) -> Optional[str]:
+    if not url:
+        return None
+    m = _GDRIVE_FOLDER_RE.search(url)
+    return m.group(1) if m else None
+
+
+def _clone_preset_video_item(
+    v: Dict[str, Any],
+    count_mode: str = "",
+    inbound: str = "",
+) -> Dict[str, Any]:
+    cm = count_mode.lower() if count_mode.lower() in ("both", "inbound", "outbound") else str(v.get("count_mode") or "both")
+    ib = inbound.lower() if inbound.lower() in ("left", "right", "up", "down") else str(v.get("inbound") or "down")
+    raw_line = v.get("line")
+    raw_gates = v.get("gates") or []
+    return {
+        "url": str(v["url"]),
+        "name": str(v.get("name") or ""),
+        "place_code": str(v.get("place_code") or ""),
+        "place_name": str(v.get("place_name") or ""),
+        "camera_id": str(v.get("camera_id") or ""),
+        "count_mode": cm,
+        "inbound": ib,
+        "line": [list(p) for p in raw_line] if isinstance(raw_line, list) and len(raw_line) >= 2 else None,
+        "line_source": str(v.get("line_source") or ""),
+        "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in raw_gates],
+    }
+
+
+def expand_folder_url_to_items(
+    url: str,
+    count_mode: str = "",
+    inbound: str = "",
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Expands a Google Drive folder link (/drive/folders/<ID>) into individual rolling-cache video items
+    so RunPod Pods never exhaust disk eagerly downloading an entire 10-25 GB folder at once.
+    """
+    folder_id = extract_gdrive_folder_id(url)
+    if not folder_id:
+        return None
+
+    if folder_id in PRESET_FOLDER_VIDEOS:
+        return [_clone_preset_video_item(v, count_mode=count_mode, inbound=inbound) for v in PRESET_FOLDER_VIDEOS[folder_id]]
+
+    # Fallback: dynamically list public Google Drive folder HTML for .mp4/.mkv/.mov/.avi/.webm files
+    try:
+        req = urllib.request.Request(
+            f"https://drive.google.com/drive/folders/{folder_id}",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            page = html.unescape(resp.read().decode("utf-8", errors="ignore"))
+        seen_ids: Dict[str, str] = {}
+        for m in re.finditer(
+            r'"([A-Za-z0-9_\-]{25,50})"(?:(?!"[A-Za-z0-9_\-]{25,50}").){0,420}?"([^"\\/\r\n<>]+?\.(?:mp4|mkv|mov|avi|webm|m4v))"',
+            page,
+            flags=re.I | re.S,
+        ):
+            fid, fname = m.group(1), m.group(2).strip()
+            if fid != folder_id and fid not in seen_ids:
+                seen_ids[fid] = fname
+        if not seen_ids:
+            return None
+        items: List[Dict[str, Any]] = []
+        for fid, fname in sorted(seen_ids.items(), key=lambda kv: kv[1].lower()):
+            file_url = f"https://drive.google.com/file/d/{fid}/view"
+            known = _lookup_default_video(file_url) or _lookup_default_video(fname)
+            if known is not None:
+                items.append(_clone_preset_video_item(known, count_mode=count_mode, inbound=inbound))
+                continue
+            place = detect_place_from_name(fname)
+            cam_line = detect_default_line_for_camera(fname)
+            cm = (
+                count_mode.lower()
+                if count_mode.lower() in ("both", "inbound", "outbound")
+                else (cam_line.get("count_mode") if cam_line and cam_line.get("count_mode") else (place["default_count_mode"] if place else "both"))
+            )
+            ib = (
+                inbound.lower()
+                if inbound.lower() in ("left", "right", "up", "down")
+                else (cam_line["inbound"] if cam_line else (place["default_inbound"] if place else "down"))
+            )
+            items.append(
+                {
+                    "url": file_url,
+                    "name": fname,
+                    "place_code": str(place.get("place_code") or "") if place else "",
+                    "place_name": str(place.get("name") or "") if place else "",
+                    "camera_id": detect_camera_id(fname) or "",
+                    "count_mode": cm,
+                    "inbound": ib,
+                    "line": [list(p) for p in cam_line["line"]] if cam_line and cam_line.get("line") else None,
+                    "line_source": str(cam_line.get("line_source") or "") if cam_line else "",
+                    "gates": detect_default_gates_for_camera(fname),
+                }
+            )
+        return items
+    except Exception:
+        return None
 
 _DEFAULT_BY_URL = {v["url"]: v for v in ALL_PRESET_VIDEOS}
 _DEFAULT_BY_ID = {
@@ -1120,6 +1393,24 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
 
 def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
+    if ds in ("s4_s5", "s4", "s5"):
+        vids = S5_VIDEOS if ds == "s5" else (S4_VIDEOS if ds == "s4" else S4_S5_VIDEOS)
+        flds = (
+            [f for f in S4_S5_FOLDERS if f["place_code"] == "S5"]
+            if ds == "s5"
+            else ([f for f in S4_S5_FOLDERS if f["place_code"] == "S4"] if ds == "s4" else S4_S5_FOLDERS)
+        )
+        plcs = (
+            [p for p in S4_S5_PLACES if p["place_code"] == "S5"]
+            if ds == "s5"
+            else ([p for p in S4_S5_PLACES if p["place_code"] == "S4"] if ds == "s4" else S4_S5_PLACES)
+        )
+        return {
+            "active_dataset": ds,
+            "places": plcs,
+            "folders": flds,
+            "videos": vids,
+        }
     if ds in ("day4", "day4_a40", "day4_rtx4090"):
         active_ds = ds
         ordered_videos = DAY4_VIDEOS + DEFAULT_VIDEOS

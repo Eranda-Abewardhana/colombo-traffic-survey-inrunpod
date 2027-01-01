@@ -6,6 +6,8 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 - **Add Video URLs Directly in the Frontend (No Video Secret Required)** — Only `RUNPOD_API_KEY` and `MODEL_LINK` are stored in GitHub Secrets. Paste Google Drive file/folder links or direct video URLs anytime in the Next.js UI.
 - **Per-Video Direction Mode (`Inbound Only`, `Outbound Only`, or `Both`)** — Selectable per video when adding URLs, directly on each camera card, or inside the Yellow Line Editor.
 - **Automatic Yellow Counting Line Boundary + Drag-and-Drop Manual Positioning** — Every added video URL automatically analyzes road vehicle motion tracks to place the **Yellow Counting Line Boundary** across traffic flow, and lets you drag yellow anchor handles or redraw multi-point boundaries manually.
+- **Trip-Based Inbound / Outbound Counting (`backend/counting.py`)** — Follows each vehicle through the whole junction, re-joins paths broken by other vehicles or trees, ignores parked vehicles, and counts every vehicle that really drove through. Its O-D gates (or the yellow line) only decide the direction, so a vehicle that passes beside the end of a gate, or disappears just before it, is still counted.
+- **Fast by Default** — Uses every 2nd frame (`FRAME_STRIDE=2`) at 960 px (`WORK_WIDTH=960`), detects in batches of 32 and runs at `Max` speed. Set `SMOOTH_LIVE=true` to start videos at `1×` playback instead. Counting runs 15 s of video behind detection, so live counts and picture appear a moment after a video starts.
 - **Zero-Delay Smooth Video Playback & Full Transport Controls** — Live binary WebSocket frame+count packets (`0ms` desync between video frame and count) and full HTTP `206 Partial Content` Range MP4 streaming with **Play, Pause, Stop, Seek, and Speed Up (`0.5×` to `4×` / `Max`)**.
 - **Persistent History Archive, Final Count Summary & Moment-by-Moment Replay** — Completed runs are archived to History with full annotated MP4 video, **Video Final Count Summary**, **Delete** support, and a **60fps Synchronized Replay Studio** that shows exact live counts at the exact playback millisecond alongside the final summary.
 - **Full Real-Time Process Logs in CI/CD** — Streams 100% of Pod logs, GPU stats, interval tables, and summaries live into GitHub Actions, uploads all CSVs/summaries as GitHub Artifacts, and automatically cleans up the RunPod GPU Pod.
@@ -28,7 +30,7 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 | Secret Name | Default if Omitted | Description |
 | :--- | :--- | :--- |
 | `MODEL_FILE` | `best_yolo26n_camera.pt` | Specific `.pt` filename when `MODEL_LINK` is a Google Drive folder. |
-| `HF_TOKEN` | *(empty)* | Hugging Face token for faster `openai/clip-vit-large-patch14` Van-vs-Freight model loading. |
+| `HF_TOKEN` | *(empty)* | Hugging Face token for faster `openai/clip-vit-base-patch16` van check model loading. |
 | `GDRIVE_COOKIES_B64` | *(empty)* | Base64-encoded `cookies.txt` for private/rate-limited Google Drive downloads. |
 | `DASHBOARD_PIN` | *(empty = open)* | Optional PIN/token protecting UI mutations (Add Video, Line Edit, Delete History, Controls). |
 | `RUNPOD_GPU_TYPES` | `NVIDIA L4,NVIDIA GeForce RTX 4090,NVIDIA RTX A5000,...` | Comma-separated preferred RunPod GPU types tried in order of availability. |

@@ -1,0 +1,201 @@
+name: Deploy & Run S4 & S5 Folders on RunPod GPU (underground_rose_chimpanzee)
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: "Deployment mode: 'deploy_live' (deploy, auto-start S4 & S5 folder videos, print live URLs & keep running), 'deploy_and_attach', or 'terminate_pod'"
+        required: true
+        type: choice
+        options:
+          - deploy_live
+          - deploy_and_attach
+          - terminate_pod
+        default: deploy_live
+      pod_id:
+        description: "Isolated S4 & S5 RunPod Pod ID (defaults strictly to 'wz8nwzmdjq11ah' / underground_rose_chimpanzee)"
+        required: false
+        default: "wz8nwzmdjq11ah"
+      dataset_shard:
+        description: "Isolated Google Drive folder dataset to sync ('s4_s5' = both S5 & S4 folders, 's5' = S5 folder only, 's4' = S4 folder only)"
+        required: false
+        type: choice
+        options:
+          - s4_s5
+          - s5
+          - s4
+        default: s4_s5
+      auto_start:
+        description: "Automatically load & start queueing all videos from the S5 & S4 Google Drive folders"
+        required: false
+        type: boolean
+        default: true
+      gpu_type:
+        description: "RunPod GPU fallback type if provisioning a fresh Pod"
+        required: true
+        type: choice
+        options:
+          - NVIDIA GeForce RTX 4090
+          - NVIDIA GeForce RTX 5090
+          - auto_fallback
+          - NVIDIA L40S
+          - NVIDIA A40
+          - NVIDIA L4
+        default: NVIDIA GeForce RTX 4090
+      session_max_min:
+        description: "Max attached session minutes (used only in 'deploy_and_attach' mode)"
+        required: false
+        default: "180"
+      interval_min:
+        description: "Reporting interval in minutes"
+        required: false
+        default: "15"
+      verify_van_freight:
+        description: "Enable GPU CLIP Van vs Freight verification"
+        required: false
+        type: boolean
+        default: true
+      cleanup_action:
+        description: "Pod action after 'deploy_and_attach' finishes"
+        required: false
+        type: choice
+        options:
+          - keep
+          - stop
+          - terminate
+        default: keep
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "Dockerfile"
+      - ".github/workflows/runpod-s4-s5-pod.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runpod-gpu-deploy-s4s5-wz8nwzmdjq11ah
+  cancel-in-progress: true
+
+jobs:
+  validate-frontend:
+    name: Validate & Build Next.js Frontend UI (S4 & S5 Pod)
+    if: ${{ inputs.deployment_mode != 'terminate_pod' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install & Build Next.js UI (CI Verification)
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+  deploy-s4-s5-to-runpod:
+    name: Deploy S4 & S5 Folders (24 Videos) to underground_rose_chimpanzee (wz8nwzmdjq11ah)
+    runs-on: ubuntu-latest
+    needs: [validate-frontend]
+    if: ${{ always() && (needs.validate-frontend.result == 'success' || needs.validate-frontend.result == 'skipped') }}
+    timeout-minutes: 360
+    outputs:
+      pod_id: ${{ steps.deploy.outputs.pod_id }}
+      frontend_url: ${{ steps.deploy.outputs.frontend_url }}
+      backend_url: ${{ steps.deploy.outputs.backend_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install orchestrator dependencies
+        run: python -m pip install --upgrade pip requests
+
+      - name: Deploy S4 & S5 Folders onto Pod wz8nwzmdjq11ah (Strictly Isolated from Past Pods)
+        id: deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode || 'deploy_live' }}
+
+          # Strictly target isolated S4 & S5 Pod underground_rose_chimpanzee (wz8nwzmdjq11ah) — never touches 3q71awa0qy8bbg or czwmhtrr6ivvk2!
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          RUNPOD_POD_ID: ${{ inputs.pod_id || 'wz8nwzmdjq11ah' }}
+          RUNPOD_GPU_TYPES: ${{ inputs.gpu_type || secrets.RUNPOD_GPU_TYPES || 'NVIDIA GeForce RTX 4090' }}
+          RUNPOD_CLOUD_TYPE: ${{ secrets.RUNPOD_CLOUD_TYPE }}
+          RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
+          RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
+          RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
+
+          # Isolated Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders
+          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5' }}
+          AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
+          VIDEO_LINKS: ""
+
+          # Model & Drive credentials from GitHub Secrets
+          MODEL_LINK: ${{ secrets.MODEL_LINK }}
+          MODEL_FILE: ${{ secrets.MODEL_FILE || 'best_yolo26n_camera.pt' }}
+          CLASS_OVERRIDE: ${{ secrets.CLASS_OVERRIDE }}
+          DEFAULT_INBOUND: ${{ secrets.DEFAULT_INBOUND || 'down' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RCLONE_REMOTE: ${{ secrets.RCLONE_REMOTE || 'gdrive' }}
+          DASHBOARD_PIN: ${{ secrets.DASHBOARD_PIN }}
+          API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
+
+          # Survey & runtime parameters
+          SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
+          INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
+          VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || secrets.VERIFY_VAN_FREIGHT || 'true' }}
+          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline (underground_rose_chimpanzee)"
+          UI_SUBTITLE: "S5 Folder (C20_Lens1) & S4 Folder (C25_Lens2) · Weekday D1 (07:30–07:35) & D2 (07:40–07:45)"
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
+            echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY and MODEL_LINK in Settings -> Secrets and variables -> Actions."
+            exit 0
+          fi
+          python -u scripts/runpod_cicd.py
+
+      - name: Print S4 & S5 Pod Live Backend & Frontend URLs
+        if: ${{ steps.deploy.outputs.frontend_url != '' }}
+        run: |
+          echo "=============================================================================="
+          echo " S4 & S5 RUNPOD POD (underground_rose_chimpanzee) IS LIVE (PAST PODS UNTOUCHED)"
+          echo "------------------------------------------------------------------------------"
+          echo " Pod ID       : ${{ steps.deploy.outputs.pod_id }}"
+          echo " Frontend URL : ${{ steps.deploy.outputs.frontend_url }}"
+          echo " Backend URL  : ${{ steps.deploy.outputs.backend_url }}"
+          echo "=============================================================================="
+
+      - name: Cleanup Check (Leaves Live Deployed S4 & S5 Pod Running)
+        if: always() && inputs.deployment_mode != 'terminate_pod' && env.RUNPOD_API_KEY != ''
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: python -u scripts/runpod_cicd.py --cleanup-only
+
+      - name: Upload S4 & S5 Build & Pre-Deploy Backup Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runpod-s4-s5-artifacts-${{ github.run_number }}
+          path: cicd_artifacts/
+          if-no-files-found: ignore
+          retention-days: 30

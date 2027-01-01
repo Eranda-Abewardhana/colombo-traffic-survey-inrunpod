@@ -17,6 +17,7 @@ import {
 import { addVideoUrls } from "@/lib/api";
 import {
   CountMode,
+  DefaultFolderPreset,
   DefaultVideoPreset,
   PresetsPayload,
   UICustomizationConfig,
@@ -38,10 +39,30 @@ interface GroupDef {
   match: (v: DefaultVideoPreset) => boolean;
 }
 
+const isS4S5 = (v: DefaultVideoPreset) => v.dataset === "s4_s5";
+
 const isDay4 = (v: DefaultVideoPreset) =>
-  v.dataset === "day4" || v.date === "2026-12-19";
+  !isS4S5(v) && (v.dataset === "day4" || v.date === "2026-12-19");
 
 const VIDEO_GROUPS: GroupDef[] = [
+  {
+    id: "S4_S5_ALL",
+    label: "S4 & S5 · All 24",
+    sublabel: "Isolated Screenline Folders · S5 (C20) & S4 (C25) · Weekday D1 & D2",
+    match: (v) => isS4S5(v),
+  },
+  {
+    id: "S5_C20",
+    label: "S5 Folder · C20 (12)",
+    sublabel: "Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · Lens 1",
+    match: (v) => isS4S5(v) && v.camera_id === "C20",
+  },
+  {
+    id: "S4_C25",
+    label: "S4 Folder · C25 (12)",
+    sublabel: "Weekday D1 (07:30–07:35) & D2 (07:40–07:45) · Lens 2",
+    match: (v) => isS4S5(v) && v.camera_id === "C25",
+  },
   {
     id: "DAY4_RTX4090",
     label: "Day 4 · RTX 4090 (40)",
@@ -100,43 +121,43 @@ const VIDEO_GROUPS: GroupDef[] = [
     id: "ALL",
     label: "Day 1–3 · All 78",
     sublabel: "C5–C11 / S6 Cordon Dataset",
-    match: (v) => !isDay4(v),
+    match: (v) => !isDay4(v) && !isS4S5(v),
   },
   {
     id: "C5_C1",
     label: "C5 · C1",
     sublabel: "Lens 1 · Dec 17 · 4-WAY O–D (In/Out/Int/Ext)",
-    match: (v) => !isDay4(v) && v.camera_id === "C1",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C1",
   },
   {
     id: "C5_C11",
     label: "C5 · C11",
     sublabel: "Lens 1 · Dec 17 · BOTH",
-    match: (v) => !isDay4(v) && v.camera_id === "C11",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C11",
   },
   {
     id: "C7_C18",
     label: "C7 · C18",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Inbound/Internal)",
-    match: (v) => !isDay4(v) && v.camera_id === "C18",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C18",
   },
   {
     id: "C9_C36",
     label: "C9/S6 · C36",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && v.camera_id === "C36",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C36",
   },
   {
     id: "C11_C2_1212",
     label: "C11 · C2 (Dec 12)",
     sublabel: "Lens 2 · Dec 12 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && v.camera_id === "C2" && v.date === "2026-12-12",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C2" && v.date === "2026-12-12",
   },
   {
     id: "C11_C2_1217",
     label: "C11 · C2 (Dec 17)",
     sublabel: "Lens 2 · Dec 17 · O–D GATES (Outbound/Internal)",
-    match: (v) => !isDay4(v) && v.camera_id === "C2" && v.date === "2026-12-17",
+    match: (v) => !isDay4(v) && !isS4S5(v) && v.camera_id === "C2" && v.date === "2026-12-17",
   },
 ];
 
@@ -171,7 +192,13 @@ export default function SurveyPresetsPanel({
   onToast,
 }: SurveyPresetsPanelProps) {
   const defaultTabForDataset = (ds?: string) =>
-    ds === "day4_rtx4090"
+    ds === "s4_s5"
+      ? "S4_S5_ALL"
+      : ds === "s5"
+      ? "S5_C20"
+      : ds === "s4"
+      ? "S4_C25"
+      : ds === "day4_rtx4090"
       ? "DAY4_RTX4090"
       : ds === "day4_a40"
       ? "DAY4_A40"
@@ -183,19 +210,32 @@ export default function SurveyPresetsPanel({
   const [activeGroup, setActiveGroup] = useState<string>(
     defaultTabForDataset(presets?.active_dataset)
   );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expandedPlace, setExpandedPlace] = useState<string | null>(
+    presets?.active_dataset === "s4_s5" || presets?.active_dataset === "s5"
+      ? "S5"
+      : presets?.active_dataset === "s4"
+      ? "S4"
+      : "C5"
+  );
   useEffect(() => {
-    const want = defaultTabForDataset(presets?.active_dataset);
+    const ds = presets?.active_dataset;
+    const want = defaultTabForDataset(ds);
     if (want !== "C5_C1") {
-      setActiveGroup((prev) => (prev === "C5_C1" ? want : prev));
+      setActiveGroup(want);
+    }
+    if (ds === "s4_s5" || ds === "s5") {
+      setExpandedPlace("S5");
+    } else if (ds === "s4") {
+      setExpandedPlace("S4");
     }
   }, [presets?.active_dataset]);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [expandedPlace, setExpandedPlace] = useState<string | null>("C5");
   const [startMin, setStartMin] = useState<string>("0");
   const [endMin, setEndMin] = useState<string>("60");
   const [fullDuration, setFullDuration] = useState<boolean>(true);
   const [autoStart, setAutoStart] = useState<boolean>(false);
   const [loadingIds, setLoadingIds] = useState<string[]>([]);
+  const [loadingFolderUrl, setLoadingFolderUrl] = useState<string | null>(null);
 
   const loadedSet = useMemo(() => {
     const s = new Set<string>();
@@ -213,7 +253,14 @@ export default function SurveyPresetsPanel({
   const isVideoLoaded = (v: DefaultVideoPreset) =>
     loadedSet.has(v.name.toLowerCase()) || loadedSet.has(v.url.trim());
 
-  const currentGroupDef = VIDEO_GROUPS.find((g) => g.id === activeGroup) || VIDEO_GROUPS[0];
+  const isIsolatedS4S5 =
+    presets.active_dataset === "s4_s5" ||
+    presets.active_dataset === "s4" ||
+    presets.active_dataset === "s5";
+  const availableGroups = VIDEO_GROUPS.filter((g) => presets.videos.some(g.match));
+  const groupsToRender = availableGroups.length > 0 ? availableGroups : VIDEO_GROUPS;
+  const currentGroupDef =
+    groupsToRender.find((g) => g.id === activeGroup) || groupsToRender[0];
   const visibleVideos = presets.videos.filter(currentGroupDef.match);
   const visibleUnloaded = visibleVideos.filter((v) => !isVideoLoaded(v));
   const totalLoadedCount = presets.videos.filter(isVideoLoaded).length;
@@ -265,6 +312,33 @@ export default function SurveyPresetsPanel({
     }
   };
 
+  const submitFolderPreset = async (folder: DefaultFolderPreset) => {
+    setLoadingFolderUrl(folder.url);
+    try {
+      await addVideoUrls(config.backendUrl, config.authPinOrToken, {
+        items: [
+          {
+            url: folder.url,
+            place_code: folder.place_code,
+            count_mode: folder.count_mode,
+            inbound: "",
+          },
+        ],
+        start_min: Number(startMin) || 0,
+        end_min: fullDuration ? "full" : Number(endMin) || 60,
+        auto_start: autoStart,
+      });
+      onToast(
+        `Expanded & queued Google Drive folder (${folder.place_code} · ${folder.camera_id}) via rolling disk cache!`
+      );
+      onAdded();
+    } catch (err: unknown) {
+      onToast(err instanceof Error ? err.message : "Failed to load Google Drive folder");
+    } finally {
+      setLoadingFolderUrl(null);
+    }
+  };
+
   const handleLoadSelected = () => {
     const targets = presets.videos.filter((v) => selectedIds.includes(v.id));
     submitPresets(targets);
@@ -297,13 +371,26 @@ export default function SurveyPresetsPanel({
           </span>
           <div>
             <h2 className="text-sm font-black uppercase tracking-wide">
-              Colombo Survey Presets — All {presets.videos.length} Videos (C5–C11 / S6)
+              {isIsolatedS4S5
+                ? `Colombo Survey Presets — Isolated S4 & S5 Screenline Folders (${presets.videos.length} Videos)`
+                : `Colombo Survey Presets — All ${presets.videos.length} Videos (C5–C11 / S6)`}
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              Mapped by Place &amp; Camera ID with diagram-verified{" "}
-              <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> cordon rules.{" "}
-              <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C18 (C7), C36 (C9/S6) &amp; C2 (C11)</b> ship with multi-arm O–D Gates enabled by default;{" "}
-              other cameras auto-detect their yellow boundary (editable in UI).
+              {isIsolatedS4S5 ? (
+                <>
+                  Isolated RunPod dataset for <b style={{ color: "var(--ui-accent)" }}>S5 (C20_Lens1)</b> &amp;{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> Google Drive folders — Weekday{" "}
+                  <b style={{ color: "var(--ui-text)" }}>D1 (07:30–07:35)</b> &amp;{" "}
+                  <b style={{ color: "var(--ui-text)" }}>D2 (07:40–07:45)</b> with pre-calibrated dual-carriageway yellow lines.
+                </>
+              ) : (
+                <>
+                  Mapped by Place &amp; Camera ID with diagram-verified{" "}
+                  <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> cordon rules.{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C18 (C7), C36 (C9/S6) &amp; C2 (C11)</b> ship with multi-arm O–D Gates enabled by default;{" "}
+                  other cameras auto-detect their yellow boundary (editable in UI).
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -450,7 +537,7 @@ export default function SurveyPresetsPanel({
                         {p.default_line && (
                           <div className="inline-flex items-center gap-1 rounded border border-[#FFD600] bg-black px-2 py-0.5 font-mono text-[10px] font-bold text-[#FFD600]">
                             <Sparkles className="h-3 w-3" />
-                            C1 Preset Line: ({p.default_line[0][0]}, {p.default_line[0][1]}) → (
+                            {p.camera_ids[0] || p.place_code} Preset Line: ({p.default_line[0][0]}, {p.default_line[0][1]}) → (
                             {p.default_line[1][0]}, {p.default_line[1][1]}) · inbound: {p.default_inbound}
                           </div>
                         )}
@@ -481,30 +568,47 @@ export default function SurveyPresetsPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                {presets.folders.map((f) => (
-                  <a
-                    key={f.url}
-                    href={f.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-bold transition hover:border-[#FFD600]"
-                    style={{
-                      backgroundColor: "var(--ui-surface)",
-                      borderColor: "var(--ui-border)",
-                    }}
-                    title={`Open Google Drive folder: ${f.label}`}
-                  >
-                    <FolderOpen className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
-                    {f.label}
-                    <ExternalLink className="h-2.5 w-2.5 opacity-70" />
-                  </a>
-                ))}
+                {presets.folders.map((f) => {
+                  const busyFolder = loadingFolderUrl === f.url;
+                  return (
+                    <div
+                      key={f.url}
+                      className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-bold"
+                      style={{
+                        backgroundColor: "var(--ui-surface)",
+                        borderColor: "var(--ui-border)",
+                      }}
+                    >
+                      <a
+                        href={f.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 transition hover:text-[#FFD600]"
+                        title={`Open Google Drive folder: ${f.label}`}
+                      >
+                        <FolderOpen className="h-3 w-3" style={{ color: "var(--ui-accent)" }} />
+                        <span>{f.label}</span>
+                        <ExternalLink className="h-2.5 w-2.5 opacity-70" />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={busyFolder}
+                        onClick={() => submitFolderPreset(f)}
+                        className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-black uppercase text-black transition hover:opacity-90 disabled:opacity-50"
+                        style={{ backgroundColor: "var(--ui-accent)" }}
+                        title={`Expand & queue folder ${f.label}`}
+                      >
+                        {busyFolder ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : "Load Folder"}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
             {/* Camera / Lens / Date Tabs */}
             <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-              {VIDEO_GROUPS.map((g) => {
+              {groupsToRender.map((g) => {
                 const count = presets.videos.filter(g.match).length;
                 const active = activeGroup === g.id;
                 return (

@@ -16,19 +16,32 @@ import threading
 import time
 import traceback
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 import pandas as pd
 import psutil
-import supervision as sv
 import torch
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings, parse_video_links
+from .counting import (
+    COUNTING_VERSION,
+    HALVES_S,
+    JOIN_STILL_S,
+    LOOKAHEAD_S,
+    STILL_OFFSETS_S,
+    Detections,
+    GateRule,
+    LineRule,
+    Track,
+    Trip,
+    TripCounter,
+    standing_flags,
+)
 from .downloader import (
     VideoDownloader,
     build_deferred_job,
@@ -54,18 +67,29 @@ from .survey_presets import (
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
+    expand_folder_url_to_items,
     resolve_footage_stem,
 )
-from .video_io import LiveVideo, PreviewWriter, decode_cmd, probe_gpu_video, reset_live_dir, work_size, write_frames
+from .video_io import (
+    LiveVideo,
+    PreviewWriter,
+    decode_cmd,
+    nv12_crop,
+    nv12_to_bgr,
+    probe_gpu_video,
+    reset_live_dir,
+    video_stream_info,
+    work_size,
+    write_frames,
+    yuv_factors,
+)
 from .vision import (
-    ClipVanFreightVerifier,
+    ClipVanVerifier,
     DetectorPool,
     as_csv,
     as_text,
-    best_category,
     box_iou,
     clock,
-    crosses,
     draw_gates,
     draw_line,
     draw_od_panel,
@@ -74,22 +98,20 @@ from .vision import (
     encode_jpg,
     fit_inbound,
     interval_table,
-    late_crossing,
     line_geometry,
     resolve_counting_lines,
     resolve_video_identity,
-    same_vehicle_already_counted,
     save_counts,
     smooth_track_box,
-    update_crossing,
 )
 
 SPEEDS = [1, 2, 4, 0]  # 0 = Max unthrottled GPU throughput
 CHUNK = 4
-BATCH = 16
+BATCH = 32
 TILE_SECONDS = 0.5
 FINISHED = ("done", "stopped", "failed")
-LOST_SECONDS = 2.0
+OD_DIR_KEYS = {"inbound": "in", "outbound": "out", "internal": "internal", "external": "external"}
+OD_TAGS = {"inbound": "IN", "outbound": "OUT", "internal": "INT", "external": "EXT"}
 
 try:
     import pynvml
@@ -173,7 +195,7 @@ class PipelineHub:
         self.control_q: "queue.Queue[Dict[str, Any]]" = queue.Queue()
 
         self.pool: Optional[DetectorPool] = None
-        self.verifier: Optional[ClipVanFreightVerifier] = None
+        self.verifier: Optional[ClipVanVerifier] = None
         self.nvenc_ok: Dict[int, bool] = {}
         self.review_dir: Path = settings.model_dir.parent / "review"
         self.history = HistoryStore(settings.work_dir)
@@ -505,6 +527,21 @@ class PipelineHub:
                 explicit_place = PLACE_BY_CODE.get(str(entry.get("place_code") or "").upper())
                 preset_line = entry.get("line") if isinstance(entry.get("line"), list) and len(entry.get("line")) >= 2 else None
                 for u in entry_urls:
+                    expanded_folder = expand_folder_url_to_items(
+                        u,
+                        count_mode=str(entry.get("count_mode") or ""),
+                        inbound=str(entry.get("inbound") or ""),
+                    )
+                    if expanded_folder:
+                        for f_item in expanded_folder:
+                            if explicit_place:
+                                f_item["place_code"] = explicit_place["place_code"]
+                                f_item["place_name"] = explicit_place["name"]
+                            if preset_line:
+                                f_item["line"] = [list(p) for p in preset_line]
+                                f_item["line_source"] = "preset yellow boundary"
+                            normalized_items.append(f_item)
+                        continue
                     matched_place = explicit_place or detect_place_from_name(str(entry.get("name") or u))
                     cam_line = detect_default_line_for_camera(str(entry.get("name") or u))
                     raw_cm = str(entry.get("count_mode") or "").lower()
@@ -557,6 +594,14 @@ class PipelineHub:
             else:
                 urls = parse_video_links(str(raw_urls))
             for u in urls:
+                expanded_folder = expand_folder_url_to_items(
+                    u,
+                    count_mode=count_mode if count_mode in ("both", "inbound", "outbound") else "",
+                    inbound=inbound if inbound in ("left", "right", "up", "down") else "",
+                )
+                if expanded_folder:
+                    normalized_items.extend(expanded_folder)
+                    continue
                 matched_place = detect_place_from_name(u)
                 cam_line = detect_default_line_for_camera(u)
                 cm = (
@@ -857,7 +902,7 @@ class PipelineHub:
             frames_dir.mkdir(parents=True, exist_ok=True)
             snaps = []
             for s in streams:
-                snaps.append(s.public_snapshot())
+                snaps.append({**s.public_snapshot(), "speed_chosen": s.speed_chosen, "counting_version": s.counting_version})
                 jpg = s.still_cache[1]
                 if jpg and s._has_real_preview_frame:
                     f_dest = frames_dir / f"frame_v{s.job['no']}.jpg"
@@ -1067,8 +1112,10 @@ class PipelineHub:
 
                 st = Stream(job, self, self.review_dir)
                 st.fps = float(job["fps"] or 20.0)
-                if v.get("speed") in SPEEDS:
-                    st.speed = int(v["speed"])
+                if v.get("speed_chosen") in SPEEDS:
+                    st.set_speed_value(int(v["speed_chosen"]))
+                if not st._resume_pending:
+                    st.counting_version = int(v.get("counting_version") or 1)
                 st.last_history_id = v.get("last_history_id")
                 prev_err = str(v.get("last_error") or "")
                 was_axis_err = "parallel to the inbound direction" in prev_err
@@ -1321,8 +1368,10 @@ class Stream:
         self.tag = f"video{job['no']}_from{int(self.start_min)}min"
 
         self.state = "waiting"
-        # Default to 1x smooth playback when watching live unless SMOOTH_LIVE is explicitly false & speed changed
-        self.speed = SPEEDS[0] if self.settings.smooth_live else 1
+        # Runs at full GPU speed unless SMOOTH_LIVE asks for 1x playback or the viewer picks a speed
+        self.speed = SPEEDS[0] if self.settings.smooth_live else 0
+        self.speed_chosen: Optional[int] = None
+        self.counting_version = COUNTING_VERSION  # method that produced the rows held by this card
         self.cap: Optional[subprocess.Popen] = None
         self.eof = False
         self.shown_at = 0.0
@@ -1356,7 +1405,10 @@ class Stream:
         self.intervals_cache: List[Dict[str, Any]] = []
         self.cache_at = 0.0
 
-        self.tracks: Dict[int, Dict[str, Any]] = {}
+        # Counting runs LOOKAHEAD_S of video behind detection; frames wait here (NV12) so picture and count stay in step
+        self.ahead: Deque[Tuple[int, int, np.ndarray]] = deque()  # (step, frame number, frame)
+        self.window: Dict[int, Detections] = {}                   # step -> detections, +-LOOKAHEAD_S around the picture
+        self.unsaved: List[Track] = []                            # counted, table row not written yet
         self.rows: List[Dict[str, Any]] = []
         self.live: Counter = Counter()
         self.co2: Counter = Counter()
@@ -1377,7 +1429,6 @@ class Stream:
         self.expected = 1
         self.next_live_t = 0.0
         self.fps = float(job.get("fps", 25.0))
-        self.confirm_frames = 2 if self.settings.frame_stride > 1 else 4
 
         self._try_restore_checkpoint()
         self.render_initial_preview()
@@ -1440,6 +1491,7 @@ class Stream:
             "end_min": self.end_min,
             "count_mode": self.count_mode,
             "last_error": self.last_error,
+            "counting_version": self.counting_version,
             "rows": self.rows,
             "od_rows": self.od_rows,
         }
@@ -1471,6 +1523,7 @@ class Stream:
             self.done = c_done
             self.expected = max(c_exp, c_done + 2)
             self.fps = float(data.get("fps") or self.fps or 20.0)
+            self.counting_version = int(data.get("counting_version") or 1)
             self.rows = list(data.get("rows") or [])
             self.od_rows = list(data.get("od_rows") or [])
             self._rebuild_counters_from_rows()
@@ -1499,7 +1552,7 @@ class Stream:
         self.rate = 0.0
         self.mark = None
         has_prog = self.done >= self.first and (self.expected <= 0 or (self.done + 1) < int(0.995 * self.expected))
-        if not has_prog:
+        if not has_prog or self.counting_version != COUNTING_VERSION:
             self.reset(auto_queue=True)
             return
 
@@ -1518,6 +1571,7 @@ class Stream:
             running = [s for s in streams if s.state == "running"]
             if len(running) >= rm_effective and running:
                 running[-1].set_state("throttled")
+            self.set_state("queued")  # a failed video cannot go straight to "running"
             self.set_state("running")
         else:
             self.set_state("queued")
@@ -1573,73 +1627,6 @@ class Stream:
             np.mean([p.mean(axis=0) for _, p, _ in polys], axis=0) if polys else np.array([w / 2.0, h / 2.0])
         )
         return polys
-
-    def _segment_crossing_is_entry(self, q0: np.ndarray, q1: np.ndarray, g_poly: np.ndarray) -> Optional[bool]:
-        """
-        Checks if step q0->q1 crosses any segment of g_poly.
-        Returns True when crossing INWARD toward self.gate_center, False when crossing OUTWARD, or None if not crossed.
-        Works accurately for 2-point lines and multi-point L-shaped polylines alike.
-        """
-        r = q1 - q0
-        for a, b in zip(g_poly[:-1], g_poly[1:]):
-            d, w = b - a, a - q0
-            den = r[0] * d[1] - r[1] * d[0]
-            if abs(den) > 1e-9:
-                u = (w[0] * d[1] - w[1] * d[0]) / den
-                v = (w[0] * r[1] - w[1] * r[0]) / den
-                if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
-                    seg_mid = 0.5 * (a + b)
-                    n = np.array([-d[1], d[0]], dtype=float)
-                    if float(np.dot(n, self.gate_center - seg_mid)) < 0.0:
-                        n = -n
-                    return float(np.dot(r, n)) > 0.0
-        return None
-
-    @staticmethod
-    def _dist_to_poly(pt: np.ndarray, g_poly: np.ndarray) -> float:
-        best = float("inf")
-        for a, b in zip(g_poly[:-1], g_poly[1:]):
-            d = b - a
-            denom = float(np.dot(d, d))
-            t_proj = float(np.clip(np.dot(pt - a, d) / denom, 0.0, 1.0)) if denom > 1e-9 else 0.0
-            proj = a + t_proj * d
-            best = min(best, float(np.hypot(pt[0] - proj[0], pt[1] - proj[1])))
-        return best
-
-    def _infer_spawn_origin_arm(
-        self,
-        first_pt: np.ndarray,
-        exit_pt: np.ndarray,
-        dest_arm: str,
-        max_dim: float,
-    ) -> Optional[str]:
-        """
-        Fallback when a large truck/bus or close foreground vehicle spawns slightly inside an incoming road gate
-        (or at frame 0 of the video): picks the closest valid entry gate near first_pt if the vehicle traveled
-        away from that entry gate across the junction to dest_arm.
-        """
-        if float(np.hypot(exit_pt[0] - first_pt[0], exit_pt[1] - first_pt[1])) < 0.08 * max_dim:
-            return None
-        pcode = self.job.get("place_code", "")
-        valid_candidates: List[Tuple[str, np.ndarray]] = []
-        for cand_arm, cand_poly, _ in self.gate_polys:
-            if cand_arm == dest_arm:
-                continue
-            if pcode and classify_od_movement(pcode, cand_arm, dest_arm) is None:
-                continue
-            valid_candidates.append((cand_arm, cand_poly))
-        if not valid_candidates:
-            return None
-        # Allow a wider spawn radius when the junction has only one physically valid origin arm (e.g. Gate A at C11)
-        best_dist = (0.45 if len(valid_candidates) == 1 else 0.26) * max_dim
-        best_arm: Optional[str] = None
-        for cand_arm, cand_poly in valid_candidates:
-            d_first = self._dist_to_poly(first_pt, cand_poly)
-            d_exit = self._dist_to_poly(exit_pt, cand_poly)
-            if d_first < best_dist and d_first < d_exit:
-                best_dist = d_first
-                best_arm = cand_arm
-        return best_arm
 
     def _od_snapshot(self) -> Dict[str, Dict[str, int]]:
         totals = self.direction_totals()
@@ -1869,13 +1856,11 @@ class Stream:
         self.state = state
 
     def next_speed(self) -> None:
-        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
-        lbl = f"{self.speed}x" if self.speed else "Max"
-        LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
+        self.set_speed_value(SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)])
 
     def set_speed_value(self, speed_val: int) -> None:
         if speed_val in SPEEDS:
-            self.speed = speed_val
+            self.speed = self.speed_chosen = speed_val
             lbl = f"{self.speed}x" if self.speed else "Max"
             LOG.info("STREAM", f"Video {self.job['no']} processing/playback speed -> {lbl}")
 
@@ -1984,7 +1969,7 @@ class Stream:
         self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
         self.od_movement_counts = Counter()
         self.od_rows = []
-        self.rows, self.tracks, self.intervals_cache = [], {}, []
+        self.rows, self.unsaved, self.intervals_cache = [], [], []
         self.last_crossing_event = None
         self._archived_current_run = False
         self.next_live_t = 0.0
@@ -2024,6 +2009,10 @@ class Stream:
 
         if resuming and self.expected > 0 and (self.done + 1) >= self.expected:
             resuming = False
+        if resuming and self.counting_version != COUNTING_VERSION:
+            LOG.warn("RESUME", f"Video {self.job['no']}: its first part was counted with the previous counting method. Restarting from 0% so the whole video uses one method.")
+            resuming = False
+        self.counting_version = COUNTING_VERSION
 
         self.w, self.h = work_size(W, H, self.settings.work_width)
         self.gate_polys = self._compile_gate_polys(self.w, self.h)
@@ -2045,13 +2034,13 @@ class Stream:
                 raise
         self.max_gap = max(6, round(1.5 * fps))
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
-        self.live_fps = max(1.0, min(fps / self.settings.frame_stride, float(play_fps)))
-        self.tracker = sv.ByteTrack(
-            track_activation_threshold=self.settings.conf_thres,
-            lost_track_buffer=round(30 * LOST_SECONDS),
-            minimum_matching_threshold=0.90,
-            frame_rate=max(1, round(fps / self.settings.frame_stride)),
-        )
+        step_fps = fps / self.settings.frame_stride
+        self.live_fps = max(1.0, min(step_fps, float(play_fps)))
+        self.lookahead = round(LOOKAHEAD_S * step_fps)
+        self.still_steps = [round(s * step_fps) for s in STILL_OFFSETS_S]
+        self.steps = 0
+        self.ahead.clear()
+        self.window.clear()
 
         self.preview = str(self.settings.work_dir / f"preview_{self.tag}.mp4")
         self._prev_preview_part = None
@@ -2115,7 +2104,7 @@ class Stream:
                 + [self._tid_offset]
             )
             self._tid_offset = max_prev_tid + 1000
-            self.tracks = {}
+            self.unsaved = []
             self._rebuild_counters_from_rows()
             if self.rows:
                 self.events.writerows(self.rows)
@@ -2135,7 +2124,7 @@ class Stream:
         else:
             self.decode_start_frame = self.first
             self._tid_offset = 0
-            self.tracks, self.rows, self.live, self.co2 = {}, [], Counter(), Counter()
+            self.unsaved, self.rows, self.live, self.co2 = [], [], Counter(), Counter()
             self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
             self.od_movement_counts = Counter()
             self.od_rows = []
@@ -2144,24 +2133,51 @@ class Stream:
             self.next_report = int(self.first // max(1, int(step_sec * fps)))
             self.next_live_t = self.first / fps
 
+        self.counter = TripCounter(
+            self._direction_rule(step_fps),
+            step_fps,
+            self.w,
+            self.h,
+            conf_high=self.settings.conf_thres,
+            first_id=self._tid_offset + 1,
+        )
+        self.stream_info = video_stream_info(self.job["path"])
         self.start_decoder(self.job["gpu"])
         self.frames: "queue.Queue[Optional[Tuple[int, np.ndarray]]]" = queue.Queue(maxsize=BATCH)
         self.quit = threading.Event()
         self.reader = threading.Thread(target=self.read_loop, daemon=True)
         self.reader.start()
 
+    def _direction_rule(self, step_fps: float) -> Any:
+        if not self.gate_polys:
+            return LineRule(self.P, self.N, self.w, self.h)
+        place = str(self.job.get("place_code") or "").upper()
+        spec = PLACE_OD_SPECS.get(place, {})
+        pairs = [tuple(a.strip() for a in k.split("->")) for k in spec.get("od_movements") or {} if "->" in k]
+        return GateRule(
+            self.gate_polys,
+            lambda origin, dest, observed: classify_od_movement(place, origin, dest, observed),
+            spec.get("entry_only_arms") or [],
+            spec.get("exit_only_arms") or [],
+            [o for o, d in pairs if o == d],
+            step_fps,
+            self.w,
+            self.h,
+        )
+
     def start_decoder(self, gpu: Optional[int]) -> None:
         self.decode_gpu = gpu
+        self.yuv = yuv_factors(self.stream_info, gpu is not None)
         self.dec_log = tempfile.TemporaryFile()
         cmd = decode_cmd(
             self.job["path"],
             (self.w, self.h),
             self.job["codec"],
             gpu=gpu,
-            start=self.decode_start_frame / self.fps,
+            start=max(0.0, self.decode_start_frame - 0.5) / self.fps,  # half a frame early, so rounding never skips one
             stride=self.settings.frame_stride,
         )
-        self.cap = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.dec_log, bufsize=4 * self.w * self.h * 3)
+        self.cap = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=self.dec_log, bufsize=4 * self.w * self.h)
 
     def put(self, item: Optional[Tuple[int, np.ndarray]]) -> None:
         while not self.quit.is_set():
@@ -2172,7 +2188,7 @@ class Stream:
                 pass
 
     def read_loop(self) -> None:
-        n, size = 0, self.w * self.h * 3
+        n, size = 0, self.w * self.h * 3 // 2
         try:
             while not self.quit.is_set():
                 if self.state in ("paused", "throttled"):
@@ -2198,7 +2214,7 @@ class Stream:
                     break
                 self.pos = pos
                 n += 1
-                self.put((pos, np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)))
+                self.put((pos, np.frombuffer(buf, np.uint8).reshape(self.h * 3 // 2, self.w)))
         except Exception:
             if not self.quit.is_set():
                 LOG.error("DECODER", traceback.format_exc())
@@ -2207,8 +2223,10 @@ class Stream:
 
     def take(self) -> List[Tuple[int, np.ndarray]]:
         got: List[Tuple[int, np.ndarray]] = []
-        want = max(self.speed or 4, 2) * CHUNK
-        if self.speed:
+        want = max(self.speed, 2) * CHUNK if self.speed else BATCH
+        paced = bool(self.speed) and len(self.ahead) >= self.lookahead  # the look-ahead itself is filled at full speed
+        self.credit_at = self.credit_at if paced else time.time()
+        if paced:
             now = time.time()
             per_s = self.fps * self.speed / self.settings.frame_stride
             self.credit = min(self.credit + (now - self.credit_at) * per_s, max(CHUNK, 4 * per_s))
@@ -2223,104 +2241,149 @@ class Stream:
                 self.eof = True
             else:
                 got.append(item)
-        if self.speed:
+        if paced:
             self.credit -= len(got)
         return got
 
-    def finish_track(self, tid: int, t: Dict[str, Any]) -> None:
-        category = best_category(t, None)
-        model_category, p_freight = category, ""
-        verifier = self.hub.verifier
-        if category == "Van" and verifier is not None and verifier.enabled and t.get("views"):
-            try:
-                prob = round(verifier.freight_probability([v[2] for v in t["views"]]), 3)
-                p_freight = prob
-                if prob >= self.settings.freight_switch:
-                    category = "Freight"
-            except Exception as exc:
-                LOG.warn("CLIP", f"Van/Freight check failed for track #{tid}: {exc}")
-
-        t["model_final"] = model_category
-        if self.settings.save_review and model_category in ("Van", "Freight"):
-            try:
-                self.save_review(tid, t, model_category, category or model_category, p_freight)
-            except Exception as exc:
-                LOG.warn("REVIEW", f"Could not save review image for track #{tid}: {exc}")
-
-        if t.get("shown"):
-            self.live[t["shown"]] -= 1
-        t["done"], t["final"] = True, category
-        if category not in COLUMNS:
-            return
-
-        _, _, _, dir_label, _ = self.settings.direction_Info()
-        ext_dir_labels = {
-            "in": dir_label["in"],
-            "out": dir_label["out"],
-            "internal": "INTERNAL",
-            "external": "EXTERNAL",
+    def record_trip(self, trip: Trip) -> None:
+        """A vehicle was counted: shows it at once. Its table row follows a moment later, when the category is settled."""
+        t, mode = trip.track, self.count_mode
+        dkey = OD_DIR_KEYS.get(trip.direction, trip.direction)
+        if trip.movement is None and mode != "both" and dkey != ("in" if mode == "inbound" else "out"):
+            return  # this video counts the other direction only
+        frame_idx = self.decode_start_frame + trip.step * self.settings.frame_stride
+        t_sec = round(frame_idx / self.fps, 2)
+        cat = t.category()
+        t.info.update(
+            dir=dkey,
+            tag=f"{OD_TAGS[trip.direction]} {trip.movement['id']}" if trip.movement else dkey,
+            time_s=t_sec,
+            playback_s=round(max(0.0, (frame_idx - self.first) / self.fps), 3),
+            shown=(int(t_sec // (self.settings.interval_min * 60)), dkey, cat),
+        )
+        self.live[t.info["shown"]] += 1
+        self.unsaved.append(t)
+        what = trip.direction
+        if trip.movement:
+            self.od_movement_counts[trip.movement["id"]] += 1
+            what = f"{trip.direction} ({trip.movement['id']} {trip.origin}->{trip.dest})"
+        self.last_crossing_event = {
+            "cat": cat,
+            "dir": what,
+            "clock": clock(t_sec, self.job.get("start_time")),
+            "video_sec": t_sec,
+            "tid": t.id,
         }
+
+    def _second_opinion(self, tracks: List[Track]) -> Dict[int, Dict[str, float]]:
+        """CLIP category probabilities per track id, for vehicles the detector calls "Van"."""
+        verifier = self.hub.verifier
+        vans = [t for t in tracks if t.category() == "Van" and t.views]
+        if not vans or verifier is None or not verifier.enabled:
+            return {}
+        try:
+            return {t.id: p for t, p in zip(vans, verifier.verify([[v[2] for v in t.views] for t in vans]))}
+        except Exception as exc:
+            LOG.warn("CLIP", f"Van check failed for {len(vans)} vehicle(s): {exc}")
+            return {}
+
+    def save_rows(self, tracks: List[Track], verify: bool = True) -> None:
+        """Writes the table rows of counted vehicles with their final category."""
+        if not tracks:
+            return
+        opinions = self._second_opinion(tracks) if verify else {}
+        _, _, _, dir_label, _ = self.settings.direction_Info()
+        labels = {"in": dir_label["in"], "out": dir_label["out"], "internal": "INTERNAL", "external": "EXTERNAL"}
         step_sec = self.settings.interval_min * 60
         cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
-        row = {
-            "name": footage_stem,
-            "camera_id": cam_id,
-            "place_code": p_code,
-            "place_name": p_name,
-            "date": self.job.get("date", ""),
-            "playback_s": t.get("playback_s", 0.0),
-            "time_s": t["time_s"],
-            "clock": clock(t["time_s"], self.job.get("start_time")),
-            "dir_key": t["dir"],
-            "direction": ext_dir_labels.get(t["dir"], dir_label.get(t["dir"], str(t["dir"]).upper())),
-            "category": category,
-            "track_id": tid,
-            "co2_kg": EF_CO2[category] * self.settings.road_km,
-            "model_category": model_category,
-            "freight_prob": p_freight,
-        }
-        self.rows.append(row)
-        self._safe_disk_write(lambda: (self.events.writerow(row), self.log.flush()))
-        k = int(t["time_s"] // step_sec)
-        self.live[(k, t["dir"], category)] += 1
-        self.co2[k] += row["co2_kg"]
+        for t in tracks:
+            model_category, probs = t.category(), opinions.get(t.id, {})
+            category = max(probs, key=probs.get) if probs else model_category
+            if verify and self.settings.save_review and model_category in ("Van", "Freight"):
+                try:
+                    self.save_review(t, model_category, category, probs.get("Freight", ""))
+                except Exception as exc:
+                    LOG.warn("REVIEW", f"Could not save review image for track #{t.id}: {exc}")
+            info, trip = t.info, t.trip
+            info["final"] = category
+            t_sec, dkey = info["time_s"], info["dir"]
+            place = {"name": footage_stem, "camera_id": cam_id, "place_code": p_code, "place_name": p_name}
+            when = {"time_s": t_sec, "clock": clock(t_sec, self.job.get("start_time"))}
+            row = {
+                **place,
+                "date": self.job.get("date", ""),
+                "playback_s": info["playback_s"],
+                **when,
+                "dir_key": dkey,
+                "direction": labels[dkey],
+                "category": category,
+                "track_id": t.id,
+                "co2_kg": EF_CO2[category] * self.settings.road_km,
+                "model_category": model_category,
+                "freight_prob": probs.get("Freight", ""),
+            }
+            self.rows.append(row)
+            self.live[info["shown"]] -= 1
+            k = int(t_sec // step_sec)
+            self.live[(k, dkey, category)] += 1
+            self.co2[k] += row["co2_kg"]
+            if trip is not None and trip.movement:
+                self.od_counts[trip.direction][category] += 1
+                self.od_rows.append(
+                    {
+                        **place,
+                        **when,
+                        "origin_arm": trip.origin,
+                        "dest_arm": trip.dest,
+                        "movement_id": trip.movement["id"],
+                        "movement_type": trip.direction,
+                        "category": category,
+                        "track_id": t.id,
+                    }
+                )
+            if verify:
+                self._safe_disk_write(lambda: self.events.writerow(row))
+        if verify:
+            self._safe_disk_write(self.log.flush)
 
-    def keep_view(self, t: Dict[str, Any], i: int, frame: np.ndarray, box: np.ndarray, found: sv.Detections) -> None:
-        H, W = frame.shape[:2]
-        x1, y1, x2, y2 = (int(v) for v in box)
-        x1, y1 = max(x1, 0), max(y1, 0)
-        if min(x2 - x1, y2 - y1) < 32:
+    def keep_view(self, t: Track, i: int, frame: np.ndarray, det: Detections) -> None:
+        """Keeps the 3 best pictures of a possible van for the second opinion."""
+        H, W = self.h, self.w
+        x1, y1, x2, y2 = (float(v) for v in t.box[-1])
+        if min(x2 - x1, y2 - y1) < 20:
             return
         edge = x1 <= 2 or y1 <= 2 or x2 >= W - 3 or y2 >= H - 3
         score = (x2 - x1) * (y2 - y1) * (0.4 if edge else 1.0)
-        views = t.setdefault("views", [])
-        near = next((v for v in views if abs(i - v[1]) < 0.5 * self.fps), None)
+        near = next((v for v in t.views if abs(i - v[1]) < 0.5 * self.fps), None)
         if near is not None:
             if score <= 1.15 * near[0]:
                 return
-            views.remove(near)
-        elif len(views) == 3 and score <= views[-1][0]:
+            t.views.remove(near)
+        elif len(t.views) == 3 and score <= t.views[-1][0]:
             return
-        px, py = int(0.08 * (x2 - x1)), int(0.08 * (y2 - y1))
-        views.append((score, i, frame[max(0, y1 - py) : y2 + py, max(0, x1 - px) : x2 + px].copy()))
-        views.sort(key=lambda v: -v[0])
-        del views[3:]
-        if self.settings.save_review and views[0][1] == i and free_disk_gb(self.settings.work_dir) >= 5.0:
-            ok = found.confidence >= self.settings.conf_thres
-            jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
-            t["sample"] = (jpg, found.xyxy[ok], found.class_id[ok], np.array([x1, y1, x2, y2], dtype=float), (W, H))
+        t.views.append((score, i, nv12_crop(frame, (x1, y1, x2, y2))))
+        t.views.sort(key=lambda v: -v[0])
+        del t.views[3:]
+        if self.settings.save_review and t.views[0][1] == i:
+            t.info["sample"] = (frame, det, t.box[-1])
 
-    def save_review(self, tid: int, t: Dict[str, Any], before: str, after: str, p_freight: Any) -> None:
-        if not t.get("views") or self.hub.pool is None or free_disk_gb(self.settings.work_dir) < 5.0:
+    def save_review(self, t: Track, before: str, after: str, p_freight: Any) -> None:
+        if not t.views or self.hub.pool is None or free_disk_gb(self.settings.work_dir) < 5.0:
             return
         cat_to_id = self.hub.pool.cat_to_id
         folder = self.review_dir / "check" / (f"{before}_changed_to_{after}" if before != after else f"kept_{after}")
         folder.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(folder / f"{self.tag}_id{tid}_clip{p_freight}.jpg"), t["views"][0][2])
-        if "sample" not in t:
+        cv2.imwrite(str(folder / f"{self.tag}_id{t.id}_clip{p_freight}.jpg"), t.views[0][2])
+        if "sample" not in t.info:
             return
-        jpg, boxes, classes, target, (W, H) = t["sample"]
-        others = [(b, COLUMNS[int(c)]) for b, c in zip(boxes, classes) if box_iou(b, target) < 0.6]
+        frame, (boxes, confs, classes), target = t.info.pop("sample")
+        W, H = self.w, self.h
+        jpg = cv2.imencode(".jpg", nv12_to_bgr(frame), [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
+        others = [
+            (b, COLUMNS[int(c)])
+            for b, s, c in zip(boxes, confs, classes)
+            if s >= self.settings.conf_thres and box_iou(b, target) < 0.6
+        ]
         lines = [
             f"{cat_to_id[c]} {(b[0] + b[2]) / 2 / W:.6f} {(b[1] + b[3]) / 2 / H:.6f} "
             f"{(b[2] - b[0]) / W:.6f} {(b[3] - b[1]) / H:.6f}"
@@ -2329,112 +2392,23 @@ class Stream:
         ]
         for sub_dir in ("images", "labels"):
             (self.review_dir / "retrain" / sub_dir).mkdir(parents=True, exist_ok=True)
-        (self.review_dir / "retrain" / "images" / f"{self.tag}_id{tid}.jpg").write_bytes(jpg.tobytes())
-        (self.review_dir / "retrain" / "labels" / f"{self.tag}_id{tid}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (self.review_dir / "retrain" / "images" / f"{self.tag}_id{t.id}.jpg").write_bytes(jpg.tobytes())
+        (self.review_dir / "retrain" / "labels" / f"{self.tag}_id{t.id}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def table(self, end_frame: int) -> pd.DataFrame:
         return interval_table(self.rows, self.job, self.first / self.fps, end_frame / self.fps, self.settings)
 
-    def _record_od_crossing(
-        self,
-        tid: int,
-        t: Dict[str, Any],
-        origin: str,
-        dest_arm: str,
-        mv: Dict[str, str],
-        cat: str,
-        frame_idx: int,
-    ) -> None:
+    def step(self, i: int, frame: np.ndarray, det: Detections) -> None:
+        """Takes in one detected frame and counts the frame LOOKAHEAD_S before it."""
+        self.window[self.steps] = det
+        self.ahead.append((self.steps, i, frame))
+        self.steps += 1
+        if len(self.ahead) > self.lookahead:
+            self.advance(*self.ahead.popleft())
+
+    def advance(self, n: int, i: int, frame: np.ndarray) -> None:
+        """Tracks, counts and shows one frame. `n` is its step number, `i` its frame number in the video."""
         fps = self.fps
-        step_sec = self.settings.interval_min * 60
-        t["od_counted"] = True
-        mtype = mv["type"]
-        mid = mv["id"]
-        od_to_dkey = {
-            "inbound": "in",
-            "outbound": "out",
-            "internal": "internal",
-            "external": "external",
-        }
-        dkey = od_to_dkey.get(mtype, "in")
-        self.od_counts[mtype][cat] += 1
-        self.od_movement_counts[mid] += 1
-        t_sec = round(frame_idx / fps, 2)
-        cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
-        self.od_rows.append(
-            {
-                "name": footage_stem,
-                "camera_id": cam_id,
-                "place_code": p_code,
-                "place_name": p_name,
-                "time_s": t_sec,
-                "clock": clock(t_sec, self.job.get("start_time")),
-                "origin_arm": origin,
-                "dest_arm": dest_arm,
-                "movement_id": mid,
-                "movement_type": mtype,
-                "category": cat,
-                "track_id": tid,
-            }
-        )
-        self.last_crossing_event = {
-            "cat": cat,
-            "dir": f"{mtype} ({mid} {origin}->{dest_arm})",
-            "clock": clock(t_sec, self.job.get("start_time")),
-            "video_sec": t_sec,
-            "tid": tid,
-        }
-        if not t["counted"]:
-            t["counted"], t["dir"] = True, dkey
-            t["od_tag"] = f"{ {'inbound': 'IN', 'outbound': 'OUT', 'internal': 'INT', 'external': 'EXT'}[mtype] } {mid}"
-            t["time_s"] = t_sec
-            t["playback_s"] = round(max(0.0, (frame_idx - self.first) / fps), 3)
-            t["shown"] = (int(t_sec // step_sec), dkey, cat)
-            self.live[t["shown"]] += 1
-
-    def _try_recover_boundary_od_exit(self, tid: int, t: Dict[str, Any], W: int, H: int) -> bool:
-        """
-        Recovers valid O-D exits when a vehicle that cleanly entered an origin gate traverses the junction
-        and disappears right at a destination gate due to frame-edge clipping or vehicle occlusion.
-        """
-        if not self.gate_polys or t.get("od_counted") or t.get("counted"):
-            return False
-        origin = t.get("origin_arm")
-        last_pt = t.get("prev_pt")
-        first_pt = t.get("first_pt")
-        if not origin or last_pt is None or first_pt is None:
-            return False
-        max_dim = float(max(W, H, 1))
-        if float(np.hypot(last_pt[0] - first_pt[0], last_pt[1] - first_pt[1])) < 0.12 * max_dim:
-            return False
-        pcode_up = str(self.job.get("place_code") or "").upper()
-        od_spec = PLACE_OD_SPECS.get(pcode_up, {})
-        entry_only_set = set(od_spec.get("entry_only_arms") or [])
-        best_dist = 0.085 * max_dim
-        best_arm: Optional[str] = None
-        best_mv: Optional[Dict[str, str]] = None
-        for cand_arm, cand_poly, _ in self.gate_polys:
-            if cand_arm == origin or cand_arm in entry_only_set:
-                continue
-            mv = classify_od_movement(pcode_up, origin, cand_arm)
-            if mv is None:
-                continue
-            d_last = self._dist_to_poly(last_pt, cand_poly)
-            d_first = self._dist_to_poly(first_pt, cand_poly)
-            if d_last <= best_dist and (d_last + 0.03 * max_dim) < d_first:
-                best_dist = d_last
-                best_arm = cand_arm
-                best_mv = mv
-        if best_arm is None or best_mv is None:
-            return False
-        cat = best_category(t, None)
-        if cat not in COLUMNS:
-            return False
-        self._record_od_crossing(tid, t, origin, best_arm, best_mv, cat, int(t.get("last", self.done)))
-        return True
-
-    def step(self, i: int, frame: np.ndarray, det: sv.Detections) -> None:
-        fps, H, W = self.fps, frame.shape[0], frame.shape[1]
         step_sec = self.settings.interval_min * 60
         mode = self.count_mode
         self.done = i
@@ -2445,162 +2419,36 @@ class Stream:
         ):
             self.close_writer()
 
-        found = det
-        det = self.tracker.update_with_detections(det)
         due = (time.time() - self.shown_at) >= TILE_SECONDS
         play_fps = self.settings.live_fps if self.settings.live_fps > 0 else 25
         live = bool(play_fps and (i / fps) >= (self.next_live_t - 1e-6))
-        canvas = frame.copy() if (self.wq is not None or live) else None
 
-        verifier_on = bool(self.hub.verifier and self.hub.verifier.enabled)
-        if det.tracker_id is not None:
-            for j in range(len(det)):
-                raw_box = det.xyxy[j]
-                x1, y1, x2, y2 = raw_box
-                tid = int(det.tracker_id[j]) + self._tid_offset
-                conf = float(det.confidence[j])
-                det_cat = COLUMNS[int(det.class_id[j])]
-                t = self.tracks.setdefault(
-                    tid,
-                    {
-                        "votes": Counter(),
-                        "start": None,
-                        "before": None,
-                        "past": None,
-                        "was_past": None,
-                        "seen": 0,
-                        "counted": False,
-                        "dir": None,
-                        "shown": None,
-                        "done": False,
-                        "final": None,
-                        "last": i,
-                        "box": None,
-                        "late_in": None,
-                        "late_out": None,
-                    },
+        det = self.window[n]
+        still = standing_flags(det, [self.window[n + k] for k in self.still_steps if n + k in self.window])
+        self.window.pop(n - self.lookahead, None)
+        tracks, trips = self.counter.update(n, det, still)
+        for trip in trips:
+            self.record_trip(trip)
+        if self.settings.save_review or (self.hub.verifier and self.hub.verifier.enabled):
+            for t in tracks:
+                if COLUMNS[t.cls[-1]] in ("Van", "Freight") and "final" not in t.info:
+                    self.keep_view(t, i, frame, det)
+        settled = [t for t in self.unsaved if t.f[-1] < n or i / fps - t.info["time_s"] >= 3]
+        if settled:
+            self.unsaved = [t for t in self.unsaved if t not in settled]
+            self.save_rows(settled)
+
+        canvas = nv12_to_bgr(frame) if (self.wq is not None or live) else None
+        if canvas is not None:
+            for t in tracks:
+                draw_vehicle_box(
+                    canvas,
+                    smooth_track_box(t.info, t.box[-1], i, self.max_gap),
+                    t.info.get("final") or t.category(),
+                    self.settings,
+                    direction=t.info.get("tag"),
+                    tid=t.id,
                 )
-                t["last"] = i
-                t["box"] = np.array(raw_box, dtype=float)
-                sbox = smooth_track_box(t, raw_box, i, self.max_gap)
-
-                if not t["done"]:
-                    area = max((x2 - x1) * (y2 - y1), 1.0) / max(W * H, 1)
-                    edge = x1 <= 2 or y1 <= 2 or x2 >= W - 3 or y2 >= H - 3
-                    t["votes"][det_cat] += conf * (0.002 + area) * (0.3 if edge else 1.0)
-                    if (verifier_on or self.settings.save_review) and det_cat in ("Van", "Freight"):
-                        self.keep_view(t, i, frame, raw_box, found)
-
-                # Clamp tracking point slightly inside frame bounds so bottom-clipped foreground vehicles
-                # (sbox[3] == H on close foreground roads like C11 Sea St) cleanly intersect edge-reaching gates.
-                pt = np.array(
-                    [
-                        float(np.clip((sbox[0] + sbox[2]) * 0.5, 2.0, max(2.0, W - 3.0))),
-                        float(np.clip(sbox[3], 2.0, max(2.0, H - 4.0))),
-                    ],
-                    dtype=float,
-                )
-                cat = best_category(t, det_cat) or det_cat
-                if "first_pt" not in t:
-                    t["first_pt"] = pt.copy()
-                prev_pt = t.get("prev_pt")
-                t["prev_pt"] = pt
-
-                # Multi-Arm Gate O-D Tracking (Inbound / Outbound / Internal / External)
-                # ENTRY = crossing a gate segment toward the junction centre (sets origin arm);
-                # EXIT  = crossing a gate segment away from the centre (sets destination arm -> classify movement).
-                if self.gate_polys and prev_pt is not None and not t.get("od_counted"):
-                    pcode_up = str(self.job.get("place_code") or "").upper()
-                    od_spec = PLACE_OD_SPECS.get(pcode_up, {})
-                    entry_only_set = set(od_spec.get("entry_only_arms") or [])
-                    exit_only_set = set(od_spec.get("exit_only_arms") or [])
-                    uturn_arms = {
-                        k.split("->")[0].strip()
-                        for k in (od_spec.get("od_movements") or {})
-                        if "->" in k and k.split("->")[0].strip() == k.split("->")[1].strip()
-                    }
-                    o_now = t.get("origin_arm")
-                    if o_now and o_now in uturn_arms:
-                        o_poly = next((gp for ga, gp, _ in self.gate_polys if ga == o_now), None)
-                        if o_poly is not None:
-                            t["uturn_dev"] = max(float(t.get("uturn_dev") or 0.0), self._dist_to_poly(pt, o_poly))
-                    for arm, g_poly, _g_lbl in self.gate_polys:
-                        crossing_entry = self._segment_crossing_is_entry(prev_pt, pt, g_poly)
-                        if crossing_entry is not None:
-                            if crossing_entry:
-                                if arm in exit_only_set:
-                                    continue
-                                t["origin_arm"] = arm
-                                t["origin_t"] = round(i / fps, 2)
-                                t["uturn_dev"] = 0.0
-                                break
-                            if arm in entry_only_set:
-                                continue
-                            origin = t.get("origin_arm")
-                            if origin is None:
-                                origin = self._infer_spawn_origin_arm(
-                                    t["first_pt"], pt, arm, float(max(W, H))
-                                )
-                            if origin is None:
-                                break
-                            if arm == origin:
-                                # Same-arm U-turn (e.g. C3 M5/M6): require real travel into the junction, not stop-line jitter
-                                if arm not in uturn_arms:
-                                    break
-                                dwell = (i / fps) - float(t.get("origin_t") or (i / fps))
-                                if dwell < 2.0 or float(t.get("uturn_dev") or 0.0) < 0.10 * float(max(W, H)):
-                                    break
-                            mv = classify_od_movement(pcode_up, origin, arm)
-                            if mv:
-                                self._record_od_crossing(tid, t, origin, arm, mv, cat, i)
-                            break
-
-                if not t["counted"] and not self.gate_polys:
-                    move = update_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
-                    if move is None:
-                        move = late_crossing(t, pt, self.P, self.N, H, self.confirm_frames)
-                        if move and same_vehicle_already_counted(t, self.tracks, i, fps, move):
-                            t["counted"] = t["done"] = True
-                            move = None
-
-                    # Enforce per-video direction filter (inbound only / outbound only / both)
-                    if move == "in" and mode == "outbound":
-                        move = None
-                    elif move == "out" and mode == "inbound":
-                        move = None
-
-                    if move:
-                        t["counted"], t["dir"] = True, move
-                        t["time_s"] = round(i / fps, 2)
-                        t["playback_s"] = round(max(0.0, (i - self.first) / fps), 3)
-                        t["shown"] = (int(t["time_s"] // step_sec), move, cat)
-                        self.live[t["shown"]] += 1
-                        self.last_crossing_event = {
-                            "cat": cat,
-                            "dir": move,
-                            "clock": clock(t["time_s"], self.job.get("start_time")),
-                            "video_sec": t["time_s"],
-                            "tid": tid,
-                        }
-
-                if canvas is not None:
-                    draw_vehicle_box(
-                        canvas,
-                        sbox,
-                        cat,
-                        self.settings,
-                        direction=t.get("od_tag") or t["dir"],
-                        tid=tid,
-                    )
-
-        for tid, t in list(self.tracks.items()):
-            gone = (i - t["last"]) > 3 * fps
-            if gone and self.gate_polys and not t.get("od_counted") and not t.get("counted"):
-                self._try_recover_boundary_od_exit(tid, t, W, H)
-            if t["counted"] and not t["done"] and (gone or (i / fps - t["time_s"]) >= 3):
-                self.finish_track(tid, t)
-            if gone:
-                del self.tracks[tid]
 
         video_sec = (i + 1) / fps
         if canvas is not None:
@@ -2647,7 +2495,8 @@ class Stream:
                 self.intervals_cache = self.table(i + 1).to_dict("records")
                 self.cache_at = time.time()
 
-        if (i / fps) >= ((self.next_report + 1) * step_sec + 4):
+        # an interval is complete once vehicles that were still waiting to be re-joined are counted too
+        if (i / fps) >= ((self.next_report + 1) * step_sec + JOIN_STILL_S + HALVES_S + 5):
             done_tbl = self.table(i + 1)
             self.intervals_cache = done_tbl.to_dict("records")
             start_clk = clock(max(self.next_report * step_sec, self.first / fps), self.job.get("start_time"))
@@ -2697,24 +2546,39 @@ class Stream:
             self.close_writer()
             self.close_live()
             self.cap = None
+        self.ahead.clear()
+        self.window.clear()
+
+    def drain(self) -> None:
+        """Counts the frames still waiting in the look-ahead, and the vehicles still in view."""
+        while self.ahead:
+            self.advance(*self.ahead.popleft())
+        for trip in self.counter.finish():
+            self.record_trip(trip)
+        self.save_rows(self.unsaved)
+        self.unsaved = []
 
     def close(self, state: str) -> None:
-        if self.cap is not None and state == "done":
-            self.done = max(self.done, self.pos)
+        if self.cap is not None:
+            try:
+                self.drain()
+            except Exception as exc:
+                self.fail(exc)
+                return
+            if state == "done":
+                self.done = max(self.done, self.pos)
         if self.cap is None or self.done < self.first:
             self.release()
             self.set_state("failed" if state == "done" else state)
             return
 
-        w_close = int(self.w or self.job.get("width") or 2304)
-        h_close = int(self.h or self.job.get("height") or 1296)
-        for tid, t in list(self.tracks.items()):
-            if self.gate_polys and not t.get("od_counted") and not t.get("counted"):
-                self._try_recover_boundary_od_exit(tid, t, w_close, h_close)
-            if t["counted"] and not t["done"]:
-                self.finish_track(tid, t)
-        self.tracks.clear()
-
+        LOG.ok(
+            "COUNT",
+            f"Video {self.job['no']}: {len(self.rows)} vehicles counted | {self.counter.rejoined} broken paths re-joined | "
+            f"{self.counter.unassigned} moved without passing through (parking, turning back, leaving the view)",
+        )
+        self.rows.sort(key=lambda r: r["time_s"])
+        self.od_rows.sort(key=lambda r: r["time_s"])
         table = self.table(self.done + 1)
         self.intervals_cache = table.to_dict("records")
         self._safe_disk_write(lambda: save_counts(table, self.tag, self.settings, cfg=self.job))
@@ -2819,39 +2683,8 @@ class Stream:
         LOG.error("STREAM", f"Video {self.job['no']} FAILED ({self.last_error}):\n{tb_txt}")
 
         # Preserve in-flight counted vehicles in memory & save resumable checkpoint before releasing decoder
-        _, _, _, dir_label, _ = self.settings.direction_Info()
-        ext_dir_labels = {
-            "in": dir_label["in"],
-            "out": dir_label["out"],
-            "internal": "INTERNAL",
-            "external": "EXTERNAL",
-        }
-        for tid, t in list(self.tracks.items()):
-            if t.get("counted") and not t.get("done"):
-                cat = best_category(t, None)
-                if cat in COLUMNS:
-                    cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
-                    self.rows.append(
-                        {
-                            "name": footage_stem,
-                            "camera_id": cam_id,
-                            "place_code": p_code,
-                            "place_name": p_name,
-                            "date": self.job.get("date", ""),
-                            "playback_s": t.get("playback_s", 0.0),
-                            "time_s": t["time_s"],
-                            "clock": clock(t["time_s"], self.job.get("start_time")),
-                            "dir_key": t["dir"],
-                            "direction": ext_dir_labels.get(t["dir"], dir_label.get(t["dir"], str(t["dir"]).upper())),
-                            "category": cat,
-                            "track_id": tid,
-                            "co2_kg": EF_CO2[cat] * self.settings.road_km,
-                            "model_category": cat,
-                            "freight_prob": "",
-                        }
-                    )
-                t["done"] = True
-        self.tracks.clear()
+        self.save_rows(self.unsaved, verify=False)
+        self.unsaved = []
         self._rebuild_counters_from_rows()
         if self.done >= self.first:
             try:
@@ -3002,9 +2835,9 @@ def run_pipeline(hub: PipelineHub) -> None:
         reset_live_dir(settings.live_dir)
         shutil.rmtree(hub.review_dir, ignore_errors=True)
 
-        # Load CLIP Van/Freight verifier & Rolling Disk-Cache Prefetcher in the background!
+        # Load CLIP van verifier & Rolling Disk-Cache Prefetcher in the background!
         def _load_clip_bg() -> None:
-            hub.verifier = ClipVanFreightVerifier(settings, hub.num_gpus)
+            hub.verifier = ClipVanVerifier(settings, hub.num_gpus)
 
         threading.Thread(target=_load_clip_bg, name="clip-loader", daemon=True).start()
         threading.Thread(target=hub._rolling_prefetch_loop, name="rolling-video-prefetch", daemon=True).start()
@@ -3028,7 +2861,7 @@ def run_pipeline(hub: PipelineHub) -> None:
             hub.nvenc_ok = probe_gpu_video([], settings, hub.num_gpus)
             hub.restore_workspace_from_disk()
             if (
-                settings.survey_dataset in ("day4", "day4_a40", "day4_rtx4090", "day1_3")
+                settings.survey_dataset in DATASET_SHARDS
                 and not os.environ.get("DEPLOY_SHA", "").strip()
             ):
                 hub.seed_dataset_if_empty(settings.survey_dataset, auto_start=settings.auto_start)
@@ -3129,6 +2962,7 @@ def run_pipeline(hub: PipelineHub) -> None:
 
         n_workers = len(hub.pool.models)
         gpu_executors = [ThreadPoolExecutor(1) for _ in range(n_workers)]
+        step_pool = ThreadPoolExecutor(max(2, min(16, hub.vcpus)), thread_name_prefix="count")
         pending: Optional[Tuple[List[Tuple[Stream, Tuple[int, np.ndarray]]], List[Any], List[Stream]]] = None
         since = time.time()
         last_log_tick = time.time()
@@ -3140,16 +2974,25 @@ def run_pipeline(hub: PipelineHub) -> None:
             ending: List[Stream],
         ) -> None:
             nonlocal frame_count
-            dets: List[Optional[sv.Detections]] = [None] * len(work)
+            dets: List[Any] = [None] * len(work)
             for g, fut in enumerate(futures):
                 dets[g::n_workers] = fut.result()
+            per_stream: Dict[int, Tuple[Stream, List[Any]]] = {}
             for (s, (i, frame)), det in zip(work, dets):
-                if s.state not in FINISHED and det is not None:
-                    try:
-                        s.step(i, frame, det)
-                        frame_count += 1
-                    except Exception as exc:
-                        s.fail(exc)
+                per_stream.setdefault(id(s), (s, []))[1].append((i, frame, det))
+
+            def run(s: Stream, items: List[Any]) -> int:
+                for item in items:
+                    s.step(*item)
+                return len(items)
+
+            # videos are counted and drawn side by side, each one strictly in order
+            jobs = [(s, step_pool.submit(run, s, items)) for s, items in per_stream.values() if s.state not in FINISHED]
+            for s, job in jobs:
+                try:
+                    frame_count += job.result()
+                except Exception as exc:
+                    s.fail(exc)
             for s in ending:
                 if s.state not in FINISHED:
                     s.close("done")
@@ -3181,7 +3024,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                 ending = [s for s in active if s.eof]
                 futures = (
                     [
-                        gpu_executors[g].submit(hub.pool.detect_many, [w[1] for w in work[g::n_workers]], g, BATCH)
+                        gpu_executors[g].submit(hub.pool.detect_many, [(s.yuv, item[1]) for s, item in work[g::n_workers]], g, BATCH)
                         for g in range(n_workers)
                     ]
                     if work
@@ -3241,7 +3084,7 @@ def run_pipeline(hub: PipelineHub) -> None:
                     s.close("stopped")
                 elif s.state not in FINISHED:
                     s.release()
-            for pool_ex in gpu_executors:
+            for pool_ex in gpu_executors + [step_pool]:
                 pool_ex.shutdown()
 
             if settings.save_review and hub.review_dir.is_dir():

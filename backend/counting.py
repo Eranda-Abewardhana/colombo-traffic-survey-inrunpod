@@ -1,0 +1,772 @@
+"""Trip-based vehicle counting: every vehicle that drives through the view is counted once and given a direction.
+
+Same method as the "Vehicle Count without Counting Lines" notebook, running as a stream:
+  1. Track   - boxes are linked into one path per vehicle.
+  2. Re-join - a path broken by an occlusion is joined again, so the vehicle keeps its entry road and one count.
+  3. Count   - a vehicle must have clearly moved. Parked vehicles and signs stay in place and are ignored.
+
+The gates / yellow line no longer decide WHETHER a vehicle counts, only WHICH direction it gets. A vehicle that
+passes beside the end of a gate, first appears inside the junction, or disappears just before its exit gate is
+matched to the road it is coming from / heading to instead of being dropped.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from typing import Any, Callable, Deque, Dict, List, NamedTuple, Optional, Sequence, Tuple
+
+import numpy as np
+from scipy.ndimage import median_filter
+from scipy.optimize import linear_sum_assignment
+
+from .config import COLUMNS
+
+BIKE = COLUMNS.index("Motorbike")
+COUNTING_VERSION = 2  # stored with every run: counts of different versions are never mixed inside one video
+
+MOVE_MIN = 0.7        # A vehicle counts after moving 0.7 x its own size
+MIN_FRAMES = 5        # ...seen in at least this many frames while moving
+JOIN_MOVING_S = 3.0   # Re-join a moving vehicle hidden for up to 3 s
+JOIN_STILL_S = 45.0   # Re-join a waiting vehicle hidden for up to 45 s
+STILL_SHARE = 0.20    # Box found in the same place in 20% of nearby moments = standing
+STILL_OFFSETS_S = (-15, -13, -11, -9, -7, -5, -3, 3, 5, 7, 9, 11, 13, 15)
+LOOKAHEAD_S = 15.0    # Counting runs this far behind detection, so it can tell standing from moving vehicles
+SETTLE_S = 0.6        # Age at which a new track has a known speed and may continue an older one
+TRIM_STEPS = 600      # Standing and already counted vehicles do not keep a longer history than this
+HALVES_S = 10.0       # A path lost inside the junction waits this long for its other half before it is counted alone
+
+Point = Tuple[float, float]
+Detections = Tuple[np.ndarray, np.ndarray, np.ndarray]  # boxes (n,4), confidence (n), class index in COLUMNS (n)
+
+
+class Trip(NamedTuple):
+    """One counted vehicle."""
+
+    track: "Track"
+    direction: str               # line mode: "in" / "out"; gate mode: movement type
+    step: int                    # step at which it left the junction / passed the line
+    origin: str = ""
+    dest: str = ""
+    movement: Optional[Dict[str, str]] = None
+    inferred: bool = False       # True when the entry or exit road was worked out from the path, not a gate crossing
+
+
+# ==================== Box geometry ====================
+
+def overlaps(a: np.ndarray, b: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """IoU, share of the smaller box covered, and area ratio for every pair."""
+    wh = np.clip(np.minimum(a[:, None, 2:], b[None, :, 2:]) - np.maximum(a[:, None, :2], b[None, :, :2]), 0, None)
+    inter = wh[..., 0] * wh[..., 1]
+    aa = ((a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1]))[:, None]
+    ab = ((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]))[None]
+    small, large = np.minimum(aa, ab), np.maximum(aa, ab)
+    return inter / (aa + ab - inter + 1e-6), inter / (small + 1e-6), small / (large + 1e-6)
+
+
+def centre(b: np.ndarray) -> np.ndarray:
+    return (b[..., :2] + b[..., 2:]) / 2
+
+
+def size(b: np.ndarray) -> np.ndarray:
+    return np.sqrt(np.maximum((b[..., 2] - b[..., 0]) * (b[..., 3] - b[..., 1]), 1))
+
+
+def standing_flags(now: Detections, near: Sequence[Detections]) -> np.ndarray:
+    """True for boxes that also exist in the same place seconds earlier and later: parked vehicles, signs, shop fronts."""
+    box, _, cls = now
+    if not len(box) or len(near) < 4:
+        return np.zeros(len(box), bool)
+    other = np.concatenate([d[0] for d in near])
+    if not len(other):
+        return np.zeros(len(box), bool)
+    other_cls = np.concatenate([d[2] for d in near])
+    which = np.repeat(np.arange(len(near)), [len(d[0]) for d in near])
+    iou, ios, ratio = overlaps(box, other)
+    smaller = size(box)[:, None] <= size(other)[None]  # partly hidden parked vehicle
+    same = ((iou > 0.55) | ((ios > 0.85) & (ratio > 0.25) & smaller)) & ((cls == BIKE)[:, None] == (other_cls == BIKE)[None])
+    seen = np.zeros((len(box), len(near)), bool)
+    r, c = np.nonzero(same)
+    seen[r, which[c]] = True
+    return seen.mean(1) >= STILL_SHARE
+
+
+# ==================== One vehicle ====================
+
+class Track:
+    """The path of one vehicle, including the parts re-joined after an occlusion."""
+
+    def __init__(self, tid: int) -> None:
+        self.id = tid
+        self.f: List[int] = []
+        self.box: List[np.ndarray] = []
+        self.conf: List[float] = []
+        self.cls: List[int] = []
+        self.still: List[bool] = []
+        self.feet: List[Point] = []       # ground contact point per frame
+        self.v = np.zeros(2)              # px per step
+        self.bike = 0.0
+        self.votes = np.zeros(len(COLUMNS))
+        self.views: List[Tuple[float, int, np.ndarray]] = []   # best pictures (score, frame, crop)
+        self.settled = False              # old enough to be judged
+        self.trimmed = False              # the start of the path was dropped
+        # position relative to the gates / line
+        self.checked = 0                  # path points already tested
+        self.path: List[Point] = []       # smoothed ground path
+        self.origin = ""
+        self.origin_step = 0
+        self.exit: Optional[Tuple[str, int, bool]] = None   # (arm or direction, step, inferred), not yet confirmed as a trip
+        self.beside: Optional[int] = None  # step at which it drove out beside the end of a gate
+        self.deepest = 0.0                # furthest distance from the entry gate (U-turns)
+        self.inside = False
+        self.trip: Optional[Trip] = None
+        self.duplicate = False
+        self.info: Dict[str, Any] = {}    # free for the caller (drawing, table rows)
+
+    @property
+    def closed_for_counting(self) -> bool:
+        return self.trip is not None or self.duplicate
+
+    def is_bike(self) -> bool:
+        return self.votes[BIKE] > 0.5 * self.votes.sum()
+
+    def category(self) -> str:
+        return COLUMNS[int(self.votes.argmax())]
+
+
+# ==================== Which road did it come from, where did it go ====================
+
+def _toward(p: Point, heading: Point, q: Point) -> float:
+    """Cosine between a heading and the direction p -> q."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    n = math.hypot(dx, dy) * math.hypot(*heading)
+    return (dx * heading[0] + dy * heading[1]) / n if n > 1e-6 else 0.0
+
+
+class Boundary:
+    """A gate or counting line made of straight segments."""
+
+    def __init__(self, name: str, points: np.ndarray, inside: Point) -> None:
+        self.name = name
+        pts = [(float(x), float(y)) for x, y in points]
+        self.middle: Point = (sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts))
+        self.segments: List[Tuple[Point, Point, Point]] = []
+        for a, b in zip(pts[:-1], pts[1:]):
+            n = (-(b[1] - a[1]), b[0] - a[0])
+            mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            if n[0] * (inside[0] - mid[0]) + n[1] * (inside[1] - mid[1]) < 0:
+                n = (-n[0], -n[1])
+            self.segments.append((a, b, n))
+
+    def crossing(self, p: Point, q: Point) -> Optional[Tuple[float, bool, Point]]:
+        """(position along p->q, True when crossing inward, inward direction of that segment), or None."""
+        rx, ry = q[0] - p[0], q[1] - p[1]
+        best: Optional[Tuple[float, bool, Point]] = None
+        for a, b, n in self.segments:
+            dx, dy, wx, wy = b[0] - a[0], b[1] - a[1], a[0] - p[0], a[1] - p[1]
+            den = rx * dy - ry * dx
+            if abs(den) < 1e-9:
+                continue
+            u, v = (wx * dy - wy * dx) / den, (wx * ry - wy * rx) / den
+            if 0 <= u <= 1 and 0 <= v <= 1 and (best is None or u < best[0]):
+                best = (u, rx * n[0] + ry * n[1] > 0, n)
+        return best
+
+    def nearest(self, p: Point) -> Tuple[float, Point, Optional[Point]]:
+        """Distance to the boundary, its closest point, and the outward direction there when p is on the outer side."""
+        best: Tuple[float, Point, Optional[Point]] = (math.inf, p, None)
+        for a, b, n in self.segments:
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            t = min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy + 1e-9)))
+            c = (a[0] + t * dx, a[1] + t * dy)
+            d = math.dist(p, c)
+            if d < best[0]:
+                best = (d, c, (-n[0], -n[1]) if (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1] < 0 else None)
+        return best
+
+
+def _convex_hull(points: List[Point]) -> List[Point]:
+    pts = sorted(set(points))
+
+    def half(seq: Sequence[Point]) -> List[Point]:
+        out: List[Point] = []
+        for p in seq:
+            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]) <= 0:
+                out.pop()
+            out.append(p)
+        return out[:-1]
+
+    return half(pts) + half(pts[::-1])
+
+
+def _heading(path: Sequence[Point], own: float, at_start: bool) -> Point:
+    """Direction of travel at one end of a path, measured over about one vehicle length."""
+    seq = path if at_start else path[::-1]
+    p = seq[0]
+    q = next((c for c in seq if math.hypot(c[0] - p[0], c[1] - p[1]) >= own), seq[-1])
+    return (q[0] - p[0], q[1] - p[1]) if at_start else (p[0] - q[0], p[1] - q[1])
+
+
+class GateRule:
+    """Origin -> destination by arm gates A..E.
+
+    A vehicle that drives squarely through a gate gets that road. For all others (passing beside a gate, along it, first
+    seen or lost inside the junction) the road is the gate that best fits where the path starts or ends and its heading.
+
+    `movement(origin, dest, observed)` gives the survey movement or None. `observed` is True when the vehicle was seen
+    entering from that road, which also allows directions the survey table lists as one-way.
+    """
+
+    def __init__(
+        self,
+        gates: List[Tuple[str, np.ndarray, str]],
+        movement: Callable[[str, str, bool], Optional[Dict[str, str]]],
+        entry_only: Sequence[str],
+        exit_only: Sequence[str],
+        uturn_arms: Sequence[str],
+        fps: float,
+        width: int,
+        height: int,
+    ) -> None:
+        mid = np.mean([p.mean(axis=0) for _, p, _ in gates], axis=0)
+        inside = (float(mid[0]), float(mid[1]))
+        self.gates = [Boundary(arm, pts, inside) for arm, pts, _ in gates]
+        self.by_arm = {g.name: g for g in self.gates}
+        self.movement = movement
+        self.uturn_arms = set(uturn_arms)
+        self.fps = fps
+        self.scale = float(max(width, height))
+        self.hull = _convex_hull([(float(x), float(y)) for _, pts, _ in gates for x, y in pts])
+        self.seen: set = set()  # (origin, dest) driven through both gates in this video
+        self.no_exit, self.no_entry = self._one_way(entry_only), self._one_way(exit_only)
+        arms = list(self.by_arm)
+        self.can_enter = {o for o in arms if any(movement(o, d, True) for d in arms)}
+        self.can_exit = {d for d in arms if any(movement(o, d, True) for o in arms)}
+
+    def _one_way(self, arms: Sequence[str]) -> Dict[str, List[Boundary]]:
+        """Roads closed in one direction, with the open gates that touch theirs: the vehicle really used one of those."""
+        ends = {g.name: [p for a, b, _ in g.segments for p in (a, b)] for g in self.gates}
+        return {
+            arm: [
+                g for g in self.gates
+                if g.name not in arms and min(math.dist(p, q) for p in ends[arm] for q in ends[g.name]) < 0.05 * self.scale
+            ]
+            for arm in arms if arm in ends
+        }
+
+    def contains(self, p: Point) -> bool:
+        return all(
+            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0
+            for a, b in zip(self.hull, self.hull[1:] + self.hull[:1])
+        )
+
+    def _gap(self, g: Boundary, p: Point, heading: Point) -> Tuple[float, float]:
+        """How badly a gate fits one end of the path (`heading` points out of the junction), and how much of the way
+        between them was not seen. A vehicle that is already past the gate has nothing left to drive."""
+        d, at, out = g.nearest(p)
+        if d <= 1.0:
+            return d, 0.0
+        if out and not self.contains(p):
+            past = _toward(at, heading, p)
+            return d * (3.0 - past - _toward(at, out, p)), max(0.0, d - 0.17 * self.scale) if past > 0.5 else d
+        return d * (3.0 - 2.0 * _toward(p, heading, at)), d
+
+    def _roads(self, p: Point, heading: Point, closed: Dict[str, List[Boundary]]) -> Dict[str, Tuple[float, float]]:
+        """(cost, distance not seen) of every road for one end of the path."""
+        cost: Dict[str, Tuple[float, float]] = {}
+        for g in self.gates:
+            gap = self._gap(g, p, heading)
+            for name in [o.name for o in closed[g.name]] if closed.get(g.name) else [g.name]:
+                cost[name] = min(gap, cost.get(name, (math.inf, math.inf)))
+        return cost
+
+    def _open(self, arm: str, p: Point, heading: Point, closed: Dict[str, List[Boundary]]) -> str:
+        """The road used by a vehicle that crossed the gate of `arm`."""
+        near = closed.get(arm)
+        return min(near, key=lambda g: self._gap(g, p, heading)).name if near else arm
+
+    def _back(self, t: Track) -> Tuple[Point, Point]:
+        """Where the vehicle started to drive, and the direction it came from."""
+        k = next((k for k in range(len(t.path) - 3) if not any(t.still[k : k + 3])), 0)  # skip waiting at the start
+        x, y = _heading(t.path[k:], float(size(t.box[k])), at_start=True)
+        return t.path[k], (-x, -y)
+
+    def _ahead(self, t: Track) -> Point:
+        return _heading(t.path, float(size(t.box[-1])), at_start=False)
+
+    def _stood_on(self, g: Boundary, t: Track) -> bool:
+        d, _, out = g.nearest(self._back(t)[0])
+        return out is None or d < 0.5 * float(size(t.box[0]))
+
+    def start(self, t: Track, p: Point) -> None:
+        t.inside = self.contains(p)
+
+    def advance(self, t: Track, p: Point, q: Point, step: int) -> None:
+        """Follows one step of the path; sets t.origin on entry and t.exit when the vehicle leaves the junction."""
+        hits = sorted((hit[0], g.name, hit[1], hit[2]) for g in self.gates if (hit := g.crossing(p, q)))
+        was, t.inside = t.inside, self.contains(q)
+        if t.origin in self.uturn_arms:
+            t.deepest = max(t.deepest, self.by_arm[t.origin].nearest(q)[0])
+        for _, arm, inward, normal in hits:
+            ahead = self._ahead(t)
+            square = abs(_toward((0.0, 0.0), ahead, normal)) >= 0.5
+            if inward:
+                if square:
+                    arm = self._open(arm, *self._back(t), self.no_entry)
+                else:  # slid in along the gate: decided by where it came from
+                    roads = self._roads(*self._back(t), self.no_entry)
+                    arm = min(roads, key=lambda r: roads[r])
+                if arm not in self.can_enter:
+                    continue
+                t.origin, t.origin_step, t.deepest, t.exit, t.beside = arm, step, 0.0, None, None
+                continue
+            shut = arm in self.no_exit and not self.no_exit[arm]
+            arm = self._open(arm, q, ahead, self.no_exit)
+            if not square or arm not in self.can_exit:
+                t.beside = step
+            elif arm == t.origin:
+                if arm in self.uturn_arms and step - t.origin_step >= 2.0 * self.fps and t.deepest >= 0.10 * self.scale:
+                    t.exit = t.exit or (arm, step, False)  # U-turn: real travel into the junction, not stop-line jitter
+                elif self._stood_on(self.by_arm[arm], t):
+                    t.origin, t.exit = "", (arm, step, True)  # waited on the gate line, then left through it
+                else:
+                    t.beside = step
+            elif t.origin or not shut:
+                t.exit = t.exit or (arm, step, False)
+        if t.inside:
+            t.beside = None
+        elif was and not hits:
+            t.beside = step  # drove out beside the end of a gate; which road it took is judged when it is out of sight
+
+    def _origins(self, t: Track, dest: str) -> List[Tuple[float, float, str, Dict[str, str]]]:
+        """Roads the vehicle can have come from, best first."""
+        found = []
+        for name, (cost, unseen) in self._roads(*self._back(t), self.no_entry).items():
+            if name == dest:
+                continue
+            mv = self.movement(name, dest, False)
+            if mv is None and (name, dest) in self.seen:  # against the survey table, but others do drive it here
+                cost, mv = 2.0 * cost + 0.05 * self.scale, self.movement(name, dest, True)
+            if mv:
+                found.append((cost, unseen, name, mv))
+        return sorted(found, key=lambda c: c[0])
+
+    def leave(self, t: Track) -> Optional[Trip]:
+        """The trip of a vehicle that has left through t.exit."""
+        assert t.exit is not None
+        arm, step, inferred = t.exit
+        if t.origin:
+            origin, mv = t.origin, self.movement(t.origin, arm, True)
+            if mv and not inferred:
+                self.seen.add((origin, arm))
+        else:
+            best = self._origins(t, arm)
+            if not best:
+                return None
+            _, _, origin, mv = best[0]
+            inferred = True
+        return Trip(t, mv["type"], step, origin, arm, mv, inferred) if mv else None
+
+    def finish(self, t: Track) -> Optional[Trip]:
+        """No clear exit through a gate: the movement that fits the whole path, if at least half of the way was seen."""
+        if len(t.path) < 2:
+            return None
+        p, q = self._back(t)[0], t.path[-1]
+        covered = math.dist(p, q)
+        best: Optional[Tuple[float, str, str, Dict[str, str]]] = None
+        for dest, (left, unseen) in self._roads(t.path[-1], self._ahead(t), self.no_exit).items():
+            if dest in self.no_exit:
+                continue
+            options = self._origins(t, dest)[:1]
+            if t.origin and t.origin != dest:
+                mv = self.movement(t.origin, dest, True)
+                options = [(0.0, 0.0, t.origin, mv)] if mv else []
+            for cost, before, origin, mv in options:
+                (ax, ay), (bx, by) = self.by_arm[origin].middle, self.by_arm[dest].middle
+                onward = (q[0] - p[0]) * (bx - ax) + (q[1] - p[1]) * (by - ay) > 0
+                enough = before + unseen <= covered or (unseen == 0 and covered > 0.2 * self.scale)
+                if onward and enough and (best is None or cost + left < best[0]):
+                    best = (cost + left, origin, dest, mv)
+        step = t.f[-1] if t.beside is None else t.beside
+        return Trip(t, best[3]["type"], step, best[1], best[2], best[3], True) if best else None
+
+
+class LineRule:
+    """Inbound / outbound by one yellow line. `normals` point to the inbound side."""
+
+    def __init__(self, points: np.ndarray, normals: np.ndarray, width: int, height: int) -> None:
+        mid = points.mean(axis=0) + normals.mean(axis=0) * float(max(width, height))
+        self.line = Boundary("line", points, (float(mid[0]), float(mid[1])))
+        self.scale = float(max(width, height))
+        self.length = float(np.linalg.norm(points[-1] - points[0]))
+
+    def start(self, t: Track, p: Point) -> None:
+        pass
+
+    def advance(self, t: Track, p: Point, q: Point, step: int) -> None:
+        hit = self.line.crossing(p, q)
+        if hit:
+            t.exit = ("in" if hit[1] else "out", step, False)  # last crossing wins until the vehicle has clearly moved
+
+    def leave(self, t: Track) -> Optional[Trip]:
+        assert t.exit is not None
+        return Trip(t, t.exit[0], t.exit[1])
+
+    def finish(self, t: Track) -> Optional[Trip]:
+        """Seen on one side only (hidden at the line, or line drawn too short): follow its path straight on."""
+        if len(t.path) < 2:
+            return None
+        p, q = t.path[0], t.path[-1]
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        far = math.hypot(dx, dy)
+        reach = min(far, 0.25 * self.scale) / max(far, 1e-6)   # at most as far again as it was seen to drive
+        a, b = (p[0] - dx * reach, p[1] - dy * reach), (q[0] + dx * reach, q[1] + dy * reach)
+        hit = self.line.crossing(a, b)
+        return Trip(t, "in" if hit[1] else "out", t.f[-1], inferred=True) if hit else None
+
+
+# ==================== Tracking + counting ====================
+
+class TripCounter:
+    """Feed detections step by step; returns vehicles as soon as their trip is complete."""
+
+    def __init__(self, rule: Any, fps: float, width: int, height: int, conf_high: float = 0.28, first_id: int = 1) -> None:
+        self.rule, self.fps, self.w, self.h, self.conf_high = rule, fps, width, height, conf_high
+        self.next_id = first_id
+        self.live: List[Track] = []
+        self.ended: List[Track] = []      # out of sight, may still be re-joined
+        self.halves: List[Trip] = []      # lost inside the junction; counted unless the other half turns up
+        self.recent: Deque[Track] = deque(maxlen=60)
+        self.max_lost = max(3, round(0.4 * fps))
+        self.settle = max(3, round(SETTLE_S * fps))
+        self.unassigned = 0               # drove through the junction but fits no movement in the survey table
+        self.rejoined = 0
+
+    # ---------- public ----------
+    def update(self, step: int, det: Detections, still: np.ndarray) -> Tuple[List[Track], List[Trip]]:
+        """Returns (tracks seen in this step, vehicles counted in this step)."""
+        box, conf, cls = det
+        hi = conf >= self.conf_high
+        lo = ~hi
+        B, S, C, Q = box[hi], conf[hi], cls[hi], still[hi]
+        hit, left, new = self._link(self.live, B, C, step, False)
+        for i, j in hit:
+            self._extend(self.live[i], step, B[j], S[j], C[j], Q[j])
+        # weak boxes may only continue a track, never start one
+        rest = [self.live[i] for i in left if step - self.live[i].f[-1] <= 3]
+        Bl, Sl, Cl, Ql = box[lo], conf[lo], cls[lo], still[lo]
+        for i, j in self._link(rest, Bl, Cl, step, True)[0]:
+            self._extend(rest[i], step, Bl[j], Sl[j], Cl[j], Ql[j])
+        for j in new:
+            t = Track(self.next_id)
+            self.next_id += 1
+            t.bike = float(C[j] == BIKE)
+            self._extend(t, step, B[j], S[j], C[j], Q[j])
+            self.live.append(t)
+
+        trips: List[Trip] = []
+        keep: List[Track] = []
+        for t in self.live:
+            lost = step - t.f[-1]
+            # out of view: the next vehicle entering at that edge must get its own track
+            if lost > self.max_lost or (lost >= 2 and self._leaving(t.box[-1], t.v * self.fps)):
+                self._end(t, trips)
+            else:
+                keep.append(t)
+        self.live = keep
+        for k, t in enumerate(self.live):
+            if not t.settled and step - t.f[0] >= self.settle and len(t.f) >= 3:
+                t = self.live[k] = self._rejoin(t)
+            if t.settled and t.f[-1] == step:
+                self._follow(t, trips)
+        waiting: List[Track] = []
+        for t in self.ended:
+            (self._close(t, trips) if step - t.f[-1] > t.info["wait"] else waiting.append(t))
+        self.ended = waiting
+        for trip in [h for h in self.halves if step - h.step > HALVES_S * self.fps]:
+            self.halves.remove(trip)
+            self._count(trip, trips, 0.45)
+        return [t for t in self.live if t.f[-1] == step], trips
+
+    def finish(self) -> List[Trip]:
+        """End of the video."""
+        trips: List[Trip] = []
+        for t in self.live:
+            self._end(t, trips)
+        self.live = []
+        for t in self.ended:
+            self._close(t, trips)
+        self.ended = []
+        for trip in self.halves:
+            self._count(trip, trips, 0.45)
+        self.halves = []
+        return trips
+
+    # ---------- linking boxes frame to frame ----------
+    def _link(self, tracks: List[Track], box: np.ndarray, cls: np.ndarray, step: int, low: bool):
+        if not tracks or not len(box):
+            return [], list(range(len(tracks))), list(range(len(box)))
+        gap = np.array([step - t.f[-1] for t in tracks], float)
+        last = np.array([t.box[-1] for t in tracks])
+        vel = np.array([t.v for t in tracks])
+        pred = last + np.tile(vel * np.minimum(gap, 0.8 * self.fps)[:, None], 2)
+        iou = overlaps(pred, box)[0]
+        sa, sb = size(last)[:, None], size(box)[None]
+        ca, cb = centre(pred), centre(box)
+        dist = np.hypot(ca[:, None, 0] - cb[None, :, 0], ca[:, None, 1] - cb[None, :, 1]) / np.maximum((sa + sb) / 2, 1)
+        n = np.array([len(t.f) for t in tracks])
+        slow = np.hypot(vel[:, 0], vel[:, 1]) * self.fps < 0.15 * sa[:, 0]
+        # new tracks have no known speed yet: wide gate. Settled still ones: tight gate, so a parked bike never "jumps" to a passing one
+        gate = np.where(n < 4, 1.2, np.where(slow & (n > 8), 0.45, 0.75))[:, None]
+        bike = np.array([t.bike > 0.5 for t in tracks])[:, None]
+        cost = (1 - iou) + 0.5 * dist + 0.5 * (bike != (cls == BIKE)[None])
+        bad = (dist > gate) | (np.maximum(sa, sb) > 2.2 * np.minimum(sa, sb))
+        if low:
+            bad |= iou < 0.3
+        cost = np.where(bad, 1e3, cost)
+        r, c = linear_sum_assignment(cost)
+        hit = [(int(i), int(j)) for i, j in zip(r, c) if cost[i, j] < 1e3]
+        ri, cj = {i for i, _ in hit}, {j for _, j in hit}
+        return hit, [i for i in range(len(tracks)) if i not in ri], [j for j in range(len(box)) if j not in cj]
+
+    def _extend(self, t: Track, step: int, b: np.ndarray, s: float, c: int, still: bool) -> None:
+        if t.f:
+            last = t.box[-1]
+            move = ((b[:2] + b[2:]) - (last[:2] + last[2:])) / 2 / (step - t.f[-1])
+            t.v = move if len(t.f) == 1 else 0.6 * t.v + 0.4 * move
+        t.bike = 0.85 * t.bike + 0.15 * (c == BIKE)
+        x1, y1, x2, y2 = (float(v) for v in b)
+        cut = x1 <= 3 or y1 <= 3 or x2 >= self.w - 3 or y2 >= self.h - 3
+        # vehicle type from the whole trip: big, clear, uncut views weigh most
+        t.votes[c] += float(s) * (0.002 + (x2 - x1) * (y2 - y1) / (self.w * self.h)) * (0.3 if cut else 1.0)
+        t.f.append(step)
+        t.box.append(b)
+        t.conf.append(float(s))
+        t.cls.append(int(c))
+        t.still.append(bool(still))
+        # kept slightly inside the picture, so vehicles cut by the frame edge still meet gates that reach the edge
+        t.feet.append((min(max((x1 + x2) / 2, 2.0), self.w - 3.0), min(max(y2, 2.0), self.h - 4.0)))
+        if len(t.f) >= TRIM_STEPS and len(t.f) % 100 == 0:
+            self._trim(t)
+
+    def _trim(self, t: Track) -> None:
+        """A vehicle parked for an hour needs no path of an hour."""
+        cut = min(TRIM_STEPS // 3, t.checked - 1)
+        if cut <= 0 or not (t.closed_for_counting or not self._travelled(t, np.arange(TRIM_STEPS // 2))):
+            return
+        for part in (t.f, t.box, t.conf, t.cls, t.still, t.feet, t.path):
+            del part[:cut]
+        t.checked -= cut
+        t.trimmed = True
+
+    def _leaving(self, box: np.ndarray, v: np.ndarray) -> bool:
+        """Box touches the picture edge and is moving out through it (v in px/s), not just driving along it."""
+        m, slow = 0.015 * self.h, max(0.05 * float(size(box)), 0.5 * float(np.hypot(*v)))
+        return bool(
+            (box[0] <= m and v[0] < -slow)
+            or (box[2] >= self.w - m and v[0] > slow)
+            or (box[1] <= m and v[1] < -slow)
+            or (box[3] >= self.h - m and v[1] > slow)
+        )
+
+    # ---------- re-joining broken paths ----------
+    def _end_state(self, t: Track, tail: bool) -> Tuple[np.ndarray, np.ndarray, float, float]:
+        """Position, speed (px/s), size and growth rate (1/s) at one end of a track."""
+        k = self.settle
+        f, b = (np.array(t.f[-k:]), np.array(t.box[-k:])) if tail else (np.array(t.f[:k]), np.array(t.box[:k]))
+        c, m = centre(b), max(1, len(f) // 3)
+        dt = max(float(np.median(f[-m:]) - np.median(f[:m])), 1.0) / self.fps
+        v = (np.median(c[-m:], 0) - np.median(c[:m], 0)) / dt
+        z0, z1 = float(np.median(size(b[:m]))), float(np.median(size(b[-m:])))
+        grow = float(np.clip(math.log(z1 / z0) / dt, -1.5, 1.5))
+        return (c[-1] if tail else c[0]), v, (z1 if tail else z0), grow
+
+    def _end(self, t: Track, trips: List[Trip]) -> None:
+        """The track lost its vehicle: keep it for a while in case the vehicle comes back into sight."""
+        if len(t.f) < 3:
+            return
+        if not t.settled:
+            t = self._rejoin(t)
+        self._follow(t, trips, to_end=True)
+        p, v, s, grow = self._end_state(t, True)
+        still = bool(np.hypot(*v) < 0.25 * s)
+        if not still:  # a waiting vehicle being covered by another one: only its box shrinks
+            last = np.array(t.box[-round(1.5 * self.fps):])
+            third = len(last) // 3
+            if third >= 3:
+                a, b = np.median(last[:third], 0), np.median(last[-2 * third : -third], 0)
+                if overlaps(a[None], b[None])[0][0, 0] > 0.85:
+                    still, p, v, s, grow = True, centre(b), np.zeros(2), float(size(b)), 0.0
+        tail = p, v, s, grow
+        gone = self._leaving(t.box[-1], v)
+        t.info.update(tail=tail, tail_still=still, gone=gone)
+        t.info["wait"] = 0.0 if gone else (JOIN_STILL_S if still else JOIN_MOVING_S) * self.fps
+        self.ended.append(t)
+
+    def _rejoin(self, t: Track) -> Track:
+        """Continues the ended track this new one belongs to, if any."""
+        t.settled = True
+        q, w, sb, _ = self._end_state(t, False)
+        bike = t.is_bike()
+        best: Tuple[float, Optional[Track]] = (math.inf, None)
+        for a in self.ended:
+            steps = t.f[0] - a.f[-1]
+            (p, v, sa, grow), still, gap = a.info["tail"], a.info["tail_still"], max(steps, 0) / self.fps
+            if steps < -1 or a.is_bike() != bike:
+                continue
+            if steps > a.info["wait"] and not (steps <= 2 and v @ w > 0):  # out of view, unless its box only changed
+                continue
+            # perspective: a vehicle coming closer grows and speeds up on screen, one driving off does the opposite
+            e = 0.0 if still else float(np.clip(grow * gap, -1.5, 1.5))
+            want = sa * math.exp(e)
+            if max(want, sb) > 1.8 * min(want, sb):
+                continue
+            s = (want + sb) / 2
+            if still:
+                d, lim = float(np.hypot(*(q - p))) / s, 0.45
+            else:
+                reach = gap * (math.expm1(e) / e if abs(e) > 0.05 else 1.0)
+                d, lim = float(np.hypot(*(q - (p + v * reach)))) / s, 0.6 + 0.4 * gap
+                if np.hypot(*w) > 0.25 * sb and v @ w < 0:
+                    continue  # heading a different way: another vehicle
+            cost = d + 0.3 * min(gap, 3)
+            if d <= lim and cost < best[0]:
+                best = (cost, a)
+        a = best[1]
+        if a is None:
+            return t
+        self.rejoined += 1
+        self.ended = [o for o in self.ended if o is not a]
+        while a.f and a.f[-1] >= t.f[0]:
+            for key in ("f", "box", "conf", "cls", "still", "feet"):
+                getattr(a, key).pop()
+        a.checked = min(a.checked, len(a.f))
+        for key in ("f", "box", "conf", "cls", "still", "feet"):
+            getattr(a, key).extend(getattr(t, key))
+        a.votes += t.votes
+        a.views = sorted(a.views + t.views, key=lambda x: -x[0])[:3]
+        a.v, a.bike = t.v, t.bike
+        return a
+
+    # ---------- counting ----------
+    def _follow(self, t: Track, trips: List[Trip], to_end: bool = False) -> None:
+        """Moves the smoothed ground path forward and asks the rule whether the trip is complete."""
+        n = len(t.feet)
+        upto = n if to_end else n - 2
+        while t.checked < upto and not t.closed_for_counting:
+            k = t.checked
+            near = t.feet[max(0, k - 2) : k + 3]
+            p = (sorted(x for x, _ in near)[len(near) // 2], sorted(y for _, y in near)[len(near) // 2])
+            t.path.append(p)
+            t.checked += 1
+            if len(t.path) == 1:
+                self.rule.start(t, p)
+                continue
+            self.rule.advance(t, t.path[-2], p, t.f[k])
+            if t.exit and self._is_trip(t):
+                self._left(t, trips)
+
+    def _left(self, t: Track, trips: List[Trip]) -> None:
+        """The vehicle has clearly moved and has left the junction."""
+        first = self._first_half(t)
+        if first:
+            self._join(first, t)
+        trip = self.rule.leave(t)
+        if trip:
+            self._count(trip, trips)
+        else:
+            t.duplicate = True
+            self.unassigned += 1
+
+    def _join(self, first: Track, t: Track) -> None:
+        self.halves = [h for h in self.halves if h.track is not first]
+        self.ended = [a for a in self.ended if a is not first]
+        self.rejoined += 1
+        first.duplicate = True
+        before = self.rule.finish(first)
+        t.origin = t.origin or first.origin or (before.origin if before else "")
+
+    def _first_half(self, t: Track) -> Optional[Track]:
+        """The path that was lost shortly before, close to where this one starts: the same vehicle."""
+        if t.trimmed:
+            return None
+        waiting = [(h.track, HALVES_S) for h in self.halves]
+        waiting += [(a, 1.0) for a in self.ended if a.path and not a.closed_for_counting and not a.info["tail_still"] and not a.info["gone"]]
+        found = []
+        for a, longest in waiting:
+            gap = (t.f[0] - a.f[-1]) / self.fps
+            if a is t or not -0.5 <= gap <= (1.0 if t.origin else longest) or a.is_bike() != t.is_bike():
+                continue
+            gap = max(gap, 0.0)
+            sa, sb = float(size(a.box[-1])), float(size(t.box[0]))
+            p, q, own = a.path[-1], t.path[0], (sa + sb) / 2
+            far = math.hypot(q[0] - p[0], q[1] - p[1])
+            speed = max(float(np.hypot(*a.v)), float(np.hypot(*t.v))) * self.fps
+            ahead = far < 0.7 * own or _toward(p, _heading(a.path, sa, at_start=False), q) > 0
+            if max(sa, sb) <= 2.2 * min(sa, sb) and ahead and far <= own + 1.5 * speed * gap:
+                found.append((far / own + 0.3 * gap, a.id, a))
+        return min(found)[2] if found else None
+
+    def _close(self, t: Track, trips: List[Trip]) -> None:
+        if t.closed_for_counting or not self._is_trip(t):
+            return
+        first = self._first_half(t)
+        if first:
+            self._join(first, t)
+        trip = self.rule.finish(t)
+        if trip is None:
+            self.unassigned += 1
+        elif t.info["gone"]:
+            self._count(trip, trips, 0.45)
+        else:
+            self.halves.append(trip)
+
+    def _count(self, trip: Trip, trips: List[Trip], covered: float = 0.7) -> None:
+        t = trip.track
+        if self._rides_on_counted(t, covered):
+            t.duplicate = True
+            return
+        t.trip = trip
+        self.recent.append(t)
+        trips.append(trip)
+
+    def _rides_on_counted(self, t: Track, covered: float) -> bool:
+        """Two tracks on top of each other for most of the shorter one's life are one vehicle with two boxes (front and whole)."""
+        for o in self.recent:
+            if o.f[-1] < t.f[0] or o.f[0] > t.f[-1] or o.is_bike() != t.is_bike():
+                continue
+            short, long = (t, o) if t.f[-1] - t.f[0] <= o.f[-1] - o.f[0] else (o, t)
+            f = np.array(short.f)
+            both = (f >= long.f[0]) & (f <= long.f[-1])
+            if both.sum() < max(3, 0.6 * len(f)):
+                continue
+            a, lb = np.array(short.box)[both], np.array(long.box)
+            b = np.stack([np.interp(f[both], long.f, lb[:, k]) for k in range(4)], 1)
+            wh = np.clip(np.minimum(a[:, 2:], b[:, 2:]) - np.maximum(a[:, :2], b[:, :2]), 0, None)
+            if np.median(wh.prod(1) / np.minimum(size(a), size(b)) ** 2) > covered:
+                return True
+        return False
+
+    def _is_trip(self, t: Track) -> bool:
+        """The vehicle has clearly left its spot (a parked one, or a sign, never does)."""
+        go = np.flatnonzero(~np.array(t.still))  # boxes that are not standing in one place
+        runs = np.split(go, np.flatnonzero(np.diff(go) > 4) + 1)  # unbroken stretches of driving
+        return any(self._travelled(t, run) for run in runs if len(run) >= MIN_FRAMES)
+
+    def _travelled(self, t: Track, run: np.ndarray) -> bool:
+        b = median_filter(np.array([t.box[i] for i in run], float), size=(5, 1), mode="nearest")
+        idx = np.unique(np.linspace(0, len(b) - 1, min(len(b), 150)).astype(int))
+        p, s = centre(b[idx]), size(b[idx])
+        d = np.hypot(p[:, None, 0] - p[None, :, 0], p[:, None, 1] - p[None, :, 1])
+        i, j = sorted(np.unravel_index(d.argmax(), d.shape))
+        far, own = d[i, j], float(np.median(s[i : j + 1]))
+        if far < max(MOVE_MIN * own, 0.03 * self.h):
+            return False
+        # someone walking in front of a parked bike shrinks its box, but the small box still sits inside the old one
+        if overlaps(b[idx[i]][None], b[idx[j]][None])[1][0, 0] > 0.5 and max(s[i], s[j]) < 1.8 * min(s[i], s[j]):
+            return False
+        steps = np.hypot(*np.diff(p[i : j + 1], axis=0).T)
+        if far - steps.max() < 0.4 * own:  # one jump between two parked vehicles is not a trip
+            return False
+        way = p[np.unique(np.linspace(i, j, 7).astype(int))]  # hopping around a parked row goes back and forth
+        return bool(far >= 0.6 * np.hypot(*np.diff(way, axis=0).T).sum())

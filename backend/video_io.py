@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import queue
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import cv2
 import numpy as np
 
 from .config import Settings
@@ -40,7 +42,8 @@ def run_quiet(cmd: List[str], timeout: int = 90) -> Tuple[bool, str]:
         return False, str(exc)
 
 
-def video_codec(path: str) -> str:
+def video_stream_info(path: str) -> Dict[str, str]:
+    """codec_name, color_space and color_range of the video stream."""
     try:
         p = subprocess.run(
             [
@@ -50,18 +53,37 @@ def video_codec(path: str) -> str:
                 "-select_streams",
                 "v:0",
                 "-show_entries",
-                "stream=codec_name",
+                "stream=codec_name,color_space,color_range",
                 "-of",
-                "default=nw=1:nk=1",
+                "default=nw=1",
                 path,
             ],
             capture_output=True,
             text=True,
             timeout=30,
         )
-        return p.stdout.strip()
+        return dict(line.split("=", 1) for line in p.stdout.split() if "=" in line)
     except Exception:
-        return ""
+        return {}
+
+
+YuvFactors = Tuple[float, float, float, float, float, float]
+
+
+def yuv_factors(info: Dict[str, str], gpu_decoded: bool) -> YuvFactors:
+    """YUV -> RGB factors (y scale, y offset, r/v, g/u, g/v, b/u) for the stream's own colour matrix."""
+    full = gpu_decoded and info.get("color_range") == "pc"  # CPU decoding always converts to limited range
+    kr, kb = (0.2126, 0.0722) if info.get("color_space") == "bt709" else (0.299, 0.114)
+    kg = 1 - kr - kb
+    ys, cs, y0 = (1.0, 1.0, 0.0) if full else (255 / 219, 255 / 224, 16.0)
+    return ys, y0, 2 * (1 - kr) * cs, 2 * (1 - kb) * kb / kg * cs, 2 * (1 - kr) * kr / kg * cs, 2 * (1 - kb) * cs
+
+
+@functools.lru_cache(maxsize=1)
+def _keep_all_frames() -> Tuple[str, ...]:
+    """"-vsync 0" was removed in newer FFmpeg releases in favour of "-fps_mode passthrough"."""
+    ok, _ = run_quiet(FFMPEG + ["-f", "lavfi", "-i", "color=s=64x64:d=0.1", "-fps_mode", "passthrough", "-f", "null", "-"])
+    return ("-fps_mode", "passthrough") if ok else ("-vsync", "0")
 
 
 def work_size(W: int, H: int, work_width: int) -> Tuple[int, int]:
@@ -79,6 +101,7 @@ def decode_cmd(
     stride: int = 1,
     frames: Optional[int] = None,
 ) -> List[str]:
+    """Raw NV12 frames on stdout: half the size of BGR, and no colour conversion on the CPU."""
     w, h = size
     cmd = FFMPEG + ["-nostdin"]
     filters: List[str] = []
@@ -86,17 +109,32 @@ def decode_cmd(
         filters.append(f"select=not(mod(n\\,{stride}))")
     if gpu is None:
         cmd += ["-threads", "2"]
-        filters.append(f"scale={w}:{h}")
+        filters.append(f"scale={w}:{h}:flags=fast_bilinear:out_range=tv")
     else:
         cmd += ["-c:v", CUVID[codec], "-gpu", str(gpu), "-resize", f"{w}x{h}"]
     if start > 0:
-        cmd += ["-ss", f"{start:.3f}"]
-    cmd += ["-i", path, "-an", "-sn", "-vsync", "0"]
+        cmd += ["-ss", f"{start:.4f}"]
+    cmd += ["-i", path, "-an", "-sn", *_keep_all_frames()]
     if filters:
         cmd += ["-vf", ",".join(filters)]
     if frames:
         cmd += ["-frames:v", str(frames)]
-    return cmd + ["-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"]
+    return cmd + ["-pix_fmt", "nv12", "-f", "rawvideo", "pipe:1"]
+
+
+def nv12_to_bgr(frame: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(frame, cv2.COLOR_YUV2BGR_NV12)
+
+
+def nv12_crop(frame: np.ndarray, box: Tuple[float, float, float, float], pad: float = 0.08) -> np.ndarray:
+    """BGR crop of one vehicle, converting only that part of the frame."""
+    h, w = frame.shape[0] * 2 // 3, frame.shape[1]
+    x1, y1, x2, y2 = box
+    px, py = pad * (x2 - x1), pad * (y2 - y1)
+    x1, y1 = int(max(0, x1 - px)) // 2 * 2, int(max(0, y1 - py)) // 2 * 2
+    x2, y2 = int(min(w, x2 + px)) // 2 * 2, int(min(h, y2 + py)) // 2 * 2
+    sub = np.concatenate([frame[y1:y2, x1:x2], frame[h + y1 // 2 : h + y2 // 2, x1:x2]])
+    return cv2.cvtColor(np.ascontiguousarray(sub), cv2.COLOR_YUV2BGR_NV12)
 
 
 def probe_gpu_video(jobs: List[Dict[str, Any]], settings: Settings, num_gpus: int) -> Dict[int, bool]:
@@ -113,7 +151,8 @@ def probe_gpu_video(jobs: List[Dict[str, Any]], settings: Settings, num_gpus: in
             job.setdefault("codec", "h264")
             job.setdefault("gpu", None)
             continue
-        job["codec"] = video_codec(job["path"])
+        info = video_stream_info(job["path"])
+        job["codec"] = info.get("codec_name", "")
         size = work_size(job["width"], job["height"], settings.work_width)
         gpu: Optional[int] = None
         why = "GPU_VIDEO disabled or no GPU present"

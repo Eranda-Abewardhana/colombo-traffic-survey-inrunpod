@@ -176,20 +176,19 @@ class Settings:
     show_track_id: bool = False
 
     # Detection & NMS thresholds
-    frame_stride: int = 1
+    frame_stride: int = 2  # every 2nd frame: twice as fast, and still 10+ frames per second of video
     img_size: int = 640
     conf_thres: float = 0.28
     det_conf_floor: float = 0.10
-    nms_iou: float = 0.50
+    nms_iou: float = 0.60
 
     # GPU decode/encode
     gpu_video: bool = True
-    work_width: int = 1280
+    work_width: int = 960
 
     # CLIP Van vs Freight verification
     verify_van_freight: bool = True
-    clip_model: str = "openai/clip-vit-large-patch14"
-    freight_switch: float = 0.70
+    clip_model: str = "openai/clip-vit-base-patch16"
     save_review: bool = True
     hf_token: str = ""
 
@@ -355,16 +354,15 @@ def load_settings() -> Settings:
         show_co2=_env_bool("SHOW_CO2", False),
         road_km=_env_float("ROAD_KM", 1.0),
         show_track_id=_env_bool("SHOW_TRACK_ID", False),
-        frame_stride=max(1, int(_env_float("FRAME_STRIDE", 1))),
+        frame_stride=max(1, int(_env_float("FRAME_STRIDE", 2))),
         img_size=int(_env_float("IMG_SIZE", 640)),
         conf_thres=_env_float("CONF_THRES", 0.28),
         det_conf_floor=_env_float("DET_CONF_FLOOR", 0.10),
-        nms_iou=_env_float("NMS_IOU", 0.50),
+        nms_iou=_env_float("NMS_IOU", 0.60),
         gpu_video=_env_bool("GPU_VIDEO", True),
-        work_width=int(_env_float("WORK_WIDTH", 1280)),
+        work_width=int(_env_float("WORK_WIDTH", 960)),
         verify_van_freight=_env_bool("VERIFY_VAN_FREIGHT", True),
-        clip_model=os.environ.get("CLIP_MODEL", "openai/clip-vit-large-patch14").strip(),
-        freight_switch=_env_float("FREIGHT_SWITCH", 0.70),
+        clip_model=os.environ.get("CLIP_MODEL", "openai/clip-vit-base-patch16").strip(),
         save_review=_env_bool("SAVE_REVIEW", False),
         hf_token=os.environ.get("HF_TOKEN", "").strip(),
         max_parallel=_env_int("MAX_PARALLEL", None),
