@@ -318,7 +318,7 @@ def corridor(file: str) -> bool:
 
 
 def review(frames: List[Dict[str, Any]]) -> None:
-    """Vans of the corridor cameras: uses the labels that were checked by eye, and shows all of them on numbered sheets.
+    """Uses the labels that were checked by eye, and shows all vans of the corridor cameras on numbered sheets.
     A vehicle that stands in several frames of a video is shown once."""
     checked = read_json(REVIEWED_VANS, {}) or {}
     tiles: List[tuple] = []
@@ -356,7 +356,7 @@ def review(frames: List[Dict[str, Any]]) -> None:
                 where.append([file, n])
     sheet("check_vans_test", tests)
     write_json(RESULT / "review.json", {"vans": shown, "test": where})
-    log(f"Vans of the corridor cameras: {len(shown)} different ones, labels of {len(checked)} frames checked by eye")
+    log(f"Vans of the corridor cameras: {len(shown)} different ones. Labels checked by eye, all cameras: {len(checked)} frames")
 
 
 def refine(frames: List[Dict[str, Any]], batch: int) -> None:

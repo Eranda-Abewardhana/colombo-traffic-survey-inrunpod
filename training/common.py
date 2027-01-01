@@ -58,7 +58,7 @@ FRAMES, DETS, LABELS = ROOT / "frames", ROOT / "detections", ROOT / "labels"
 DATASET, RUNS, RESULT = ROOT / "dataset", ROOT / "runs", ROOT / "result"
 STATUS, SAMPLES = ROOT / "status", ROOT / "samples"
 REVIEWED_LABELS = Path(__file__).with_name("reviewed_test_labels.json")
-REVIEWED_VANS = Path(__file__).with_name("reviewed_vans.json")  # {frame: [[box, class], ...]}, corridor cameras
+REVIEWED_VANS = Path(__file__).with_name("reviewed_vans.json")  # {frame: [[box, class], ...]}
 
 STAGES = {
     "frames": "Extract frames from the videos",
