@@ -1,0 +1,268 @@
+"""Steps 2 and 3: label the frames. Nobody has drawn boxes on this footage, so strong models do it:
+
+detect    two large detectors find the vehicles (LLMDet, which takes text prompts, and YOLO26x trained on COCO)
+classify  a vision-language model looks at each vehicle and chooses its type by the survey's own rules (common.KINDS)
+
+Objects that stay doubtful are painted grey in the training pictures, so they teach the model nothing wrong.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, List
+
+import cv2
+import numpy as np
+
+from .common import CLASSES, DETS, FRAMES, KINDS, LABELS, ROOT, SAMPLES, Progress, fp16, iou_matrix, log, read_json, write_json
+
+PROMPTS = [("car", "Car"), ("van", "Van"), ("pickup truck", "Van"), ("suv", "Car"), ("bus", "Bus"), ("truck", "Freight"),
+           ("motorcycle", "Motorbike"), ("auto rickshaw", "Three-wheel"), ("bicycle", None)]
+COCO = {2: "Car", 3: "Motorbike", 5: "Bus", 7: "Freight"}
+TEXT_DETECTORS = ["iSEE-Laboratory/llmdet_large", "IDEA-Research/grounding-dino-base"]
+MIN_SIZE = 14.0  # sqrt of the box area in a 1920 px wide frame; the counter ignores anything smaller
+CROP = 352
+COLORS = {"Car": (255, 178, 56), "Van": (220, 110, 224), "Bus": (72, 72, 245), "Freight": (212, 222, 45),
+          "Motorbike": (78, 220, 62), "Three-wheel": (34, 184, 255)}
+
+
+# ==================== Step 2: find the vehicles ====================
+
+def text_detections(out: Any, input_ids: Any, size: tuple, threshold: float = 0.20) -> List[List[Dict[str, Any]]]:
+    """Boxes of a Grounding-DINO type model. A phrase's score is the mean over its words."""
+    probs, boxes = out.logits.float().sigmoid().cpu().numpy(), out.pred_boxes.float().cpu().numpy()
+    spans, span = [], []
+    for k, token in enumerate(input_ids[0].tolist()):
+        if token == 1012:  # "." ends a phrase
+            spans.append(span)
+            span = []
+        elif token not in (0, 101, 102):
+            span.append(k)
+    assert len(spans) == len(PROMPTS), f"{len(spans)} phrases in the prompt, expected {len(PROMPTS)}"
+    h, w = size
+    found = []
+    for p, b in zip(probs, boxes):
+        scores = np.stack([p[:, s].mean(axis=1) for s in spans], axis=1)
+        keep = scores.max(axis=1) >= threshold
+        xy = np.concatenate([b[:, :2] - b[:, 2:] / 2, b[:, :2] + b[:, 2:] / 2], axis=1) * (w, h, w, h)
+        found.append([{"box": box.round(1).tolist(), "score": round(float(s.max()), 3), "cls": PROMPTS[int(s.argmax())][1], "src": "text"}
+                      for box, s in zip(xy[keep], scores[keep])])
+    return found
+
+
+def merge_detections(dets: List[Dict[str, Any]], size: tuple) -> List[Dict[str, Any]]:
+    """One entry per object: joins boxes of the same object and keeps what each detector called it."""
+    h, w = size
+    dets = sorted(dets, key=lambda d: -d["score"])
+    if not dets:
+        return []
+    boxes = np.clip(np.array([d["box"] for d in dets], float), 0, (w, h, w, h))
+    iou, inside = iou_matrix(boxes, boxes)
+    area = np.prod(boxes[:, 2:] - boxes[:, :2], axis=1)
+    ratio = np.minimum(area[:, None], area[None]) / np.maximum(np.maximum(area[:, None], area[None]), 1e-9)
+    same = (iou > 0.55) | ((inside > 0.9) & (ratio > 0.5))
+    free, objects = np.ones(len(dets), bool), []
+    for k in range(len(dets)):
+        if not free[k]:
+            continue
+        group = np.flatnonzero(free & same[k])
+        free[group] = False
+        tight = [g for g in group if iou[k, g] > 0.7 or g == k]
+        weight = np.array([dets[g]["score"] for g in tight])
+        votes: Dict[str, float] = {}
+        for g in group:
+            d = dets[g]
+            votes[f"{d['src']}:{d['cls']}"] = max(votes.get(f"{d['src']}:{d['cls']}", 0), d["score"])
+        box = (boxes[tight] * weight[:, None]).sum(axis=0) / weight.sum()
+        if np.sqrt(np.prod(box[2:] - box[:2])) >= MIN_SIZE:
+            objects.append({"box": box.round(1).tolist(), "score": dets[k]["score"], "votes": votes,
+                            "sources": len({dets[g]["src"] for g in group})})
+    if len(objects) > 3:  # one box drawn around a whole row of vehicles is not a vehicle
+        b = np.array([o["box"] for o in objects])
+        _, inside = iou_matrix(b, b)
+        area = np.prod(b[:, 2:] - b[:, :2], axis=1)
+        holds = ((inside > 0.85) & (area[:, None] > 2 * area[None])).sum(axis=1)
+        objects = [o for o, n in zip(objects, holds) if not (n >= 3 and o["sources"] == 1)]
+    return objects
+
+
+def load_text_detector() -> tuple:
+    import torch
+    from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+
+    for name in TEXT_DETECTORS:
+        try:
+            model = AutoModelForZeroShotObjectDetection.from_pretrained(name).eval().to("cuda" if torch.cuda.is_available() else "cpu")
+            return name, AutoProcessor.from_pretrained(name), model
+        except Exception as exc:
+            log(f"Could not load {name}: {str(exc)[:200]}")
+    raise RuntimeError("No text-prompted detector could be loaded")
+
+
+def detect(batch: int = 4) -> None:
+    import torch
+    from ultralytics import YOLO
+
+    DETS.mkdir(parents=True, exist_ok=True)
+    frames = [f["file"] for f in read_json(ROOT / "frames.json")]
+    prog = Progress("detect", len(frames), note="Loading the detectors")
+    todo = [f for f in frames if not (DETS / f"{f}.json").is_file()]
+    if todo:
+        name, proc, model = load_text_detector()
+        coco = YOLO("yolo26x.pt")
+        log(f"Finding vehicles in {len(todo)} frames with {name} and YOLO26x")
+        text = " ".join(f"{p}." for p, _ in PROMPTS)
+        for k in range(0, len(todo), batch):
+            part = todo[k : k + batch]
+            images = [cv2.imread(str(FRAMES / f)) for f in part]
+            size = images[0].shape[:2]
+            if any(im.shape[:2] != size for im in images):
+                raise RuntimeError(f"Frames of different sizes: {part}")
+            x = proc(images=[im[:, :, ::-1].copy() for im in images], text=[text] * len(part), return_tensors="pt").to(model.device)
+            with torch.inference_mode():
+                found = text_detections(model(**x), x["input_ids"], size)
+            for im, f, dets, r in zip(images, part, found, coco.predict(images, imgsz=1536, conf=0.25, classes=list(COCO), verbose=False, **fp16())):
+                dets += [{"box": b, "score": s, "cls": COCO[int(c)], "src": "coco"}
+                         for b, s, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
+                write_json(DETS / f"{f}.json", merge_detections(dets, size))
+            prog.update(len(frames) - len(todo) + k + len(part), note="Two detectors mark every vehicle")
+            if k % (batch * 50) == 0:
+                log(f"  {k + len(part)}/{len(todo)} frames")
+    n = sum(len(read_json(DETS / f"{f}.json")) for f in frames)
+    prog.finish(done=len(frames), note=f"{n} possible vehicles found")
+    log(f"Possible vehicles: {n}")
+
+
+# ==================== Step 3: decide the type ====================
+
+def detector_opinion(votes: Dict[str, float]) -> np.ndarray:
+    """Share of each class in the detectors' votes. COCO has no three-wheeler, so the text detector counts double."""
+    p = np.zeros(len(CLASSES) + 1)
+    for key, score in votes.items():
+        src, cls = key.split(":")
+        p[CLASSES.index(cls) if cls in CLASSES else -1] += score * (2 if src == "text" else 1)
+    return p / max(p.sum(), 1e-9)
+
+
+def decide(obj: Dict[str, Any], kind_probs: np.ndarray) -> Dict[str, Any]:
+    """Final label from the kinds' probabilities and the detectors. cls None = not a vehicle, "?" = doubtful."""
+    p = np.zeros(len(CLASSES) + 1)
+    for prob, (_, cls) in zip(kind_probs, KINDS):
+        p[CLASSES.index(cls) if cls else -1] += prob
+    sure = obj["sources"] >= 2 or obj["score"] >= 0.45
+    both = 0.8 * p + 0.2 * detector_opinion(obj["votes"])
+    best = int(both.argmax())
+    if best == len(CLASSES):
+        cls = None if p[-1] > 0.85 or not sure else "?"
+    elif both[best] < 0.55 or (not sure and p[best] < 0.8):
+        cls = "?"
+    else:
+        cls = CLASSES[best]
+    return {"box": obj["box"], "cls": cls, "p": round(float(both[best]), 3), "kind": int(np.argmax(kind_probs))}
+
+
+def crop_square(image: np.ndarray, box: List[float]) -> np.ndarray:
+    """The vehicle with some surroundings, on a grey square of a fixed size."""
+    h, w = image.shape[:2]
+    x1, y1, x2, y2 = box
+    m = 0.12 * max(x2 - x1, y2 - y1) + 4
+    c = image[max(0, int(y1 - m)) : min(h, int(y2 + m)), max(0, int(x1 - m)) : min(w, int(x2 + m))]
+    s = CROP / max(c.shape[:2])
+    c = cv2.resize(c, (max(1, round(c.shape[1] * s)), max(1, round(c.shape[0] * s))), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+    out = np.full((CROP, CROP, 3), 114, np.uint8)
+    y, x = (CROP - c.shape[0]) // 2, (CROP - c.shape[1]) // 2
+    out[y : y + c.shape[0], x : x + c.shape[1]] = c[:CROP, :CROP]
+    return out
+
+
+class TypeChooser:
+    """Asks a vision-language model one multiple-choice question per vehicle and reads the probability of each answer."""
+
+    def __init__(self) -> None:
+        import torch
+        from transformers import AutoModelForImageTextToText, AutoProcessor
+
+        gpu = torch.cuda.is_available()
+        memory = torch.cuda.get_device_properties(0).total_memory / 1e9 if gpu else 0
+        disk = shutil.disk_usage(Path.home()).free / 1e9
+        self.name = "Qwen/Qwen3-VL-8B-Instruct" if memory > 20 and disk > 25 else "Qwen/Qwen3-VL-4B-Instruct"
+        self.model = AutoModelForImageTextToText.from_pretrained(self.name, dtype=torch.bfloat16).eval().to("cuda" if gpu else "cpu")
+        self.proc = AutoProcessor.from_pretrained(self.name)
+        letters = [chr(65 + k) for k in range(len(KINDS))]
+        question = (
+            "This is a street camera picture from Colombo, Sri Lanka. What is the main object in the centre of the picture?\n"
+            + "\n".join(f"{a}. {text}" for a, (text, _) in zip(letters, KINDS))
+            + "\nAnswer with the letter only."
+        )
+        chat = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": question}]}]
+        self.text = self.proc.apply_chat_template(chat, tokenize=False, add_generation_prompt=True)
+        ids = [self.proc.tokenizer.encode(a, add_special_tokens=False) for a in letters]
+        assert all(len(i) == 1 for i in ids)
+        self.letter_ids = [i[0] for i in ids]
+
+    def __call__(self, crops: List[np.ndarray]) -> np.ndarray:
+        import torch
+        from PIL import Image
+
+        x = self.proc(text=[self.text] * len(crops), images=[Image.fromarray(c[:, :, ::-1]) for c in crops], return_tensors="pt", padding=True)
+        with torch.inference_mode():
+            logits = self.model(**x.to(self.model.device), logits_to_keep=1).logits[:, -1, self.letter_ids]
+        return logits.float().softmax(-1).cpu().numpy()
+
+
+def draw_labels(image: np.ndarray, boxes: List[Dict[str, Any]], width: int = 1280) -> np.ndarray:
+    s = width / image.shape[1]
+    image = cv2.resize(image, (width, round(image.shape[0] * s)), interpolation=cv2.INTER_AREA)
+    for b in boxes:
+        x1, y1, x2, y2 = (round(v * s) for v in b["box"])
+        color = COLORS.get(b["cls"], (150, 150, 150))
+        cv2.rectangle(image, (x1, y1), (x2, y2), color, 2)
+        text = str(b["cls"])
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        cv2.rectangle(image, (x1, max(0, y1 - th - 6)), (x1 + tw + 4, max(th + 6, y1)), color, -1)
+        cv2.putText(image, text, (x1 + 2, max(th + 2, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (10, 10, 10), 1, cv2.LINE_AA)
+    return image
+
+
+def classify(batch: int = 24) -> None:
+    LABELS.mkdir(parents=True, exist_ok=True)
+    SAMPLES.mkdir(parents=True, exist_ok=True)
+    frames = read_json(ROOT / "frames.json")
+    n_objects = {f["file"]: len(read_json(DETS / f"{f['file']}.json")) for f in frames}
+    total = sum(n_objects.values())
+    prog = Progress("classify", total, note="Loading the vision-language model")
+    todo = [f for f in frames if not (LABELS / f"{f['file']}.json").is_file()]
+    done = total - sum(n_objects[f["file"]] for f in todo)
+    counts: Counter = Counter()
+    if todo:
+        choose = TypeChooser()
+        log(f"Checking the type of {total - done} objects with {choose.name}")
+        for n, f in enumerate(todo):
+            image, objects = cv2.imread(str(FRAMES / f["file"])), read_json(DETS / f"{f['file']}.json")
+            crops = [crop_square(image, o["box"]) for o in objects]
+            probs = [p for k in range(0, len(crops), batch) for p in choose(crops[k : k + batch])]
+            labels = [decide(o, p) for o, p in zip(objects, probs)]
+            write_json(LABELS / f"{f['file']}.json", labels)
+            counts.update(str(b["cls"]) for b in labels)
+            done += len(objects)
+            if n % 60 == 0 and n // 60 < 12:
+                cv2.imwrite(str(SAMPLES / f"labels_{n // 60:02d}.jpg"), draw_labels(image, [b for b in labels if b["cls"]]), [cv2.IMWRITE_JPEG_QUALITY, 82])
+            if n % 100 == 0:
+                log(f"  {n + 1}/{len(todo)} frames, {dict(counts)}")
+            prog.update(done, note="A vision-language model chooses the type of each vehicle")
+    summary = {s: Counter() for s in ("train", "val", "test")}
+    for f in frames:
+        summary[f["split"]].update(b["cls"] for b in read_json(LABELS / f"{f['file']}.json") if b["cls"])
+    dataset = {"frames": Counter(f["split"] for f in frames), "boxes": {s: {c: n.get(c, 0) for c in CLASSES} for s, n in summary.items()},
+               "doubtful": sum(n.get("?", 0) for n in summary.values())}
+    write_json(ROOT / "dataset.json", dataset)
+    kept = sum(sum(v.values()) for v in dataset["boxes"].values())
+    prog.finish(done=total, note=f"{kept} vehicles labelled, {dataset['doubtful']} doubtful ones left out")
+    log(f"Labels ready: {dataset}")
+
+
+if __name__ == "__main__":
+    {"detect": detect, "classify": classify}[sys.argv[1]]()

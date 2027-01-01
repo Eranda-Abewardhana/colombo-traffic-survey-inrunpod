@@ -1,0 +1,93 @@
+name: Train & Evaluate Vehicle Model on RunPod GPU
+
+on:
+  push:
+    branches:
+      - "train/**"
+    paths:
+      - "training/**"
+      - ".github/workflows/runpod-train-model.yml"
+  workflow_dispatch:
+    inputs:
+      pod_name:
+        description: "Name of the RunPod pod to train on"
+        required: true
+        default: "faithful_maroon_armadillo"
+      pod_id:
+        description: "Pod ID (optional, used instead of the name)"
+        required: false
+        default: ""
+      model:
+        description: "Model size: n = fastest, m = most accurate of these"
+        required: true
+        type: choice
+        options: [yolo26m, yolo26s, yolo26n]
+        default: yolo26m
+      imgsz:
+        description: "Image size for training and counting"
+        required: true
+        type: choice
+        options: ["960", "640", "1280"]
+        default: "960"
+      epochs:
+        description: "Maximum number of epochs (stops earlier when nothing improves)"
+        required: true
+        default: "80"
+      frames_per_video:
+        description: "Training frames per video"
+        required: true
+        default: "16"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runpod-train-${{ inputs.pod_id || inputs.pod_name || 'faithful_maroon_armadillo' }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test the training code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q numpy opencv-python-headless requests pytest
+      - run: python -m pytest -q training/tests
+
+  train:
+    name: Train and evaluate on the GPU pod
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q requests
+      - name: Start the training, show its log and collect the result
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          POD_NAME: ${{ inputs.pod_name || 'faithful_maroon_armadillo' }}
+          POD_ID: ${{ inputs.pod_id }}
+          MODEL_LINK: ${{ secrets.MODEL_LINK }}
+          MODEL_FILE: ${{ secrets.MODEL_FILE }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GDRIVE_COOKIES_B64: ${{ secrets.GDRIVE_COOKIES_B64 }}
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RCLONE_REMOTE: ${{ secrets.RCLONE_REMOTE }}
+          TRAIN_MODEL: ${{ inputs.model || 'yolo26m' }}
+          TRAIN_IMGSZ: ${{ inputs.imgsz || '960' }}
+          TRAIN_EPOCHS: ${{ inputs.epochs || '80' }}
+          FRAMES_PER_VIDEO: ${{ inputs.frames_per_video || '16' }}
+        run: python -u training/deploy.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vehicle-model-${{ github.run_number }}
+          path: training_artifacts/
+          if-no-files-found: ignore
+          retention-days: 90

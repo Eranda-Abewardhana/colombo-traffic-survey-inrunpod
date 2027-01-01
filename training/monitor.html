@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle model training</title>
+<style>
+:root { color-scheme: dark; --page:#070707; --card:#111; --line:#2b2b2b; --ink:#fff; --soft:#a8a8a8; --brand:#ffd600; --s1:#338ced; --s2:#e76624; --track:#2a2608; --good:#0aac23; --bad:#eb6263; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+main { max-width:1120px; margin:0 auto; padding:28px 20px 60px; display:grid; gap:20px; }
+h1 { font-size:22px; margin:0; } h2 { font-size:16px; margin:0 0 4px; }
+p { margin:0; } .soft { color:var(--soft); } .small { font-size:13px; }
+header { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; justify-content:space-between; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; min-width:0; }
+.big { font-size:44px; font-weight:650; line-height:1.15; letter-spacing:-.02em; }
+.hero { display:grid; gap:14px; } .hero.failed { border-color:var(--bad); }
+.bar { height:8px; border-radius:4px; background:var(--track); overflow:hidden; } .bar i { display:block; height:100%; background:var(--brand); border-radius:4px; transition:width .6s; }
+ol { list-style:none; margin:0; padding:0; } ol li { display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:2px 12px; padding:12px 0; border-top:1px solid var(--line); }
+ol li:first-child { border-top:0; padding-top:0; } ol li:last-child { padding-bottom:0; } li .bar { grid-column:2 / -1; margin-top:6px; } li .note { grid-column:2 / -1; }
+li.waiting { color:var(--soft); } .mark { font-weight:700; text-align:center; } .done .mark { color:var(--good); } .failed .mark { color:var(--bad); } .running .mark { color:var(--brand); }
+.two { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:20px; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin:8px 0; } .legend span::before { content:""; display:inline-block; width:14px; height:2px; margin-right:6px; vertical-align:middle; background:var(--c); }
+svg { display:block; width:100%; height:220px; outline-offset:4px; } svg text { fill:var(--soft); font-size:12px; }
+.plot { position:relative; } .tip { position:absolute; top:4px; pointer-events:none; background:#1d1d1d; border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:13px; white-space:nowrap; }
+.tip div::before { content:""; display:inline-block; width:10px; height:2px; margin-right:6px; vertical-align:middle; background:var(--c,transparent); } .tip div.t::before { display:none; }
+.scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; } th,td { padding:7px 10px; text-align:right; border-top:1px solid var(--line); white-space:nowrap; }
+th { color:var(--soft); font-weight:500; border-top:0; } th:first-child,td:first-child { text-align:left; padding-left:0; } td.new { font-weight:650; }
+details { margin-top:10px; } summary { cursor:pointer; color:var(--soft); } pre { max-height:340px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0 0; }
+.pics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:12px; margin-top:12px; } .pics img { width:100%; border-radius:6px; display:block; }
+a { color:var(--brand); } [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Vehicle model training</h1><p class="soft small" id="meta"></p></header>
+  <section class="hero" id="hero"><div><p class="soft" id="leftLabel">Time left</p><p class="big" id="left">…</p><p class="soft" id="finish"></p></div><div class="bar"><i id="all" style="width:0"></i></div></section>
+  <section id="results" hidden><h2>Result: current model and new model</h2><p class="soft small" id="resultNote"></p><div class="scroll"><table id="summary"></table></div><br><div class="scroll"><table id="classes"></table></div><p class="small" id="files" style="margin-top:12px"></p></section>
+  <section><ol id="stages"></ol></section>
+  <div class="two" id="charts" hidden>
+    <section><h2>Accuracy on validation frames</h2><p class="soft small">100% means every vehicle is found with the right type. Higher is better.</p><div id="acc"></div></section>
+    <section><h2>Type error (classification loss)</h2><p class="soft small">Lower is better. It learns well while both lines fall.</p><div id="loss"></div></section>
+  </div>
+  <section id="data" hidden><h2>Labelled vehicles</h2><p class="soft small" id="dataNote"></p><div class="scroll"><table id="dataset"></table></div></section>
+  <section id="pictures" hidden><h2>Sample pictures</h2><p class="soft small" id="picNote"></p><div class="pics" id="pics"></div></section>
+  <section><details id="logBox"><summary>Full log</summary><pre id="log"></pre></details></section>
+</main>
+<script>
+const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const pct = v => v == null ? "–" : (100 * v).toFixed(1) + "%";
+function span(s) { s = Math.max(0, Math.round(s)); if (s < 60) return s + " s"; const m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min"; }
+function table(t, head, rows) { t.replaceChildren(); const h = t.createTHead().insertRow(); head.forEach(x => h.append(el("th", x))); const b = t.createTBody(); rows.forEach(r => { const tr = b.insertRow(); r.forEach(c => tr.append(Array.isArray(c) ? el("td", c[0], c[1]) : el("td", c))); }); }
+
+function chart(box, rows, series, fmt, top) {
+  const W = Math.max(300, box.clientWidth || 480), H = 220, L = 44, R = 12, T = 10, B = 26;
+  const vals = series.flatMap(s => rows.map(r => r[s.key])).filter(v => v != null);
+  const raw = top || Math.max(...vals, 0.01) * 1.05, step = top ? 0.25 : [0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20].find(s => raw / s <= 5) || raw / 4, max = top || Math.ceil(raw / step) * step;
+  const last = Math.max(rows.at(-1).epoch, 2), x = e => L + (W - L - R) * (e - 1) / (last - 1), y = v => T + (H - T - B) * (1 - Math.min(v, max) / max);
+  const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("tabindex", "0"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", series.map(s => s.name).join(" and ") + " per epoch. Values are in the table below.");
+  const add = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; svg.append(n); return n; };
+  for (let v = 0; v <= max + 1e-9; v += step) { add("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "#2b2b2b"}); add("text", {x: L - 8, y: y(v) + 4, "text-anchor": "end"}, fmt(v, true)); }
+  const every = Math.max(1, Math.ceil(last / 8)); for (let e = 1; e <= last; e += every) add("text", {x: x(e), y: H - 6, "text-anchor": "middle"}, e === 1 ? "Epoch 1" : e);
+  for (const s of series) { const pts = rows.filter(r => r[s.key] != null); add("polyline", {points: pts.map(r => x(r.epoch) + "," + y(r[s.key])).join(" "), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}); const p = pts.at(-1); if (p) add("circle", {cx: x(p.epoch), cy: y(p[s.key]), r: 4, fill: s.color, stroke: "#111", "stroke-width": 2}); }
+  const cross = add("line", {y1: T, y2: H - B, stroke: "#a8a8a8", visibility: "hidden"}), plot = el("div", null, "plot"), tip = el("div", null, "tip"); tip.hidden = true; let at = rows.length - 1;
+  const show = i => { at = Math.max(0, Math.min(rows.length - 1, i)); const r = rows[at]; cross.setAttribute("x1", x(r.epoch)); cross.setAttribute("x2", x(r.epoch)); cross.setAttribute("visibility", "visible"); tip.replaceChildren(el("div", "Epoch " + r.epoch, "t soft")); for (const s of series) { const d = el("div"); d.style.setProperty("--c", s.color); d.append(el("b", fmt(r[s.key])), " ", el("span", s.name, "soft")); tip.append(d); } tip.hidden = false; const px = x(r.epoch) / W * plot.clientWidth; tip.style.left = Math.max(0, px + tip.offsetWidth + 14 > plot.clientWidth ? px - tip.offsetWidth - 10 : px + 10) + "px"; };
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+  svg.addEventListener("pointermove", ev => { const b = svg.getBoundingClientRect(), e = 1 + ((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * (last - 1); show(rows.reduce((m, r, i) => Math.abs(r.epoch - e) < Math.abs(rows[m].epoch - e) ? i : m, 0)); });
+  svg.addEventListener("pointerleave", hide); svg.addEventListener("focus", () => show(at)); svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", ev => { if (ev.key === "ArrowLeft") show(at - 1); if (ev.key === "ArrowRight") show(at + 1); });
+  plot.append(svg, tip);
+  const legend = el("div", null, "legend small soft"); series.forEach(s => { const k = el("span", s.name); k.style.setProperty("--c", s.color); legend.append(k); });
+  const open = box.querySelector("details")?.open, det = el("details"), t = el("table"), wrap = el("div", null, "scroll"); det.open = !!open; det.append(el("summary", "Show as table", "small"), wrap); wrap.append(t); table(t, ["Epoch", ...series.map(s => s.name)], rows.map(r => [r.epoch, ...series.map(s => fmt(r[s.key]))]).reverse());
+  box.replaceChildren(legend, plot, det);
+}
+
+let seen = "", pics = "", offset = 0;
+const MARK = {done: "✓", running: "▶", waiting: "·", failed: "✕"};
+function render(d) {
+  const st = d.run.state, cfg = d.run.config || {}, g = d.gpu || {};
+  $("meta").textContent = [cfg.model && `${cfg.model}, ${cfg.imgsz} px`, g.name && `${g.name}: ${Math.round(g.load)}% busy, ${g.memory_gb.toFixed(1)} of ${g.memory_total_gb.toFixed(0)} GB, ${g.temperature} °C`].filter(Boolean).join(" · ");
+  $("hero").classList.toggle("failed", st === "failed");
+  $("leftLabel").textContent = st === "done" ? "Status" : st === "failed" ? "Status" : "Time left";
+  $("left").textContent = st === "done" ? "Finished" : st === "failed" ? "Stopped by an error" : "about " + span(d.left_s);
+  $("finish").textContent = st === "done" ? "The result is below." : st === "failed" ? "The cause is in the full log below." : "Ready around " + new Date((d.now + d.left_s) * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + (st === "installing" ? ". Installing the packages now." : d.left_is_firm ? "." : ". A first guess, exact once training has started.");
+  const spent = d.stages.reduce((a, s) => a + (s.seconds || 0), 0); $("all").style.width = (st === "done" ? 100 : 100 * spent / Math.max(1, spent + d.left_s)) + "%";
+  document.title = (st === "done" ? "Finished" : st === "failed" ? "Stopped" : span(d.left_s) + " left") + " · Vehicle model training";
+  $("stages").replaceChildren(...d.stages.map(s => {
+    const li = el("li", null, s.state); li.append(el("span", MARK[s.state], "mark"), el("span", s.title), el("span", s.state === "done" ? "took " + span(s.seconds) : s.state === "running" ? span(s.eta_s) + " left" : s.state === "failed" ? "failed" : "about " + span(s.eta_s), "soft small"));
+    if (s.state === "running" && s.total) { const b = el("div", null, "bar"), i = el("i"); i.style.width = 100 * s.done / s.total + "%"; b.append(i); li.append(b); }
+    const n = [s.note, s.state === "running" && s.total && s.key !== "train" ? `${Math.floor(s.done).toLocaleString()} of ${s.total.toLocaleString()}` : ""].filter(Boolean).join(" · "); if (n) li.append(el("span", n, "note soft small")); return li; }));
+  const h = d.history; $("charts").hidden = !h.length;
+  if (h.length && seen !== h.length + "/" + innerWidth) { seen = h.length + "/" + innerWidth; chart($("acc"), h, [{key: "map50", name: "mAP50", color: "#338ced"}, {key: "map", name: "mAP50-95 (stricter)", color: "#e76624"}], (v, axis) => v == null ? "–" : (100 * v).toFixed(axis ? 0 : 1) + "%", 1); chart($("loss"), h, [{key: "train_loss", name: "Training frames", color: "#338ced"}, {key: "val_loss", name: "Validation frames", color: "#e76624"}], (v, axis) => v == null ? "–" : axis ? String(+v.toFixed(2)) : v.toFixed(3)); }
+  if (d.dataset) { $("data").hidden = false; const b = d.dataset.boxes, f = d.dataset.frames; $("dataNote").textContent = `${f.train} frames for training, ${f.val} for validation, ${f.test} for the final test. ${d.dataset.doubtful} doubtful objects are left out.`; table($("dataset"), ["Vehicle", "Training", "Validation", "Test"], Object.keys(b.train).map(c => [c, ...["train", "val", "test"].map(s => b[s][c].toLocaleString())])); }
+  const e = d.evaluation; $("results").hidden = !e;
+  if (e) { const o = e.old, n = e.new; $("resultNote").textContent = `${e.test_frames} frames with ${n.vehicles} vehicles, from hours not used for training. ${e.label_note}` + (e.old_error ? ` The current model could not be tested: ${e.old_error}` : "");
+    table($("summary"), ["", "Current model", "New model"], [["Vehicles found", "found"], ["Found vehicles given the right type", "right_type"], ["mAP50", "map50"], ["mAP50-95", "map"]].map(([t, k]) => [t, pct(o?.[k]), [pct(n[k]), "new"]]).concat([["False alarms", o?.false_alarms ?? "–", [n.false_alarms, "new"]], ["GPU time per frame", o?.ms ? o.ms + " ms" : "–", [n.ms ? n.ms + " ms" : "–", "new"]]]));
+    table($("classes"), ["Found with the right type", "In the test", "Current model", "New model"], Object.entries(n.classes).map(([c, r]) => [c, r.vehicles, pct(r.vehicles ? o?.classes[c].found_right : null), [pct(r.vehicles ? r.found_right : null), "new"]]));
+    $("files").replaceChildren(...d.files.filter(f => f === "model.pt" || f === "report.md").flatMap(f => { const a = el("a", f === "model.pt" ? "Download the new model" : "Open the report"); a.href = "files/" + f; a.style.marginRight = "20px"; return [a]; })); }
+  const kind = (d.samples[0] || "").split("_")[0], list = d.samples.filter(s => s.startsWith(kind)).slice(0, 12), key = list.join() + st; $("pictures").hidden = !list.length;
+  if (list.length && key !== pics) { pics = key; $("picNote").textContent = {compare: "Test frames. Left: current model. Right: new model.", training: "Validation frames with the new model's boxes.", labels: "Labels made for training."}[kind]; $("pics").replaceChildren(...list.map(s => { const a = el("a"), i = el("img"); a.href = "samples/" + s; a.target = "_blank"; i.src = "samples/" + s + "?" + st; i.loading = "lazy"; i.alt = "Street picture with marked vehicles"; a.append(i); return a; })); }
+}
+async function tick() {
+  try { render(await (await fetch("api/status")).json()); } catch (e) { $("finish").textContent = "No connection to the GPU pod. Trying again."; }
+  if ($("logBox").open) try { const r = await (await fetch("api/log?offset=" + offset)).json(); if (r.offset < offset) $("log").textContent = ""; if (r.text) { const p = $("log"), end = p.scrollTop + p.clientHeight > p.scrollHeight - 30; p.textContent = (p.textContent + r.text).slice(-120000); if (end) p.scrollTop = p.scrollHeight; } offset = r.offset; } catch (e) {}
+  setTimeout(tick, 3000);
+}
+$("logBox").addEventListener("toggle", () => { $("log").scrollTop = 1e9; }); tick();
+</script>
+</body>
+</html>
