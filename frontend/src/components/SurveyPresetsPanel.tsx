@@ -92,8 +92,8 @@ const VIDEO_GROUPS: GroupDef[] = [
   },
   {
     id: "C3",
-    label: "C3 Cordon · 2 cameras",
-    sublabel: "Bastian Mw / Olcott Mw · Dec 19 · inbound M2 + M3 + M7, also M4 and M5",
+    label: "C3 Cordon · C16",
+    sublabel: "Bastian Mw / Olcott Mw · Dec 19 · one inbound line (M2 + M3 + M7)",
     match: (v) => isC3(v),
   },
   {
@@ -413,10 +413,9 @@ export default function SurveyPresetsPanel({
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               {presets.active_dataset === "c3" ? (
                 <>
-                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>C16_Lens1</b> and <b style={{ color: "var(--ui-accent)" }}>C22_Lens1</b>.
-                  Arm gates count the movements M2 to M5 and M7; M2, M3 and M7 from Bastian Mawatha are the{" "}
-                  <b style={{ color: "var(--ui-text)" }}>inbound</b> cordon count.
+                  Google Drive folder of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C16_Lens1</b>. One line across Bastian Mawatha counts the{" "}
+                  <b style={{ color: "var(--ui-text)" }}>inbound</b> traffic.
                 </>
               ) : isFolderDataset ? (
                 <>

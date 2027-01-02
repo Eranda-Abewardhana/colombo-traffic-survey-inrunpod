@@ -10,7 +10,7 @@ on:
         required: false
         default: "other_gold_trout"
       dataset_shard:
-        description: "Cordon points to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, cameras C16 and C22)"
+        description: "Cordon points to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, camera C16)"
         required: false
         type: choice
         options:
@@ -113,7 +113,7 @@ jobs:
           API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
 
           UI_TITLE: "Colombo Traffic Survey — Cordon Points"
-          UI_SUBTITLE: "C3 Bastian Mawatha / Olcott Mawatha · Saturday 2026-12-19 · inbound M2 + M3 + M7 · also M4 and M5"
+          UI_SUBTITLE: "C3 Bastian Mawatha / Olcott Mawatha · Saturday 2026-12-19 · one inbound line (M2 + M3 + M7)"
         run: |
           if [ -z "$RUNPOD_API_KEY" ]; then
             echo "::error title=Secret missing::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."

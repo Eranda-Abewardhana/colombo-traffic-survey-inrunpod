@@ -36,7 +36,6 @@ from .survey_presets import (
     PLACE_OD_SPECS,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
-    gate_spec,
     get_presets_payload,
     place_kind,
     resolve_footage_stem,
@@ -513,7 +512,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
     def api_get_gates(no: int) -> Dict[str, Any]:
         j = find_job(no)
         pcode = (j.get("place_code") or "C5").upper()
-        spec = gate_spec(pcode, j["name"]) or PLACE_OD_SPECS["C5"]
+        spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
         default_gates = detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
         available_places = [
             {
@@ -526,8 +525,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 "exit_only_arms": s.get("exit_only_arms", []),
                 "od_movements": s["od_movements"],
             }
-            for code in PLACE_OD_SPECS
-            for s in [gate_spec(code, j["name"])]
+            for code, s in PLACE_OD_SPECS.items()
         ]
         return {
             "place_code": pcode,

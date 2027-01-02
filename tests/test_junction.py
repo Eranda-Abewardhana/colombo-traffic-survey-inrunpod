@@ -30,8 +30,7 @@ J2_VIDEOS = JUNCTION_VIDEOS["J2"]
 CAMERA = {v["view"]: v["camera"] for v in J2["views"]}
 SHOWS = {v["view"]: v["movements"] for v in J2["views"]}
 SOURCES = J2["sources"]
-SURVEYS = [pytest.param(code, s, id=f"{code}-{s['date']}") for code, surveys in JUNCTION_SURVEYS.items() for s in surveys]
-JUNCTIONS = [p for p in SURVEYS if p.values[0].startswith("J")]  # cordon points: see test_cordon.py
+SURVEYS = [pytest.param(code, s, id=f"{code}-{s['date']}") for code, surveys in JUNCTION_SURVEYS.items() if code.startswith("J") for s in surveys]  # C3: see test_cordon.py
 SHARED = next(m for m, views in SOURCES.items() if len(views) > 1)  # a movement that two cameras film
 
 
@@ -184,7 +183,7 @@ def test_j12_is_a_weekend_survey():
 
 # ---------- the videos of the junctions ----------
 
-@pytest.mark.parametrize("code, survey", JUNCTIONS)
+@pytest.mark.parametrize("code, survey", SURVEYS)
 def test_every_movement_has_a_view_that_shows_it(code, survey):
     shows = {v["view"]: v["movements"] for v in survey["views"]}
     ids = [m["id"] for m in PLACE_OD_SPECS[code]["od_movements"].values()]
@@ -205,7 +204,7 @@ def test_gates_lie_in_the_picture_and_lead_to_known_roads(code, survey):
                 assert set(od.split("->")) <= set(arms), (view["view"], m["id"])
 
 
-@pytest.mark.parametrize("code, survey", JUNCTIONS)
+@pytest.mark.parametrize("code, survey", SURVEYS)
 def test_a_vehicle_that_drives_from_gate_to_gate_gets_its_movement(code, survey):
     """The sides of the gates: a straight drive through the middle of two gates is the movement between their roads."""
     from backend.counting import Track

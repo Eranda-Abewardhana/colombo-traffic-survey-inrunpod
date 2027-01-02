@@ -211,7 +211,6 @@ export interface JunctionSheet {
     bins_counted: number;
     views: number[];
     overlap: { views: [number, number]; totals: [number, number]; bins: number } | null;
-    not_visible: string; // why no camera can count it, or empty
   }[];
   views: { view: number; camera: string; movements: string[]; hours: CorridorSheet["hours"] }[];
 }

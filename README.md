@@ -71,9 +71,8 @@ no Pod has that name: no Pod is created, and no other Pod is changed.
 
 | Point | Date | Cameras | Counted |
 | :--- | :--- | :--- | :--- |
-| C3 Bastian Mawatha / Olcott Mawatha | Saturday 2026-12-19 | C16 Lens 1 (view 1), C22 Lens 1 (view 2) | M2, M3, M7 (inbound) in view 1, M4 and M5 in view 2 |
+| C3 Bastian Mawatha / Olcott Mawatha | Saturday 2026-12-19 | C16 Lens 1 | Inbound traffic (M2 + M3 + M7), by one line across Bastian Mawatha |
 
 - The sheets `C3_Cordon_Weekday.csv` and `C3_Cordon_Weekend.csv` have the tabs of the THRIVE "Cordon" workbook, one below the
   other. The date of a video decides which of them it goes to.
-- M1 and M6 stay empty. M1 drives behind both cameras. M6 and M7 both come through the opening in the median and look the same
-  in view 2; those vehicles are kept as `M6/M7` in the files of each video.
+- The line gives the inbound total. The tabs of the single movements M1 to M7 stay empty.

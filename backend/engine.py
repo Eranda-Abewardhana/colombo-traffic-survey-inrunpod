@@ -64,16 +64,16 @@ from .survey_presets import (
     DEFAULT_VIDEOS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
+    PLACE_OD_SPECS,
+    classify_od_movement,
     counted_movements,
     detect_camera_id,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
     expand_folder_url_to_items,
-    gate_spec,
     place_kind,
     resolve_footage_stem,
-    video_movement,
 )
 from .video_io import (
     LiveVideo,
@@ -2257,14 +2257,16 @@ class Stream:
         if self.line_geo:
             return TwoLineRule(self.line_geo, self.w, self.h)
         if not self.gate_polys:
-            return LineRule(self.P, self.N, self.w, self.h)
+            if self.count_mode == "both":
+                return LineRule(self.P, self.N, self.w, self.h)
+            way, normals = ("in", self.N) if self.count_mode == "inbound" else ("out", -self.N)
+            return TwoLineRule([(way, self.P, normals)], self.w, self.h)  # only who crosses it that way
         place = str(self.job.get("place_code") or "").upper()
-        name = str(self.job.get("name") or "")
-        spec = gate_spec(place, name)
+        spec = PLACE_OD_SPECS.get(place, {})
         pairs = [tuple(a.strip() for a in k.split("->")) for k in spec.get("od_movements") or {} if "->" in k]
         return GateRule(
             self.gate_polys,
-            lambda origin, dest, observed: video_movement(place, name, origin, dest, observed),
+            lambda origin, dest, observed: classify_od_movement(place, origin, dest, observed),
             spec.get("entry_only_arms") or [],
             spec.get("exit_only_arms") or [],
             [o for o, d in pairs if o == d],

@@ -19,7 +19,7 @@ const SECTIONS = {
   junction: { title: "Junctions", note: "Turning movements, combined from several cameras", Icon: Waypoints },
   cordon: {
     title: "Cordon",
-    note: "Traffic that enters the study area, and the turning movements of the same point",
+    note: "Traffic that enters the study area",
     Icon: ShieldCheck,
   },
 };
@@ -188,7 +188,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
   const border = { borderColor: "var(--ui-border)" };
   const muted = { color: "var(--ui-muted)" };
   const number = "px-2 py-1.5 text-right font-mono tabular-nums";
-  const counted = sheet.movements.some((m) => m.bins_counted > 0);
+  const counted = [...sheet.movements, ...sheet.totals].some((c) => c.bins_counted > 0);
 
   return (
     <div className="mt-3 rounded-xl border p-3 text-xs" style={border}>
@@ -203,7 +203,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
         <table className="w-full min-w-[760px] border-collapse">
           <thead>
             <tr className="border-b text-left" style={{ ...border, ...muted }}>
-              <th className="px-2 py-1.5">Movement</th>
+              <th className="px-2 py-1.5">{sheet.movements.length > 0 ? "Movement" : "Count"}</th>
               {COLUMNS.map(([head]) => (
                 <th key={head} className="px-2 py-1.5 text-right">
                   {head}
@@ -219,7 +219,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
               <tr key={m.id} className="border-b align-top" style={border}>
                 <td className="px-2 py-1.5">
                   <b style={{ color: "var(--ui-accent)" }}>{m.id}</b> {m.origin} → {m.dest}
-                  {(kind === "cordon" || m.type !== "internal") && <span className="ml-1.5 font-bold capitalize">{m.type}</span>}
+                  {m.type !== "internal" && <span className="ml-1.5 font-bold capitalize">{m.type}</span>}
                   <div style={muted}>
                     {arms[m.origin]} → {arms[m.dest]}
                   </div>
@@ -234,7 +234,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
                   {m.bins_counted}/{sheet.bins}
                 </td>
                 <td className="px-2 py-1.5">
-                  {m.views.join(" + ") || (m.not_visible ? <span style={muted}>{m.not_visible}</span> : "–")}
+                  {m.views.join(" + ") || "–"}
                   {m.overlap && (
                     <div
                       style={muted}
@@ -247,7 +247,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
               </tr>
             ))}
           </tbody>
-          {counted && (
+          {(counted || sheet.movements.length === 0) && (
             <tfoot>
               {sheet.totals.map((t) => (
                 <tr key={t.label} className="font-black">
@@ -257,10 +257,10 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
                   </td>
                   {COLUMNS.map(([head, category]) => (
                     <td key={head} className={number}>
-                      {t.counts[category]}
+                      {counted ? t.counts[category] : "–"}
                     </td>
                   ))}
-                  <td className={number}>{t.total}</td>
+                  <td className={number}>{counted ? t.total : "–"}</td>
                   <td className={number} style={muted}>
                     {t.bins_counted}/{sheet.bins}
                   </td>
@@ -272,9 +272,8 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
         </table>
       </div>
       <p className="mt-2" style={muted}>
-        {sheet.bins_counted} of {sheet.bins} quarter-hours are counted for all movements
-        {sheet.movements.some((m) => m.not_visible) && " that the cameras show"}. What is not counted yet is empty in
-        the file. {sheet.notes.join(" ")}
+        {sheet.bins_counted} of {sheet.bins} quarter-hours are counted{sheet.movements.length > 0 && " for all movements"}. What is
+        not counted yet is empty in the file. {sheet.notes.join(" ")}
       </p>
 
       <div className="mt-2 grid gap-2 lg:grid-cols-2">
@@ -282,7 +281,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
           <div key={v.view} className="rounded-lg border p-2" style={border}>
             <b>View {v.view}</b>{" "}
             <span style={muted}>
-              {v.camera} · {v.movements.join(", ")}
+              {v.camera} · {v.movements.join(", ") || "one inbound line"}
             </span>
             <div className="mt-1 flex flex-wrap gap-1" aria-label={`Hours of view ${v.view}`}>
               {v.hours.length === 0 && <span style={muted}>No videos loaded</span>}
