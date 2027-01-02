@@ -229,6 +229,45 @@ def test_a_vehicle_that_drives_from_gate_to_gate_gets_its_movement(code, survey)
             assert trip and trip.movement["id"] == m["id"], (view["camera"], od, trip and trip.movement["id"])
 
 
+# Real paths of vehicles that the camera sees only for a part of the way (share of the picture, 10 steps per second)
+SEEN_IN_PART = [
+    # first seen when it comes out from behind the pole, lost at the lower edge of the picture
+    ("C32_Lens2", "2026-12-15", "M6", [(0.63, 0.86), (0.60, 0.88), (0.53, 0.90), (0.48, 0.91), (0.44, 0.91), (0.33, 0.92), (0.26, 0.92), (0.19, 0.96)]),
+    ("C32_Lens2", "2026-12-15", "M6", [(0.73, 0.75), (0.68, 0.79), (0.64, 0.85), (0.53, 0.89), (0.47, 0.90), (0.33, 0.92), (0.23, 0.92), (0.16, 0.98)]),
+    ("C32_Lens2", "2026-12-15", "M6", [(0.75, 0.84), (0.74, 0.86), (0.71, 0.92), (0.68, 0.93), (0.66, 0.93), (0.60, 0.93), (0.56, 0.92), (0.52, 0.92)]),
+    ("Camera28_Lens2", "2026-12-12", "M6", [(0.71, 0.75), (0.69, 0.77), (0.66, 0.80), (0.62, 0.84), (0.60, 0.88), (0.585, 0.93), (0.52, 0.93), (0.45, 0.93)]),
+    # hidden by a bus before: the lane tells the road, near the kerb from A, in the middle from B
+    ("C32_Lens1", "2026-12-15", "M1", [(0.33, 0.44), (0.30, 0.44), (0.27, 0.45), (0.24, 0.46), (0.21, 0.47), (0.17, 0.47), (0.14, 0.49), (0.12, 0.49)]),
+    ("C32_Lens1", "2026-12-15", "M4", [(0.43, 0.52), (0.42, 0.52), (0.36, 0.525), (0.30, 0.53), (0.27, 0.53), (0.19, 0.54), (0.14, 0.55), (0.11, 0.57)]),
+    ("C32_Lens1", "2026-12-15", "M4", [(0.57, 0.56), (0.53, 0.57), (0.47, 0.59), (0.36, 0.61), (0.30, 0.62), (0.24, 0.62), (0.18, 0.63), (0.12, 0.64)]),
+    ("Camera28_Lens1", "2026-12-12", "M4", [(0.32, 0.57), (0.29, 0.57), (0.25, 0.58), (0.22, 0.59), (0.19, 0.59), (0.17, 0.59), (0.15, 0.60), (0.13, 0.60)]),
+    ("Camera28_Lens1", "2026-12-12", "M4", [(0.31, 0.56), (0.29, 0.56), (0.27, 0.57), (0.22, 0.57), (0.20, 0.58), (0.17, 0.58), (0.16, 0.59), (0.15, 0.59)]),
+    ("Camera28_Lens1", "2026-12-12", "M1", [(0.12, 0.40), (0.11, 0.405), (0.10, 0.41), (0.085, 0.42), (0.07, 0.43), (0.06, 0.435), (0.053, 0.437), (0.04, 0.44)]),
+]
+
+
+@pytest.mark.parametrize("camera, date, movement, path", SEEN_IN_PART)
+def test_a_vehicle_seen_for_a_part_of_the_way_gets_its_movement(camera, date, movement, path):
+    from backend.counting import Track
+
+    spec = PLACE_OD_SPECS["J5"]
+    view = next(v for s in JUNCTION_SURVEYS["J5"] if s["date"] == date for v in s["views"] if v["camera"] == camera)
+    gates = [(g["arm"], np.array(g["line"], float) * (2304, 1296), "") for g in view["gates"]]
+    rule = GateRule(
+        gates, lambda o, d, seen: classify_od_movement("J5", o, d, seen), spec["entry_only_arms"], spec["exit_only_arms"], [], 10.0, 2304, 1296
+    )
+    t = Track(1)
+    for k, (x, y) in enumerate(path):
+        p = (x * 2304, y * 1296)
+        t.f.append(k), t.box.append(np.array([p[0] - 90, p[1] - 180, p[0] + 90, p[1]])), t.still.append(False), t.path.append(p)
+        if k == 0:
+            rule.start(t, p)
+        elif not t.exit:
+            rule.advance(t, t.path[-2], p, k)
+    trip = rule.leave(t) if t.exit else rule.finish(t)
+    assert trip and trip.movement["id"] == movement
+
+
 @pytest.mark.parametrize("code, per_view", [("J2", [12, 11, 12, 12]), ("J5", [12] * 6), ("J12", [12, 12])])
 def test_videos_of_a_junction(code, per_view):
     videos = JUNCTION_VIDEOS[code]
