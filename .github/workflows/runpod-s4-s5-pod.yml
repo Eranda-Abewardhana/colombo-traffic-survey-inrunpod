@@ -45,6 +45,11 @@ on:
         required: false
         type: boolean
         default: true
+      require_full_backup:
+        description: "Stop before the Pod is changed when not every count and recording of it could be saved (off: for a Pod that is switched off)"
+        required: false
+        type: boolean
+        default: true
       gpu_type:
         description: "RunPod GPU fallback type if provisioning a fresh Pod"
         required: true
@@ -165,6 +170,7 @@ jobs:
           RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
+          REQUIRE_FULL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.require_full_backup) || 'true' }}
 
           # Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders, then junctions J2 and J5
           # (J1 and J12 moved to other_gold_trout; see JUNCTION_SURVEYS in backend/survey_presets.py)

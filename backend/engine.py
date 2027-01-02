@@ -1253,8 +1253,8 @@ class PipelineHub:
                     st.render_initial_preview()
                     if orig_state in ("running", "queued", "throttled") or (orig_state == "failed" and was_axis_err):
                         st.state = "queued"
-                    elif orig_state == "failed":
-                        st.state = "failed"
+                    elif orig_state in ("failed", "paused"):
+                        st.state = orig_state  # "waiting" would be started by the next dataset sync, against the pause
                     else:
                         st.state = "waiting"
                     _, seen_s = st._progress_pct_and_sec()

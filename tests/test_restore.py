@@ -10,6 +10,7 @@ pytest.importorskip("gdown")
 from backend.config import Settings  # noqa: E402
 from backend.counting import COUNTING_VERSION  # noqa: E402
 from backend.engine import PipelineHub  # noqa: E402
+from backend.survey_presets import DATASET_SHARDS  # noqa: E402
 
 
 def card(no, hour, state, pct):
@@ -51,3 +52,17 @@ def test_two_cards_of_one_video_keep_their_own_counts(tmp_path):
         hub = PipelineHub(settings)
         hub.restore_workspace_from_disk()
         assert {s.job["no"]: len(s.rows) for s in hub.streams} == {7: 1, 103: 5}
+
+
+def test_a_deploy_does_not_start_videos_that_were_paused_before_they_began(tmp_path):
+    settings = Settings(work_dir=tmp_path / "out", model_dir=tmp_path / "m" / "models", video_dir=tmp_path / "videos", live_dir=tmp_path / "live")
+    settings.work_dir.mkdir()
+    names = [v["name"] for v in DATASET_SHARDS["s4_s5_j2_j5"]]
+    was = {1: ("paused", 0.0), 2: ("paused", 30.0), 3: ("waiting", 0.0), 4: ("running", 0.0), 5: ("queued", 0.0)}
+    cards = [{**card(no, 9, *was.get(no, ("paused", 0.0))), "name": name, "line": None} for no, name in enumerate(names, 1)]
+    (settings.work_dir / "workspace_state.json").write_text(json.dumps({"videos": cards}), encoding="utf-8")
+    hub = PipelineHub(settings)
+    hub.restore_workspace_from_disk()
+    answer = hub.seed_dataset_if_empty("s4_s5_j2_j5", auto_start=True)
+    assert (answer["count"], answer["requeued"]) == (0, 1)
+    assert [s.state for s in hub.streams] == ["paused", "paused", "queued", "queued", "queued"] + ["paused"] * (len(names) - 5)
