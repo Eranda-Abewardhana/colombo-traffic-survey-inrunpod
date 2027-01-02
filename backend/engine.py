@@ -129,6 +129,7 @@ HURRY_STEP_S = 0.25  # seconds of the video between two pictures while +5 s is b
 Frame = Tuple[int, np.ndarray, Tuple[np.ndarray, ...]]  # (frame number, NV12 frame, the frames in between before it)
 VehicleBox = Tuple[Optional[np.ndarray], np.ndarray, str, Optional[str], int]  # (box one step before, box, category, direction, id)
 TILE_SECONDS = 0.5
+RECORDING_MIN_FREE_GB = 8.0  # with less free disk a video is counted without a recording: the next videos need 6 GB
 FINISHED = ("done", "stopped", "failed")
 OD_DIR_KEYS = {"inbound": "in", "outbound": "out", "internal": "internal", "external": "external"}
 OD_TAGS = {"inbound": "IN", "outbound": "OUT", "internal": "INT", "external": "EXT"}
@@ -2162,7 +2163,7 @@ class Stream:
 
         self.wq = None
         if self.settings.preview_min != 0:
-            if free_disk_gb(self.settings.work_dir) >= 2.5:
+            if free_disk_gb(self.settings.work_dir) >= RECORDING_MIN_FREE_GB:
                 writer = PreviewWriter(
                     self.preview,
                     (self.w, self.h),
@@ -2174,7 +2175,7 @@ class Stream:
                 self.wt = threading.Thread(target=write_frames, args=(writer, self.wq), daemon=True)
                 self.wt.start()
             else:
-                LOG.warn("DISK", f"Free disk < 2.5 GB — skipping MP4 preview video for Video {self.job['no']} to guarantee CSV/O-D counting completes.")
+                LOG.warn("DISK", f"Free disk < {RECORDING_MIN_FREE_GB:.0f} GB — skipping MP4 preview video for Video {self.job['no']} to guarantee CSV/O-D counting completes.")
 
         self.hls, self.hq = None, None
         ev_fields = [
