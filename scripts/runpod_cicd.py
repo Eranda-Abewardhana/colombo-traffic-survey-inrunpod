@@ -946,6 +946,21 @@ def _ci_backend_auth_headers() -> Dict[str, str]:
     return hdrs
 
 
+def remember_states(card_list: Path, pre_states: Dict[int, str]) -> None:
+    """
+    Writes into the card list what every card did before this deploy stopped it. The list of the Pod itself, which comes
+    with the ZIP, calls a running video "stopped", and a stopped video waits for somebody to press Play after the deploy.
+    """
+    try:
+        cards = json.loads(card_list.read_text(encoding="utf-8"))
+        for v in cards["videos"]:
+            if int(v.get("no", 0)) in pre_states:
+                v["pre_deploy_state"] = pre_states[int(v["no"])]
+        card_list.write_text(json.dumps(cards, indent=2), encoding="utf-8")
+    except Exception as exc:
+        log("WARN", f"The states before the deploy were not written into the card list: {exc}")
+
+
 def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
     """
     Snapshots all Detection History (metadata, 60fps events, O-D CSVs, MP4 replay videos),
@@ -1082,6 +1097,8 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
                     pass
     except Exception as exc:
         log("WARN", f"Metadata ZIP backup warning: {exc}")
+    if (backup_work_dir / "workspace_state.json").is_file():
+        remember_states(backup_work_dir / "workspace_state.json", pre_states)
 
     # 2. UI customization config fallback
     ui_dest = backup_work_dir / "ui_config.json"
