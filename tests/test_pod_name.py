@@ -65,6 +65,9 @@ class Reply:
     def iter_content(self, chunk_size):
         return [self.content]
 
+    def raise_for_status(self):
+        return None
+
     def __enter__(self):
         return self
 
@@ -103,3 +106,78 @@ def test_videos_that_a_deploy_stops_go_on_after_it(tmp_path, monkeypatch):
     saved = json.loads((tmp_path / "backup" / "workspace_state.json").read_text(encoding="utf-8"))
     assert [(v["no"], v["pre_deploy_state"], v["counting_version"]) for v in saved["videos"]] == [(1, "done", 4), (2, "running", 4), (3, "paused", 4), (4, "queued", 4)]
     assert saved["next_video_no"] == 5 and (tmp_path / "backup" / "checkpoints" / "ckpt_a_v2_s0.json").is_file()
+
+
+class Pod:
+    """A pod with one counted card and two History runs. Its first `broken` transfers of a recording end too early."""
+
+    def __init__(self, broken=0):
+        self.broken, self.recording = broken, b"m" * 5000
+
+    def get(self, url, headers=None, **_):
+        reply = Reply({})
+        if url.endswith("/api/status"):
+            return Reply({"videos": [{"no": 1, "counts_in": {"Total": 7}}, {"no": 2, "counts_in": {"Total": 0}}]})
+        if url.endswith("/api/history"):
+            return Reply({"items": [{"id": "run1", "has_video": True}, {"id": "run2", "has_video": False}]})
+        if headers:
+            reply.headers = {"Content-Range": f"bytes 0-0/{len(self.recording)}"}
+            return reply
+        self.broken -= 1
+        return Reply(self.recording[:100] if self.broken >= 0 else self.recording)
+
+
+def saved_pod(folder):
+    for name in ("events_video1_from0min.csv", "history/run1/metadata.json", "history/run1/events.json", "history/run2/metadata.json", "history/run2/events.json"):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x")
+    (folder / "workspace_state.json").write_text(json.dumps({"videos": [{"no": 1}, {"no": 2}]}))
+    (folder / "history/run1/video.mp4").write_bytes(b"m" * 100)  # did not arrive whole
+
+
+@pytest.mark.parametrize("broken, missing", [(0, []), (2, []), (9, ["recording run1"])])
+def test_a_deploy_knows_when_a_recording_is_not_saved_whole(tmp_path, monkeypatch, broken, missing):
+    saved_pod(tmp_path)
+    monkeypatch.setattr(cicd.requests, "get", Pod(broken).get)
+    sizes = cicd.recording_sizes("http://pod")
+    assert sizes == {"run1": 5000, "run2": 0}
+    assert cicd.missing_in_backup("http://pod", tmp_path, sizes) == missing
+
+
+@pytest.mark.parametrize("lost, missing", [
+    ("events_video1_from0min.csv", ["counts of card 1"]), ("history/run2/events.json", ["History run run2"]), ("workspace_state.json", ["card 1", "card 2"]),
+])
+def test_a_deploy_knows_when_counts_are_not_saved(tmp_path, monkeypatch, lost, missing):
+    saved_pod(tmp_path)
+    (tmp_path / lost).unlink()
+    monkeypatch.setattr(cicd.requests, "get", Pod().get)
+    assert cicd.missing_in_backup("http://pod", tmp_path, cicd.recording_sizes("http://pod")) == missing
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_pod_is_only_changed_after_a_complete_backup(tmp_path, monkeypatch, complete):
+    changed = []
+
+    class Client:
+        def __init__(self, key):
+            pass
+
+        def pod_id_of(self, name):
+            return "pod1"
+
+        def configure_and_deploy_existing_pod(self, **_):
+            changed.append(1)
+            raise InterruptedError("far enough")
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    for name, value in {"RUNPOD_API_KEY": "k", "MODEL_LINK": "m", "RUNPOD_POD_ID": "pod1", "REQUIRE_FULL_BACKUP": "true", "GITHUB_REPOSITORY": "a/b", "GITHUB_SHA": "c"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cicd, "RunPodClient", Client)
+    monkeypatch.setattr(cicd, "backup_existing_pod_history", lambda url, folder: 1)
+    monkeypatch.setattr(cicd, "recording_sizes", lambda url: {})
+    monkeypatch.setattr(cicd, "missing_in_backup", lambda *a: [] if complete else ["recording run1"])
+    with pytest.raises((InterruptedError, RuntimeError), match="far enough" if complete else "was not changed.*recording run1"):
+        cicd.run_orchestrator(cli_mode="deploy_live")
+    assert bool(changed) == complete

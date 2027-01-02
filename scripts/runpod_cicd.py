@@ -1181,6 +1181,59 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
     return saved_files
 
 
+def recording_sizes(backend_url: str) -> Dict[str, int]:
+    """History run -> size of its recording on the Pod, 0 for a run without one. Fails when the Pod does not answer."""
+    answer = requests.get(f"{backend_url}/api/history", timeout=30)
+    answer.raise_for_status()
+    sizes: Dict[str, int] = {}
+    for run in answer.json().get("items") or []:
+        hid = str(run["id"])
+        sizes[hid] = 0
+        if run.get("has_video"):
+            with requests.get(f"{backend_url}/api/history/{hid}/video.mp4", headers={"Range": "bytes=0-0"}, stream=True, timeout=60) as r:
+                if r.status_code != 404:
+                    r.raise_for_status()
+                    sizes[hid] = int(r.headers["Content-Range"].split("/")[1])
+    return sizes
+
+
+def missing_in_backup(backend_url: str, backup_work_dir: Path, recordings: Dict[str, int]) -> List[str]:
+    """What the Pod holds and the backup does not: cards, their counts, History runs and recordings. A recording that did not
+    arrive whole is fetched again first."""
+    answer = requests.get(f"{backend_url}/api/status", timeout=30)
+    answer.raise_for_status()
+    card_list = backup_work_dir / "workspace_state.json"
+    saved = {int(v["no"]) for v in json.loads(card_list.read_text(encoding="utf-8"))["videos"]} if card_list.is_file() else set()
+    missing = []
+    for v in answer.json().get("videos") or []:
+        counted = sum(int((v.get(way) or {}).get("Total") or 0) for way in ("counts_in", "counts_out"))
+        counted += sum(int(n or 0) for n in (v.get("od_movement_counts") or {}).values())
+        if int(v["no"]) not in saved:
+            missing.append(f"card {v['no']}")
+        if counted and not list(backup_work_dir.glob(f"events_video{v['no']}_from*min.csv")):
+            missing.append(f"counts of card {v['no']}")
+    for hid, size in recordings.items():
+        folder = backup_work_dir / "history" / hid
+        if not all((folder / name).is_file() for name in ("metadata.json", "events.json")):
+            missing.append(f"History run {hid}")
+        recording = folder / "video.mp4"
+        for _ in range(3):
+            if not size or (recording.is_file() and recording.stat().st_size == size):
+                break
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                with requests.get(f"{backend_url}/api/history/{hid}/video.mp4", stream=True, timeout=(15, 300)) as r, open(recording, "wb") as fp:
+                    r.raise_for_status()
+                    for chunk in r.iter_content(chunk_size=512 * 1024):
+                        fp.write(chunk)
+            except (requests.RequestException, OSError) as exc:
+                log("WARN", f"Recording {hid} did not arrive whole: {exc}")
+        else:
+            if not recording.is_file() or recording.stat().st_size != size:
+                missing.append(f"recording {hid}")
+    return missing
+
+
 def restore_pod_history_if_needed(backend_url: str, backup_work_dir: Path) -> None:
     """Restores pre-deploy History, MP4s, gates, lines & checkpoints onto the newly deployed container in 20MB chunks."""
     if not backup_work_dir.is_dir():
@@ -1413,12 +1466,18 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
 
         backup_work_dir = tmp_dir / "pod_history_backup"
         backed_up_files = 0
+        recordings: Dict[str, int] = {}
         if existing_pod_id:
             pod_id = existing_pod_id
             log("TARGET", f"Isolated deployment target: Pod {pod_id} (all other running Pods remain untouched)")
             gh_notice("Deploy started", f"Pod ID: {pod_id} | Page when ready: https://{pod_id}-3000.proxy.runpod.net/live")
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
             backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
+            if os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
+                recordings = recording_sizes(pre_backend_url)
+                if missing := missing_in_backup(pre_backend_url, backup_work_dir, recordings):
+                    raise RuntimeError(f"The Pod was not changed, because its backup is not complete. Missing: {', '.join(missing)}")
+                log("BACKUP", f"Checked against the Pod: every card, its counts and {len(recordings)} History run(s) with recordings are saved.")
             if os.environ.get("CLEANUP_STALE_CI_PODS", "").strip().lower() == "true":
                 client.cleanup_stale_ci_pods(keep_pod_id=pod_id, preferred_gpus=gpu_types)
             allocated_gpu = client.configure_and_deploy_existing_pod(
@@ -1478,6 +1537,14 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             # 1b. Automatically restore pre-deploy Detection History, MP4s, gates, lines & checkpoints
             if backed_up_files > 0:
                 restore_pod_history_if_needed(backend_url, backup_work_dir)
+                for attempt in range(3):
+                    there = recording_sizes(backend_url) if recordings else {}
+                    lost = [hid for hid, size in recordings.items() if there.get(hid) != size]
+                    if not lost:
+                        break
+                    log("WARN" if attempt < 2 else "ERROR", f"Not yet back on the Pod: {', '.join(lost)}")
+                    if attempt < 2:
+                        restore_pod_history_if_needed(backend_url, backup_work_dir)
 
             # 1c. Sync SURVEY_DATASET / GPU shard (e.g. 'day4_rtx4090' = 40 videos, 'day4_a40' = 31 videos) additively!
             survey_ds = os.environ.get("SURVEY_DATASET", "").strip().lower()

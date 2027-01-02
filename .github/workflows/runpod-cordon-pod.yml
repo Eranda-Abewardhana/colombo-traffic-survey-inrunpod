@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: true
+      require_full_backup:
+        description: "Stop before the Pod is changed when not every count and recording of it could be saved (off: for a Pod that is switched off)"
+        required: false
+        type: boolean
+        default: true
   push:
     branches:
       - cordon
@@ -94,6 +99,7 @@ jobs:
           RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: keep
+          REQUIRE_FULL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.require_full_backup) || 'true' }}
 
           # Camera folders of these places: JUNCTION_SURVEYS in backend/survey_presets.py
           SURVEY_DATASET: ${{ inputs.dataset_shard || 'c3_j1_j12' }}
