@@ -14,7 +14,7 @@ import time
 import zipfile
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 import cv2
 import numpy as np
@@ -37,6 +37,7 @@ from .survey_presets import (
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     get_presets_payload,
+    has_movement_lines,
     resolve_footage_stem,
 )
 from .vision import clean_lines, fit_inbound, line_geometry, moving_tracks, suggest_line, two_line_geometry
@@ -60,6 +61,20 @@ def _verify_mutation_auth(hub: PipelineHub, req: Request, body: Optional[Dict[st
         provided_pin = str(body.get("pin", "")).strip() or req.headers.get("x-dashboard-pin", "").strip()
         if provided_pin != str(pin_expected):
             raise HTTPException(status_code=403, detail="Invalid Dashboard PIN")
+
+
+def _movement_lines(drawn: List[Dict[str, Any]], preset: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The lines drawn in the editor for a junction view: both lines of each of its movements, and of no others."""
+    by_end = {(g.get("movement"), g.get("end")): g.get("line") or [] for g in drawn}
+    lines = []
+    for g in preset:
+        points = [[round(float(x), 4), round(float(y), 4)] for x, y in by_end.get((g["movement"], g["end"]), [])]
+        if len(points) < 2:
+            raise HTTPException(status_code=400, detail=f"Movement {g['movement']} needs both of its lines")
+        if not all(0 <= v <= 1 for p in points for v in p):
+            raise HTTPException(status_code=400, detail=f"The lines of {g['movement']} must be inside the video frame")
+        lines.append({**g, "line": points})
+    return lines
 
 
 def _serve_mp4_with_range(video_path: Path, request: Request) -> Response:
@@ -505,14 +520,17 @@ def create_app(hub: PipelineHub) -> FastAPI:
             hub.control_q.put({"action": "set_line", "no": no, "auto_start": body.get("auto_start")})
         return {"ok": True}
 
-    # ==================== Multi-Arm Gate O-D Editor (Inbound / Outbound / Internal / External) ====================
+    # ==================== Gate Editor: One Gate per Road, or Two Lines per Movement at a Junction ====================
+
+    def preset_gates(j: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
 
     @app.get("/api/gates/{no}")
     def api_get_gates(no: int) -> Dict[str, Any]:
         j = find_job(no)
         pcode = (j.get("place_code") or "C5").upper()
         spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
-        default_gates = detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
+        default_gates = preset_gates(j)
         available_places = [
             {
                 "place_code": code,
@@ -548,8 +566,10 @@ def create_app(hub: PipelineHub) -> FastAPI:
         body = await req.json()
         _verify_mutation_auth(hub, req, body)
         raw_gates = body.get("gates") or []
-        clean_gates = []
-        for g in raw_gates:
+        preset = preset_gates(j)
+        by_movement = has_movement_lines(preset)
+        clean_gates = _movement_lines(raw_gates, preset) if by_movement else []
+        for g in raw_gates if not by_movement else []:
             arm = str(g.get("arm", "")).upper().strip()
             line = g.get("line") or []
             if not arm or len(line) < 2:
@@ -568,7 +588,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
             raise HTTPException(status_code=400, detail="Place at least 2 Arm Gates (e.g. A, B, C, D, E) for O-D tracking, or clear all gates.")
 
         j["gates"] = clean_gates
-        if body.get("place_code"):
+        if body.get("place_code") and not by_movement:
             new_pcode = str(body["place_code"]).upper().strip()
             if new_pcode in PLACE_OD_SPECS:
                 j["place_code"] = new_pcode
@@ -578,7 +598,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
         saved = json.loads(gates_file.read_text(encoding="utf-8")) if gates_file.is_file() else {}
         saved[j["name"]] = {"place_code": j.get("place_code", "C5"), "gates": clean_gates}
         gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        LOG.ok("GATES", f"Video {no} ({j.get('place_code')}) saved {len(clean_gates)} Arm Gate(s): {[g['arm'] for g in clean_gates]}")
+        what = [f"{g['movement']} {g['end']}" if by_movement else g["arm"] for g in clean_gates]
+        LOG.ok("GATES", f"Video {no} ({j.get('place_code')}) saved {len(clean_gates)} {'line' if by_movement else 'Arm Gate'}(s): {what}")
 
         if st.state == "waiting" and st.cap is None and not body.get("auto_start"):
             st.render_initial_preview()
@@ -591,10 +612,14 @@ def create_app(hub: PipelineHub) -> FastAPI:
         j = find_job(no)
         st = find_stream(no)
         _verify_mutation_auth(hub, req)
-        j["gates"] = []
+        preset = preset_gates(j)
         gates_file = hub.settings.work_dir / "gates.json"
         saved = json.loads(gates_file.read_text(encoding="utf-8")) if gates_file.is_file() else {}
-        saved[j["name"]] = []
+        if has_movement_lines(preset):  # a junction video always counts its movements: back to the lines of its view
+            j["gates"] = preset
+            saved.pop(j["name"], None)
+        else:
+            j["gates"] = saved[j["name"]] = []
         gates_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
         if st.state == "waiting" and st.cap is None:
             st.render_initial_preview()

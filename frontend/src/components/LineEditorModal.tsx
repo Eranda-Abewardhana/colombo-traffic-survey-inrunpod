@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import MovementLinesEditor, { hasMovementLines } from "@/components/MovementLinesEditor";
 import {
   buildMediaUrl,
   clearGatesConfig,
@@ -199,6 +200,7 @@ export default function LineEditorModal({
     if (videoNo === null) return;
     let cancelled = false;
     setMsg(`Loading Video ${videoNo} boundaries...`);
+    setGatesInfo(null);
     Promise.all([
       fetchLineConfig(config.backendUrl, videoNo),
       fetchGatesConfig(config.backendUrl, videoNo).catch(() => null),
@@ -242,6 +244,18 @@ export default function LineEditorModal({
   }, [videoNo, config.backendUrl]);
 
   if (videoNo === null) return null;
+  if (gatesInfo && hasMovementLines(gatesInfo.default_gates)) {
+    return (
+      <MovementLinesEditor
+        videoNo={videoNo}
+        videoName={videoName}
+        info={gatesInfo}
+        config={config}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
 
   const cleanFrameUrl = buildMediaUrl(
     config.backendUrl,

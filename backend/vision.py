@@ -26,6 +26,7 @@ from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
     JUNCTION_SURVEYS,
+    MOVEMENT_LINE_COLORS,
     PLACE_BY_CODE,
     describe_arm_role,
     detect_camera_id,
@@ -384,6 +385,45 @@ def draw_gates(
         cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
 
 
+def draw_movement_lines(img: np.ndarray, lines: List[Tuple[str, np.ndarray, np.ndarray]]) -> None:
+    """The two lines of every movement in the colour of that movement: "M2 1/2" is driven over first, "M2 2/2" last."""
+    H, W = img.shape[:2]
+    z = max(H / 1080.0, 0.55)
+    black = (10, 10, 10)
+    fs, ft, pad, rad = 0.5 * z, max(1, round(1.5 * z)), max(3, round(4 * z)), max(4, round(5.0 * z))
+    chips = []
+    for name, *two in lines:
+        col = _hex_to_bgr(MOVEMENT_LINE_COLORS.get(name, ""))
+        middles = [P.mean(axis=0) for P in two]
+        for no, (P, mid) in enumerate(zip(two, middles), start=1):
+            pts = P.round().astype(np.int32)
+            cv2.polylines(img, [pts], False, black, max(4, round(5.4 * z)), cv2.LINE_AA)
+            cv2.polylines(img, [pts], False, col, max(2, round(3.2 * z)), cv2.LINE_AA)
+            for x, y in pts.tolist():
+                cv2.circle(img, (x, y), rad + 2, black, -1, cv2.LINE_AA)
+                cv2.circle(img, (x, y), rad, col, -1, cv2.LINE_AA)
+            way = (middles[1] - middles[0]) / max(float(np.hypot(*(middles[1] - middles[0]))), 1e-6)
+            a, b = (tuple(int(v) for v in (mid + way * H * k).round()) for k in (-0.018, 0.03))  # a short arrow along the traffic
+            cv2.arrowedLine(img, a, b, black, max(3, round(4.6 * z)), cv2.LINE_AA, tipLength=0.4)
+            cv2.arrowedLine(img, a, b, col, max(2, round(2.6 * z)), cv2.LINE_AA, tipLength=0.4)
+            text = f"{name} {no}/2"
+            (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
+            x, y = min(pts.tolist(), key=lambda p: p[1])  # at the upper end, beside the traffic
+            chips.append([text, col, int(np.clip(x - tw / 2, pad + 2, W - tw - pad - 2)), int(np.clip(y - rad - 2 * pad, th + pad + 2, H - pad - 2)), tw, th])
+    taken: List[Tuple[int, int, int, int]] = []
+    for text, col, x, y, tw, th in chips:
+        for k in (0, 1, -1, 2, -2, 3, -3, 4):  # a label never covers another one
+            at = (x - pad, y + k * (th + 3 * pad) - th - pad, x + tw + pad, y + k * (th + 3 * pad) + pad)
+            if at[1] >= 0 and at[3] < H and not any(at[0] < t[2] and t[0] < at[2] and at[1] < t[3] and t[1] < at[3] for t in taken):
+                break
+        else:
+            at = (x - pad, y - th - pad, x + tw + pad, y + pad)
+        taken.append(at)
+        cv2.rectangle(img, at[:2], at[2:], col, -1)
+        cv2.rectangle(img, at[:2], at[2:], black, 1)
+        cv2.putText(img, text, (at[0] + pad, at[3] - pad), cv2.FONT_HERSHEY_SIMPLEX, fs, _text_contrast_bgr(col), ft, cv2.LINE_AA)
+
+
 def draw_od_panel(
     img: np.ndarray,
     od_counts: Dict[str, Counter],
@@ -415,7 +455,9 @@ def draw_od_panel(
     cv2.putText(img, title, (x0 + int(12 * z), y0 + int(22 * z)), cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 214, 255), ft, cv2.LINE_AA)
     for idx, (name, count) in enumerate(turning, start=1):
         ry = y0 + int(22 * z) + idx * row_h
-        for text, x in ((name, x0 + int(14 * z)), (str(count), x1 - int(80 * z))):
+        col = _hex_to_bgr(MOVEMENT_LINE_COLORS.get(name, ""), fallback=(255, 255, 255))
+        cv2.circle(img, (x0 + int(18 * z), ry - int(5 * z)), max(4, round(4.5 * z)), col, -1, cv2.LINE_AA)
+        for text, x in ((name, x0 + int(32 * z)), (str(count), x1 - int(80 * z))):
             cv2.putText(img, text, (x, ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
     if junction:
         return

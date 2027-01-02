@@ -7,6 +7,7 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 - **Per-Video Direction Mode (`Inbound Only`, `Outbound Only`, or `Both`)** — Selectable per video when adding URLs, directly on each camera card, or inside the Yellow Line Editor.
 - **Automatic Yellow Counting Line Boundary + Drag-and-Drop Manual Positioning** — Every added video URL automatically analyzes road vehicle motion tracks to place the **Yellow Counting Line Boundary** across traffic flow, and lets you drag yellow anchor handles or redraw multi-point boundaries manually.
 - **Trip-Based Inbound / Outbound Counting (`backend/counting.py`)** — Follows each vehicle through the whole junction, re-joins paths broken by other vehicles or trees, ignores parked vehicles, and counts every vehicle that really drove through. Its O-D gates (or the yellow line) only decide the direction, so a vehicle that passes beside the end of a gate, or disappears just before it, is still counted.
+- **Junction Turning Movements by Two Lines (J1, J2, J5, J12)** — Each camera view counts only the movements that the survey PDF marks in its picture (`JUNCTION_SURVEYS` in `backend/survey_presets.py`). Every movement has two lines of one colour, and a vehicle is counted for it when that same vehicle drives over line 1 and then over line 2. **Movement lines** on a camera card opens the editor for them.
 - **Fast by Default** — Uses every 2nd frame (`FRAME_STRIDE=2`) at 960 px (`WORK_WIDTH=960`), detects in batches of 32 and runs at `Max` speed. Set `SMOOTH_LIVE=true` to start videos at `1×` playback instead. Counting runs 15 s of video behind detection, so live counts and picture appear a moment after a video starts.
 - **Zero-Delay Smooth Video Playback & Full Transport Controls** — Live binary WebSocket frame+count packets (`0ms` desync between video frame and count) and full HTTP `206 Partial Content` Range MP4 streaming with **Play, Pause, Stop, Seek, and Speed Up (`0.5×` to `4×` / `Max`)**.
 - **Persistent History Archive, Final Count Summary & Moment-by-Moment Replay** — Completed runs are archived to History with full annotated MP4 video, **Video Final Count Summary**, **Delete** support, and a **60fps Synchronized Replay Studio** that shows exact live counts at the exact playback millisecond alongside the final summary.
@@ -55,7 +56,7 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 
 | Branch | Pod | Places | Workflow |
 | :--- | :--- | :--- | :--- |
-| `junctions-corridors` | `select_indigo_cockroach` | Corridors S4 and S5, junctions J2, J5 and J12 | `runpod-s4-s5-pod.yml` |
+| `junctions-corridors` | `select_indigo_cockroach` | Corridors S4 and S5, junctions J1, J2, J5 and J12 | `runpod-s4-s5-pod.yml` |
 | `cordon` | `other_gold_trout` | Cordon point C3 | `runpod-cordon-pod.yml`, on that branch |
 | `main` | none | The code that both share | |
 

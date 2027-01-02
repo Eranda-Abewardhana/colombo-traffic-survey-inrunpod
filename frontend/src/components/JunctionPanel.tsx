@@ -53,7 +53,7 @@ export default function JunctionPanel({ config, videos, renderCards }: JunctionP
     <SurveySection
       id="junctions"
       title="Junctions"
-      note="Turning movements, combined from several cameras"
+      note="Turning movements: a vehicle is counted when it drives over both lines of a movement"
       icon={<Waypoints className="h-5 w-5" />}
     >
       {junctions.map((j) => (

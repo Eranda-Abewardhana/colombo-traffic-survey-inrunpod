@@ -1,10 +1,11 @@
-"""Junction sheets (J2, J5, J12): turning movements put together from several camera views, in the layout of the THRIVE "Junction"
-data entry workbooks.
+"""Junction sheets (J1, J2, J5, J12): turning movements put together from several camera views, in the layout of the THRIVE
+"Junction" data entry workbooks.
 
 One CSV per day type, e.g. J2_Junction_Weekend.csv: the tabs M1, M2, ... and "Junction total" of the workbook, one below
 the other. Each quarter of an hour of a movement comes from one camera view. When two views show the same movement the
 first one in the "sources" of JUNCTION_SURVEYS is used, and the other one only for quarters the first has not counted. They are
-never added up, as both film the same vehicles. A quarter that no view has counted stays empty.
+never added up, as both film the same vehicles. A quarter that no view has counted stays empty. A movement that the survey PDF
+marks in no camera view has an empty tab with that reason as its remark, and the total is made of the other movements.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ class Movement(NamedTuple):
     cells: Cells
     views: List[Optional[int]]       # per quarter of an hour: the camera view the counts come from
     by_view: Dict[int, Cells]        # what every view that shows this movement has counted
+    not_counted: str                 # why no camera view counts it, or empty
 
     @property
     def totals(self) -> List[int]:
@@ -70,11 +72,12 @@ def combine(code: str, survey: Dict[str, Any], by_view: Dict[int, Dict[str, Cell
     out = []
     for od, spec in PLACE_OD_SPECS[code]["od_movements"].items():
         m = spec["id"]
-        sources = [v for v in survey["sources"][m] if v in by_view]
+        sources = [v for v in survey["sources"].get(m, []) if v in by_view]
         views = [next((v for v in sources if by_view[v][m][k] is not None), None) for k in range(BINS)]
         cells = [by_view[v][m][k] if v is not None else None for k, v in enumerate(views)]
         origin, dest = od.split("->")
-        out.append(Movement(m, origin, dest, cells, views, {v: by_view[v][m] for v in sources}))
+        reason = "" if sources else survey["not_counted"]
+        out.append(Movement(m, origin, dest, cells, views, {v: by_view[v][m] for v in sources}, reason))
     return out
 
 
@@ -100,17 +103,19 @@ def sheet_csv(code: str, kind: str, day: str, movements: List[Movement], partly:
         w.writerow(["From", origin, "", "", "", "To", dest, "", "", ""])
         w.writerow([*heads, "Remarks"])
         remarks = [[f"Camera view {v}", partly.get((v, k), "")] if v else [] for k, v in enumerate(m.views)]
+        remarks[0].append(m.not_counted if day else "")
         _table(w, m.cells, [", ".join(filter(None, r)) for r in remarks])
         w.writerow([])
 
+    counted = [m for m in movements if not m.not_counted]
     w.writerow([f"{code} Junction Count total, all movements ({kind})", "", "", "", "", "", "Date", day, "", ""])
-    w.writerow(["Made of", " + ".join(m.id for m in movements), "", "", "", "", "", "", "", ""])
+    w.writerow(["Made of", " + ".join(m.id for m in counted), "", "", "", "", "", "", "", ""])
     w.writerow([*heads, "Check"])
     total: Cells = []
     check = []
     for k in range(BINS):
-        found = [c for m in movements if (c := m.cells[k]) is not None]
-        missing = len(movements) - len(found)
+        found = [c for m in counted if (c := m.cells[k]) is not None]
+        missing = len(counted) - len(found)
         total.append([sum(col) for col in zip(*found)] if found else None)
         check.append(f"{missing} movement(s) empty" if missing else "")
     _table(w, total, check)
@@ -159,7 +164,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str
         "weekday": Date.fromisoformat(day).strftime("%A") if day else "",
         "name": name,
         "bins": BINS,
-        "bins_counted": sum(all(m.cells[k] is not None for m in movements) for k in range(BINS)),
+        "bins_counted": sum(all(m.cells[k] is not None for m in movements if not m.not_counted) for k in range(BINS)),
         "movements": [
             {
                 "id": m.id,
@@ -173,6 +178,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str
                 "overlap": _overlap(m),
             }
             for m in movements
+            if not m.not_counted
         ],
         "views": [
             {
@@ -191,7 +197,8 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str
             }
             for v in views
         ],
-        "notes": [f"View {view}: {sentence[0].lower()}{sentence[1:]}" for view, _, _, sentence in missing],
+        "notes": [f"View {view}: {sentence[0].lower()}{sentence[1:]}" for view, _, _, sentence in missing]
+        + [f"{m.id} ({m.origin} to {m.dest}): {m.not_counted[0].lower()}{m.not_counted[1:]}." for m in movements if m.not_counted],
         "text": sheet_csv(code, kind, day, movements, {(view, k): text for view, k, text, _ in missing}),
     }
 
