@@ -946,6 +946,27 @@ def _ci_backend_auth_headers() -> Dict[str, str]:
     return hdrs
 
 
+CARD_FILE = re.compile(
+    r"(?:(?:counts|od_counts|events|preview)_video|frames/frame_v|checkpoints/ckpt_.*_v)(\d+)(?:_from\d+min\.\w+|\.jpg|_s\d+\.json)"
+)
+SUMMARY_FILES = ("counts_all_videos.csv", "counts_all_videos_flat.csv", "counts_per_video.csv", "survey_summary.csv", "final_report.json")
+
+
+def drop_files_of_removed_cards(backup_work_dir: Path, cards: List[int]) -> int:
+    """
+    New cards are numbered from 1 again when the workspace is empty. So the counts of a card that somebody removed
+    must not come back: they would show up as the counts of another video. History keeps its own copy of them.
+    """
+    dropped = 0
+    for p in [p for p in backup_work_dir.rglob("*") if p.is_file()]:
+        rel = p.relative_to(backup_work_dir).as_posix()
+        m = CARD_FILE.fullmatch(rel)
+        if (m and int(m[1]) not in cards) or (not cards and rel in SUMMARY_FILES):
+            p.unlink()
+            dropped += 1
+    return dropped
+
+
 def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
     """
     Snapshots all Detection History (metadata, 60fps events, O-D CSVs, MP4 replay videos),
@@ -1082,6 +1103,11 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
                     pass
     except Exception as exc:
         log("WARN", f"Metadata ZIP backup warning: {exc}")
+
+    if "videos" in post_status:  # without an answer from the Pod, every file is kept
+        dropped = drop_files_of_removed_cards(backup_work_dir, [int(v.get("no", 0)) for v in ws_videos])
+        if dropped:
+            log("BACKUP", f"Left out {dropped} file(s) of cards that are no longer in the workspace.")
 
     # 2. UI customization config fallback
     ui_dest = backup_work_dir / "ui_config.json"
