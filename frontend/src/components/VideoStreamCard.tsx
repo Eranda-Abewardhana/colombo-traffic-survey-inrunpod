@@ -594,9 +594,13 @@ export default function VideoStreamCard({
   const isJunction = /^J\d+$/.test(video.place_code || "");
   const isCordon = video.section === "cordon";
   const hasDaySheet = isJunction || isCordon || /^S\d+$/.test(video.place_code || "");
-  const movements = Object.entries(movementCounts).sort((a, b) =>
-    a[0].localeCompare(b[0])
-  );
+  // the movements that this camera view counts, each with the colour of its two lines in the picture
+  const lineColors = Object.fromEntries((video.gates || []).flatMap((g) => (g.movement ? [[g.movement, g.color]] : [])));
+  const lineMovements = Object.keys(lineColors).sort();
+  const movements = Object.entries({
+    ...Object.fromEntries(lineMovements.map((id) => [id, 0])),
+    ...movementCounts,
+  }).sort((a, b) => a[0].localeCompare(b[0]));
 
   const fallbackImgUrl = buildMediaUrl(
     config.backendUrl,
@@ -640,12 +644,16 @@ export default function VideoStreamCard({
           </div>
           <div className="mt-0.5 text-[11px]" style={{ color: "var(--ui-muted)" }}>
             {video.total_min} min · {video.width}×{video.height} @ {video.fps} fps ·{" "}
-            {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
+            {lineMovements.length > 0 ? (
+              <>
+                Counting lines:{" "}
+                <b style={{ color: "var(--ui-accent)" }}>two per movement ({lineMovements.join(", ")})</b>
+              </>
+            ) : (syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
               <>
                 Boundaries:{" "}
                 <b style={{ color: "var(--ui-accent)" }}>
-                  {syncMeta?.gates_count ?? video.gates?.length} Arm O–D Gates
-                  {isJunction ? "" : " (Inbound · Outbound · Internal · External)"}
+                  {syncMeta?.gates_count ?? video.gates?.length} Arm O–D Gates (Inbound · Outbound · Internal · External)
                 </b>
               </>
             ) : (
@@ -1012,7 +1020,7 @@ export default function VideoStreamCard({
                 color: "var(--ui-accent)",
               }}
             >
-              <Edit3 className="h-3.5 w-3.5" /> Line / Gates (O–D)
+              <Edit3 className="h-3.5 w-3.5" /> {lineMovements.length > 0 ? "Movement lines" : "Line / Gates (O–D)"}
             </button>
 
             {video.last_history_id && (
@@ -1130,9 +1138,9 @@ export default function VideoStreamCard({
                       <span
                         key={id}
                         className="rounded-lg border-2 px-3 py-1 text-sm font-black"
-                        style={{ backgroundColor: "var(--ui-surface-alt)", borderColor: "var(--ui-accent)" }}
+                        style={{ backgroundColor: "var(--ui-surface-alt)", borderColor: lineColors[id] || "var(--ui-accent)" }}
                       >
-                        <span style={{ color: "var(--ui-accent)" }}>{id}</span>{" "}
+                        <span style={{ color: lineColors[id] || "var(--ui-accent)" }}>{id}</span>{" "}
                         <span className="font-mono tabular-nums">{count}</span>
                       </span>
                     ))}

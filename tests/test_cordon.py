@@ -135,7 +135,7 @@ def test_the_line_counts_who_drives_in_and_nobody_else():
 
 
 def test_junctions_and_cordon_points_are_listed_apart():
-    assert [j["place_code"] for j in build_junctions([])] == ["J2", "J5", "J12"]
+    assert [j["place_code"] for j in build_junctions([])] == ["J1", "J2", "J5", "J12"]
     assert [j["place_code"] for j in build_junctions([], "cordon")] == ["C3"]
     assert (place_kind("J2"), place_kind("c3"), place_kind("C5"), place_kind("")) == ("junction", "cordon", "", "")
 
@@ -152,6 +152,16 @@ def test_only_the_videos_of_c16_with_one_inbound_line():
         line = detect_default_line_for_camera(v["name"])
         assert line["line"] == v["line"] == VIEW["line"] and line["count_mode"] == "inbound" and not line.get("lines")
         assert counted_movements("C3", v["name"]) is None
+
+
+def test_the_pod_of_the_cordon_points_counts_j1_and_j12_too():
+    videos = DATASET_SHARDS["c3_j1_j12"]
+    assert videos[:12] == C3_VIDEOS and {v["place_code"] for v in videos[12:]} == {"J1", "J12"} and len(videos) == 12 + 48
+    payload = get_presets_payload("c3_j1_j12")
+    assert {p["place_code"] for p in payload["places"]} == {f["place_code"] for f in payload["folders"]} == {"C3", "J1", "J12"}
+    other_pod = DATASET_SHARDS["s4_s5_j2_j5"]
+    assert not {v["name"] for v in videos} & {v["name"] for v in other_pod}
+    assert {v["name"] for v in videos + other_pod} == {v["name"] for v in C3_VIDEOS + DATASET_SHARDS["s4_s5_j1_j2_j5_j12"]}
 
 
 def test_other_cameras_and_days_are_not_c3_videos():
@@ -172,4 +182,4 @@ def test_cordon_sheets_on_the_server():
     assert got.status_code == 200 and "C3 Cordon Count, inbound total (Weekend)" in got.text
     assert client.get("/api/sheets/c3/weekend.csv").text == got.text
     assert client.get("/api/cordons/C3_Cordon_Sunday.csv").status_code == 404
-    assert [j["place_code"] for j in client.get("/api/junctions").json()["junctions"]] == ["J2", "J5", "J12"]
+    assert [j["place_code"] for j in client.get("/api/junctions").json()["junctions"]] == ["J1", "J2", "J5", "J12"]

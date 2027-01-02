@@ -331,6 +331,9 @@ export interface ArmGate {
   arm: string;
   line: [number, number][];
   label: string;
+  movement?: string; // junctions: this is one of the two lines of a movement, for example "M2"
+  end?: "entry" | "exit"; // line 1 or line 2 of that movement
+  color?: string;
 }
 
 export interface OdMovementSpec {

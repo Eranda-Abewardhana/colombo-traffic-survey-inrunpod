@@ -26,7 +26,7 @@ CUVID = {
     "mjpeg": "mjpeg_cuvid",
 }
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
-# The recordings of all videos stay on the disk of the pod: at most 180 MB for an hour, so 167 hours need 30 GB
+# The recordings of all videos stay on the disk of the pod: at most 180 MB for an hour, so 179 hours need 32 GB
 RECORDING_RATE = ["-maxrate", "400k", "-bufsize", "1600k"]
 CPU_ENCODER = ["-c:v", "libx264", "-preset", "medium", "-crf", "28", "-threads", "2"]
 SEGMENT_SEC = 3

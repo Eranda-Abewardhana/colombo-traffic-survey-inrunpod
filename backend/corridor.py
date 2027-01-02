@@ -38,6 +38,28 @@ def started_late(start_s: int, span_s: int, length_s: float, hours: Collection[i
     return length_s < span_s - 30 and start_s + span_s in hours and start_s == min(hours)
 
 
+def lead_seconds(length_s: float, span_s: float, late: bool = False) -> float:
+    """The recorder closes a file on the hour and opens it a few seconds early, as the clock in the picture shows.
+    Those first seconds are also the last ones of the file before."""
+    early = length_s - span_s
+    return early if late or -15 <= early <= 30 else 0.0
+
+
+def interval_of(t_s: float, job: Dict[str, Any], late: bool = False, step_s: int = STEP_S) -> int:
+    """The interval of the day in which second `t_s` of a video falls. Intervals begin where those of the data entry sheets do
+    (07:30, 07:45, ...), also when the recording was started at 07:38. The few seconds that a file has before or after its
+    hour belong to its first or last interval. Without a clock time, intervals begin with the video."""
+    start = re.match(r"(\d+):(\d\d)(?::(\d\d))?", str(job.get("start_time") or ""))
+    if not start:
+        return int(t_s // step_s)
+    begin, span_s = int(start[1]) * 3600 + int(start[2]) * 60 + int(start[3] or 0), int(job.get("named_minutes") or 0) * 60
+    at = begin + t_s
+    if span_s:
+        at -= lead_seconds(float(job.get("minutes") or 60.0) * 60, span_s, late)
+        at = min(max(at, begin), begin + span_s - 1)
+    return int(at // step_s)
+
+
 class Run(NamedTuple):
     """The counts of one video file."""
 
@@ -57,10 +79,7 @@ class Run(NamedTuple):
 
     @property
     def lead_s(self) -> float:
-        """The recorder closes a file on the hour and opens it a few seconds early, as the clock in the picture shows.
-        Those first seconds are also the last ones of the file before."""
-        early = self.length_s - self.span_s
-        return early if self.late or -15 <= early <= 30 else 0.0
+        return lead_seconds(self.length_s, self.span_s, self.late)
 
     def clock_s(self, t: float) -> float:
         return self.start_s + t - self.lead_s

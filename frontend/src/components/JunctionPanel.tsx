@@ -16,7 +16,7 @@ const COLUMNS: [string, string][] = [
 ];
 
 const SECTIONS = {
-  junction: { title: "Junctions", note: "Turning movements, combined from several cameras", Icon: Waypoints },
+  junction: { title: "Junctions", note: "Turning movements: a vehicle is counted when it drives over both lines of a movement", Icon: Waypoints },
   cordon: {
     title: "Cordon",
     note: "Traffic that enters the study area",

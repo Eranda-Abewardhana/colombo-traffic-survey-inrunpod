@@ -11,7 +11,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -22,13 +22,16 @@ import torch.nn.functional as F
 from ultralytics import YOLO
 
 from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
+from .corridor import hhmm, interval_of
 from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
+    MOVEMENT_LINE_COLORS,
     PLACE_BY_CODE,
     describe_arm_role,
     detect_camera_id,
     detect_place_from_name,
+    junction_movements,
     place_kind,
     resolve_footage_stem,
 )
@@ -384,6 +387,45 @@ def draw_gates(
         cv2.putText(img, tag, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, fs, col, ft, cv2.LINE_AA)
 
 
+def draw_movement_lines(img: np.ndarray, lines: List[Tuple[str, np.ndarray, np.ndarray]]) -> None:
+    """The two lines of every movement in the colour of that movement: "M2 1/2" is driven over first, "M2 2/2" last."""
+    H, W = img.shape[:2]
+    z = max(H / 1080.0, 0.55)
+    black = (10, 10, 10)
+    fs, ft, pad, rad = 0.5 * z, max(1, round(1.5 * z)), max(3, round(4 * z)), max(4, round(5.0 * z))
+    chips = []
+    for name, *two in lines:
+        col = _hex_to_bgr(MOVEMENT_LINE_COLORS.get(name, ""))
+        middles = [P.mean(axis=0) for P in two]
+        for no, (P, mid) in enumerate(zip(two, middles), start=1):
+            pts = P.round().astype(np.int32)
+            cv2.polylines(img, [pts], False, black, max(4, round(5.4 * z)), cv2.LINE_AA)
+            cv2.polylines(img, [pts], False, col, max(2, round(3.2 * z)), cv2.LINE_AA)
+            for x, y in pts.tolist():
+                cv2.circle(img, (x, y), rad + 2, black, -1, cv2.LINE_AA)
+                cv2.circle(img, (x, y), rad, col, -1, cv2.LINE_AA)
+            way = (middles[1] - middles[0]) / max(float(np.hypot(*(middles[1] - middles[0]))), 1e-6)
+            a, b = (tuple(int(v) for v in (mid + way * H * k).round()) for k in (-0.018, 0.03))  # a short arrow along the traffic
+            cv2.arrowedLine(img, a, b, black, max(3, round(4.6 * z)), cv2.LINE_AA, tipLength=0.4)
+            cv2.arrowedLine(img, a, b, col, max(2, round(2.6 * z)), cv2.LINE_AA, tipLength=0.4)
+            text = f"{name} {no}/2"
+            (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, fs, ft)
+            x, y = min(pts.tolist(), key=lambda p: p[1])  # at the upper end, beside the traffic
+            chips.append([text, col, int(np.clip(x - tw / 2, pad + 2, W - tw - pad - 2)), int(np.clip(y - rad - 2 * pad, th + pad + 2, H - pad - 2)), tw, th])
+    taken: List[Tuple[int, int, int, int]] = []
+    for text, col, x, y, tw, th in chips:
+        for k in (0, 1, -1, 2, -2, 3, -3, 4):  # a label never covers another one
+            at = (x - pad, y + k * (th + 3 * pad) - th - pad, x + tw + pad, y + k * (th + 3 * pad) + pad)
+            if at[1] >= 0 and at[3] < H and not any(at[0] < t[2] and t[0] < at[2] and at[1] < t[3] and t[1] < at[3] for t in taken):
+                break
+        else:
+            at = (x - pad, y - th - pad, x + tw + pad, y + pad)
+        taken.append(at)
+        cv2.rectangle(img, at[:2], at[2:], col, -1)
+        cv2.rectangle(img, at[:2], at[2:], black, 1)
+        cv2.putText(img, text, (at[0] + pad, at[3] - pad), cv2.FONT_HERSHEY_SIMPLEX, fs, _text_contrast_bgr(col), ft, cv2.LINE_AA)
+
+
 def draw_od_panel(
     img: np.ndarray,
     od_counts: Dict[str, Counter],
@@ -415,7 +457,9 @@ def draw_od_panel(
     cv2.putText(img, title, (x0 + int(12 * z), y0 + int(22 * z)), cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 214, 255), ft, cv2.LINE_AA)
     for idx, (name, count) in enumerate(turning, start=1):
         ry = y0 + int(22 * z) + idx * row_h
-        for text, x in ((name, x0 + int(14 * z)), (str(count), x1 - int(80 * z))):
+        col = _hex_to_bgr(MOVEMENT_LINE_COLORS.get(name, ""), fallback=(255, 255, 255))
+        cv2.circle(img, (x0 + int(18 * z), ry - int(5 * z)), max(4, round(4.5 * z)), col, -1, cv2.LINE_AA)
+        for text, x in ((name, x0 + int(32 * z)), (str(count), x1 - int(80 * z))):
             cv2.putText(img, text, (x, ry), cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), ft, cv2.LINE_AA)
     if junction:
         return
@@ -1111,22 +1155,35 @@ def _identity_from_table_or_cfg(table: pd.DataFrame, cfg: Optional[Dict[str, Any
 
 
 def interval_table(
-    rows: List[Dict[str, Any]], cfg: Dict[str, Any], start_s: float, end_s: float, settings: Settings
+    rows: List[Dict[str, Any]],
+    cfg: Dict[str, Any],
+    start_s: float,
+    end_s: float,
+    settings: Settings,
+    od_rows: Iterable[Dict[str, Any]] = (),
 ) -> pd.DataFrame:
+    """Vehicles per interval and direction, in the intervals of the data entry sheets (07:30 to 07:45). The directions of a
+    junction video are its movements (M2, M7): `od_rows` tells which one each vehicle made."""
     step = settings.interval_min * 60
     _, _, _, dir_label, _ = settings.direction_Info()
     cam_id, p_code, p_name, _, vid_file = resolve_video_identity(cfg)
-    k0 = int(start_s // step)
-    k1 = max(k0, int(max(start_s, end_s - 1) // step))
+    late = bool(cfg.get("started_late"))
+    k0 = interval_of(start_s, cfg, late, step)
+    k1 = max(k0, interval_of(max(start_s, end_s - 1), cfg, late, step))
+    count_mode = str(cfg.get("count_mode", "both")).lower()
+    has_gates = bool(cfg.get("gates"))
+    movements = junction_movements(p_code, str(cfg.get("name") or vid_file)) if has_gates else []
+    made = {(round(float(r["time_s"]), 2), int(r["track_id"])): r["movement_id"] for r in od_rows} if movements else {}
     counts: Counter = Counter()
     co2: Counter = Counter()
     for r in rows:
-        k = min(int(r["time_s"] // step), k1)
-        counts[(k, r["direction"], r["category"])] += 1
-        co2[(k, r["direction"])] += r["co2_kg"]
-    count_mode = str(cfg.get("count_mode", "both")).lower()
-    has_gates = bool(cfg.get("gates"))
-    if has_gates:
+        k = min(interval_of(r["time_s"], cfg, late, step), k1)
+        d = made.get((round(float(r["time_s"]), 2), int(r["track_id"])), r["direction"]) if movements else r["direction"]
+        counts[(k, d, r["category"])] += 1
+        co2[(k, d)] += r["co2_kg"]
+    if movements:  # and whatever else was counted, so that the table always adds up to the total of the video
+        included_dirs = movements + sorted({d for _, d, _ in counts} - set(movements))
+    elif has_gates:
         included_dirs = [dir_label["in"], dir_label["out"], "INTERNAL", "EXTERNAL"]
     elif count_mode == "inbound":
         included_dirs = [dir_label["in"]]
@@ -1137,8 +1194,11 @@ def interval_table(
 
     table = []
     for k in range(k0, k1 + 1):
-        a = max(k * step, start_s)
-        b = max(a, end_s) if k == k1 else (k + 1) * step
+        if cfg.get("start_time"):
+            begins, ends = hhmm(k * step), hhmm((k + 1) * step)
+        else:
+            a = max(k * step, start_s)
+            begins, ends = clock(a), clock(max(a, end_s) if k == k1 else (k + 1) * step)
         for d in included_dirs:
             row: Dict[str, Any] = {
                 "camera_id": cam_id,
@@ -1146,8 +1206,8 @@ def interval_table(
                 "place_name": p_name,
                 "file": vid_file,
                 "date": cfg.get("date", ""),
-                "from": clock(a, cfg.get("start_time")),
-                "to": clock(b, cfg.get("start_time")),
+                "from": begins,
+                "to": ends,
                 "direction": d,
                 **{c: counts[(k, d, c)] for c in COLUMNS},
             }
@@ -1158,16 +1218,33 @@ def interval_table(
     return pd.DataFrame(table)
 
 
+def _direction_columns(table: pd.DataFrame, settings: Settings) -> List[Tuple[str, str]]:
+    """(direction in the table, heading of its column): the movements of a junction video, for others the four directions."""
+    to_in, to_out, heads, _, _ = settings.direction_Info()
+    usual = {to_in: heads[0], to_out: heads[1], "INTERNAL": "Internal", "EXTERNAL": "External"}
+    found = list(dict.fromkeys(table["direction"]))
+    return list(usual.items()) if set(found) <= set(usual) else [(d, usual.get(d, d)) for d in found]
+
+
 def _fmt_cell_val(c: str, val: Any) -> Any:
     if c == "CO2_kg":
         return round(float(val or 0.0), 2)
     return int(round(float(val or 0)))
 
 
+def _count_rows(by_dir: pd.DataFrame, columns: List[Tuple[str, str]], row_keys: List[str], settings: Settings) -> List[List[Any]]:
+    """One row per vehicle category: label, count of every direction, total."""
+    rows = []
+    for c in row_keys:
+        vals = [_fmt_cell_val(c, by_dir.at[d, c] if d in by_dir.index else 0) for d, _ in columns]
+        rows.append([settings.display_label.get(c, c), *vals, _fmt_cell_val(c, sum(vals))])
+    return rows
+
+
 def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]] = None) -> str:
     if table.empty:
         return ""
-    to_in, to_out, txt_heads, _, _ = settings.direction_Info()
+    columns = _direction_columns(table, settings)
     cam_id, _, _, place_disp, footage_stem = _identity_from_table_or_cfg(table, cfg)
     meta_parts = []
     if footage_stem:
@@ -1184,20 +1261,10 @@ def as_text(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any
 
     row_keys = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 and "CO2_kg" in table.columns else [])
     for (date, start, end), g in table.groupby(["date", "from", "to"], sort=False):
-        g = g.set_index("direction")
-        lines = [
-            f"{date} {start} to {end}".strip() + meta_suffix,
-            f"{'':<13}{txt_heads[0]:>13}{txt_heads[1]:>13}{'Internal':>12}{'External':>12}{'Total':>9}",
-        ]
-        for c in row_keys:
-            v_in = _fmt_cell_val(c, g.at[to_in, c] if to_in in g.index else 0)
-            v_out = _fmt_cell_val(c, g.at[to_out, c] if to_out in g.index else 0)
-            v_int = _fmt_cell_val(c, g.at["INTERNAL", c] if "INTERNAL" in g.index else 0)
-            v_ext = _fmt_cell_val(c, g.at["EXTERNAL", c] if "EXTERNAL" in g.index else 0)
-            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
-            lines.append(
-                f"{settings.display_label.get(c, c):<13}{v_in:>13}{v_out:>13}{v_int:>12}{v_ext:>12}{tot:>9}"
-            )
+        lines = [f"{date} {start} to {end}".strip() + meta_suffix]
+        heads = ["", *(head for _, head in columns), "Total"]
+        for label, *vals, tot in [heads, *_count_rows(g.set_index("direction"), columns, row_keys, settings)]:
+            lines.append(f"{label:<13}" + "".join(f"{v:>{13 if n < 2 else 12}}" for n, v in enumerate(vals)) + f"{tot:>9}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
@@ -1206,12 +1273,11 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
     """
     Formats 15-minute counts as clean Excel-ready interval matrix blocks matching the survey layout:
       - Footage Name (e.g. C2_Lens2_2026-12-17_14-00_to_15-00), Camera ID & Place Name header
-      - Columns: [, INBOUND, OUTBOUND, Internal, External, Total]
+      - Columns: [, INBOUND, OUTBOUND, Internal, External, Total], for a junction its movements: [, M2, M7, Total]
       - Rows: Van, Car, Bus, Motorbike, Freight, Three wheel, Total
     """
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
-    to_in, to_out, txt_heads, _, _ = settings.direction_Info()
     cam_id, _, _, place_disp, footage_stem = _identity_from_table_or_cfg(table, cfg)
 
     writer.writerow(
@@ -1230,10 +1296,10 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
         return buf.getvalue()
 
     row_keys = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 and "CO2_kg" in table.columns else [])
+    columns = _direction_columns(table, settings)
     grouped = list(table.groupby(["date", "from", "to"], sort=False))
 
     for idx, ((date, start, end), g) in enumerate(grouped):
-        g_idx = g.set_index("direction")
         span_str = f"{date} {start} to {end}".strip()
         writer.writerow(
             [
@@ -1245,14 +1311,8 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
                 "",
             ]
         )
-        writer.writerow(["", txt_heads[0], txt_heads[1], "Internal", "External", "Total"])
-        for c in row_keys:
-            v_in = _fmt_cell_val(c, g_idx.at[to_in, c] if to_in in g_idx.index else 0)
-            v_out = _fmt_cell_val(c, g_idx.at[to_out, c] if to_out in g_idx.index else 0)
-            v_int = _fmt_cell_val(c, g_idx.at["INTERNAL", c] if "INTERNAL" in g_idx.index else 0)
-            v_ext = _fmt_cell_val(c, g_idx.at["EXTERNAL", c] if "EXTERNAL" in g_idx.index else 0)
-            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
-            writer.writerow([settings.display_label.get(c, c), v_in, v_out, v_int, v_ext, tot])
+        writer.writerow(["", *(head for _, head in columns), "Total"])
+        writer.writerows(_count_rows(g.set_index("direction"), columns, row_keys, settings))
         if idx < len(grouped) - 1:
             writer.writerow([])
 
@@ -1272,14 +1332,8 @@ def as_csv(table: pd.DataFrame, settings: Settings, cfg: Optional[Dict[str, Any]
                 "",
             ]
         )
-        writer.writerow(["", txt_heads[0], txt_heads[1], "Internal", "External", "Total"])
-        for c in row_keys:
-            v_in = _fmt_cell_val(c, by_dir.at[to_in, c] if to_in in by_dir.index else 0)
-            v_out = _fmt_cell_val(c, by_dir.at[to_out, c] if to_out in by_dir.index else 0)
-            v_int = _fmt_cell_val(c, by_dir.at["INTERNAL", c] if "INTERNAL" in by_dir.index else 0)
-            v_ext = _fmt_cell_val(c, by_dir.at["EXTERNAL", c] if "EXTERNAL" in by_dir.index else 0)
-            tot = _fmt_cell_val(c, v_in + v_out + v_int + v_ext)
-            writer.writerow([settings.display_label.get(c, c), v_in, v_out, v_int, v_ext, tot])
+        writer.writerow(["", *(head for _, head in columns), "Total"])
+        writer.writerows(_count_rows(by_dir, columns, row_keys, settings))
 
     return buf.getvalue()
 

@@ -67,9 +67,15 @@ const VIDEO_GROUPS: GroupDef[] = [
     match: (v) => isS4S5(v) && v.camera_id === "C25",
   },
   {
+    id: "J1",
+    label: "J1 Junction · 2 cameras",
+    sublabel: "York Street / Chatham Street · Dec 15 · movements M1, M2, M3, M5",
+    match: (v) => v.dataset === "j1",
+  },
+  {
     id: "J2",
-    label: "J2 Junction · 4 cameras",
-    sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M9",
+    label: "J2 Junction · 3 cameras",
+    sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M8",
     match: (v) => v.dataset === "j2",
   },
   {
@@ -196,7 +202,7 @@ const VIDEO_GROUPS: GroupDef[] = [
 
 /** The first corridor, junction or cordon point of a pod that has such folders. */
 const firstFolderPlace = (presets: PresetsPayload | null) =>
-  presets?.active_dataset === "c3" ? "C3" : presets?.places.find((p) => /^[SJ]\d+$/.test(p.place_code))?.place_code;
+  presets?.active_dataset?.startsWith("c3") ? "C3" : presets?.places.find((p) => /^[SJ]\d+$/.test(p.place_code))?.place_code;
 
 function ModeBadge({ mode }: { mode: CountMode }) {
   const isBoth = mode === "both";
@@ -231,13 +237,15 @@ export default function SurveyPresetsPanel({
   const defaultTabForDataset = (ds?: string) =>
     ds?.startsWith("s4_s5")
       ? "S4_S5_ALL"
+      : ds && /^j1(_|$)/.test(ds)
+      ? "J1"
       : ds?.startsWith("j2")
       ? "J2"
       : ds?.startsWith("j5")
       ? "J5_1215"
       : ds === "j12"
       ? "J12"
-      : ds === "c3"
+      : ds?.startsWith("c3")
       ? "C3"
       : ds === "s5"
       ? "S5_C20"
@@ -411,11 +419,18 @@ export default function SurveyPresetsPanel({
                 : `Colombo Survey Presets — All ${presets.videos.length} Videos (C5–C11 / S6)`}
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              {presets.active_dataset === "c3" ? (
+              {presets.active_dataset?.startsWith("c3") ? (
                 <>
-                  Google Drive folder of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
+                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
                   <b style={{ color: "var(--ui-accent)" }}>C16_Lens1</b>. One line across Bastian Mawatha counts the{" "}
                   <b style={{ color: "var(--ui-text)" }}>inbound</b> traffic.
+                  {presets.active_dataset !== "c3" && (
+                    <>
+                      {" "}
+                      <b style={{ color: "var(--ui-accent)" }}>J1 &amp; J12</b> are junctions: every camera view counts the turning
+                      movements that the survey marks in it, with two lines per movement.
+                    </>
+                  )}
                 </>
               ) : isFolderDataset ? (
                 <>
@@ -423,8 +438,8 @@ export default function SurveyPresetsPanel({
                   <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> have one{" "}
                   <b style={{ color: "var(--ui-text)" }}>inbound</b> and one{" "}
                   <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>J2, J5 &amp; J12</b> are junctions: arm gates in every camera view count
-                  the turning movements.
+                  <b style={{ color: "var(--ui-accent)" }}>J1, J2, J5 &amp; J12</b> are junctions: every camera view counts the
+                  turning movements that the survey marks in it, with two lines per movement.
                 </>
               ) : (
                 <>
@@ -798,6 +813,7 @@ export default function SurveyPresetsPanel({
                 const checked = selectedIds.includes(v.id);
                 const hasPresetGates = Boolean(v.gates && v.gates.length >= 2);
                 const hasPresetLine = Boolean(v.line && v.line.length >= 2);
+                const movements = [...new Set((v.gates || []).flatMap((g) => g.movement || []))]; // two lines each
                 return (
                   <div
                     key={v.id}
@@ -833,7 +849,7 @@ export default function SurveyPresetsPanel({
                             {v.place_code} · {v.camera_id}
                             {v.date ? ` · ${v.date.slice(5)}` : ""}
                           </span>
-                          {hasPresetGates ? (
+                          {movements.length > 0 ? null : hasPresetGates ? (
                             <span className="rounded bg-[#FFD600] px-1.5 py-0.5 font-mono text-[9px] font-black uppercase text-black">
                               4-WAY O–D (IN · OUT · INT · EXT)
                             </span>
@@ -844,7 +860,9 @@ export default function SurveyPresetsPanel({
                             className="font-mono"
                             style={{ color: hasPresetGates || hasPresetLine ? "#FFD600" : "var(--ui-muted)" }}
                           >
-                            {hasPresetGates
+                            {movements.length > 0
+                              ? `${movements.join(", ")} · two lines each`
+                              : hasPresetGates
                               ? `${v.gates!.length} Arm Gates ${v.gates![0].arm}–${v.gates![v.gates!.length - 1].arm} Preset`
                               : hasPresetLine
                               ? "Yellow Line Preset"

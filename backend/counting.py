@@ -8,6 +8,9 @@ Same method as the "Vehicle Count without Counting Lines" notebook, running as a
 The gates / yellow line no longer decide WHETHER a vehicle counts, only WHICH direction it gets. A vehicle that
 passes beside the end of a gate, first appears inside the junction, or disappears just before its exit gate is
 matched to the road it is coming from / heading to instead of being dropped.
+
+The camera views of a junction (J1, J2, ...) count differently: every movement has two lines of its own, and only a vehicle that
+drives over both of them, the first one first, is counted (MovementLinesRule).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from .config import COLUMNS
 
 BIKE = COLUMNS.index("Motorbike")
 COUNTING_VERSION = 4  # stored with every run: counts of different versions are never mixed inside one video
+MOVEMENT_LINES_VERSION = 5  # the same for the videos of a junction, which are counted by two lines per movement
 
 MOVE_MIN = 0.7        # A vehicle counts after moving 0.7 x its own size
 MIN_FRAMES = 5        # ...seen in at least this many frames while moving
@@ -35,6 +39,9 @@ LOOKAHEAD_S = 15.0    # Counting runs this far behind detection, so it can tell 
 SETTLE_S = 0.6        # Age at which a new track has a known speed and may continue an older one
 TRIM_STEPS = 600      # Standing and already counted vehicles do not keep a longer history than this
 HALVES_S = 10.0       # A path lost inside the junction waits this long for its other half before it is counted alone
+PARTS_S = 60.0        # A path that met only the first line of a movement is kept this long for its other half
+REACH = 1.5           # A vehicle first seen, or lost, this many of its own lengths from a line of its movement drove over it
+HIDDEN_S = 2.0        # Hidden between the lines for longer than this, it was waiting: it turns up again where it was lost
 
 Point = Tuple[float, float]
 Detections = Tuple[np.ndarray, np.ndarray, np.ndarray]  # boxes (n,4), confidence (n), class index in COLUMNS (n)
@@ -118,6 +125,8 @@ class Track:
         self.exit: Optional[Tuple[str, int, bool]] = None   # (arm or direction, step, inferred), not yet confirmed as a trip
         self.beside: Optional[int] = None  # step at which it drove out beside the end of a gate
         self.deepest = 0.0                # furthest distance from the entry gate (U-turns)
+        self.over: Dict[str, int] = {}    # movement -> step at which it drove over the first line of that movement
+        self.only_second: Dict[str, int] = {}  # movement -> step at which it met the second line without the first
         self.inside = False
         self.trip: Optional[Trip] = None
         self.duplicate = False
@@ -132,6 +141,12 @@ class Track:
 
     def category(self) -> str:
         return COLUMNS[int(self.votes.argmax())]
+
+
+def _alike(a: Track, b: Track) -> bool:
+    """Both tracks show the same kind of vehicle. Cars and vans are easily mixed up while they are partly hidden."""
+    cars = ("Car", "Van")
+    return a.category() == b.category() or (a.category() in cars and b.category() in cars)
 
 
 # ==================== Which road did it come from, where did it go ====================
@@ -425,6 +440,17 @@ class LineRule:
         return Trip(t, "in" if hit[1] else "out", t.f[-1], inferred=True) if hit else None
 
 
+def _past_the_edge(points: np.ndarray, width: int, height: int) -> np.ndarray:
+    """A line that ends at the picture edge goes on outside the picture: vehicles cut by the edge still cross it."""
+    points = np.array(points, float)
+    for end, inner in ((0, 1), (-1, -2)):
+        x, y = points[end]
+        if min(x, width - x) < 0.01 * width or min(y, height - y) < 0.01 * height:
+            out = points[end] - points[inner]
+            points[end] += out / np.hypot(*out) * 0.25 * max(width, height)
+    return points
+
+
 class TwoLineRule:
     """Two carriageways, each with its own line: an inbound line and an outbound line.
 
@@ -440,13 +466,7 @@ class TwoLineRule:
         self.lines: List[Tuple[str, Boundary]] = []
         for way, points, normals in lines:
             ahead = points.mean(axis=0) + normals.mean(axis=0) * self.scale
-            points = np.array(points, float)
-            for end, inner in ((0, 1), (-1, -2)):  # a line that ends at the picture edge goes on outside the picture
-                x, y = points[end]
-                if min(x, width - x) < 0.01 * width or min(y, height - y) < 0.01 * height:
-                    out = points[end] - points[inner]
-                    points[end] += out / np.hypot(*out) * 0.25 * self.scale
-            self.lines.append((way, Boundary(way, points, (float(ahead[0]), float(ahead[1])))))
+            self.lines.append((way, Boundary(way, _past_the_edge(points, width, height), (float(ahead[0]), float(ahead[1])))))
 
     def start(self, t: Track, p: Point) -> None:
         pass
@@ -491,6 +511,107 @@ class TwoLineRule:
         return None
 
 
+class MovementLines(NamedTuple):
+    """One turning movement of a junction view, with the two lines its vehicles drive over."""
+
+    movement: Dict[str, str]         # as in the survey table: id, type, ...
+    origin: str
+    dest: str
+    first: np.ndarray
+    second: np.ndarray
+
+
+def movement_lines(gates: Sequence[Dict[str, Any]], od_movements: Dict[str, Dict[str, str]], width: int, height: int) -> List[MovementLines]:
+    """The two lines of every movement that a camera view of a junction counts. Empty for a video with gates across the roads."""
+    lines = {(g["movement"], g.get("end")): np.array(g["line"], float) * (width, height) for g in gates if g.get("movement")}
+    return [
+        MovementLines(m, *od.split("->"), lines[m["id"], "entry"], lines[m["id"], "exit"])
+        for od, m in od_movements.items()
+        if (m["id"], "entry") in lines and (m["id"], "exit") in lines
+    ]
+
+
+class MovementLinesRule:
+    """Turning movements by two lines each: a vehicle that drives over line 1 and later over line 2 of a movement takes it.
+
+    One that meets only one of the two lines is not counted, nor one that meets line 1 of one movement and line 2 of another.
+    So the lines need not lie at the ends of the roads, only across the way of that movement where its vehicles are seen well.
+    """
+
+    def __init__(self, lines: Sequence[MovementLines], width: int, height: int, reach: float = REACH) -> None:
+        self.reach = reach
+        self.movements = {m.movement["id"]: m for m in lines}
+        self.lines: List[Tuple[str, int, Boundary]] = []
+        for name, m in self.movements.items():
+            for no, points, other in ((1, m.first, m.second), (2, m.second, m.first)):
+                x, y = np.asarray(other, float).mean(axis=0)
+                self.lines.append((name, no, Boundary(f"{name}.{no}", _past_the_edge(points, width, height), (float(x), float(y)))))
+
+    def start(self, t: Track, p: Point) -> None:
+        pass
+
+    def _met(self, p: Point, q: Point) -> List[Tuple[str, int, bool]]:
+        """The lines between p and q in the order they are met: (movement, line 1 or 2, driven over away from the other line)."""
+        hits = sorted((hit[0], no, name, not hit[1]) for name, no, line in self.lines if (hit := line.crossing(p, q)))
+        return [(name, no, away) for _, no, name, away in hits]
+
+    def advance(self, t: Track, p: Point, q: Point, step: int) -> None:
+        for name, no, away in self._met(p, q):
+            if no == 1:
+                t.over[name] = step
+            elif name in t.over:
+                t.exit = t.exit or (name, step, False)
+            elif away and self._came_over(t, name):
+                t.exit = t.exit or (name, step, True)
+            elif away:
+                t.only_second.setdefault(name, step)
+
+    def _came_over(self, t: Track, name: str) -> bool:
+        """First seen driving just behind line 1: it was hidden, or not recognised yet, while it drove over the line."""
+        if t.trimmed or len(t.path) < 3:
+            return False
+        own = float(size(t.box[0]))
+        x, y = _heading(t.path, own, at_start=True)
+        k = self.reach * own / max(math.hypot(x, y), 1e-6)
+        (px, py) = t.path[0]
+        return any((name, 1) == met[:2] for met in self._met((px - x * k, py - y * k), (px, py)))
+
+    def may_join(self, first: Track, t: Track) -> bool:
+        """`first` met line 1 of the movement that `t` completes."""
+        completes = [t.exit[0]] if t.exit else list(t.only_second)
+        return bool(first.over) and (not completes or any(name in first.over for name in completes))
+
+    def join(self, first: Track, t: Track) -> None:
+        """`first` is the same vehicle before it was hidden. It can have driven over line 2 while it was hidden."""
+        for name, no, away in self._met(first.path[-1], t.path[0]):
+            if no == 2 and away and name in first.over:
+                t.only_second[name] = t.f[0]
+        t.over = {**first.over, **t.over}
+        t.votes += first.votes
+
+    def leave(self, t: Track) -> Optional[Trip]:
+        """The trip of a vehicle that has driven over both lines."""
+        assert t.exit is not None
+        name, step, inferred = t.exit
+        m = self.movements[name]
+        return Trip(t, m.movement["type"], step, m.origin, m.dest, m.movement, inferred)
+
+    def finish(self, t: Track) -> Optional[Trip]:
+        """Out of sight without both lines: counted only when its other half turned up, or when it was lost just before line 2."""
+        for name, step in t.only_second.items():
+            if name in t.over and t.over[name] <= step:
+                t.exit = (name, step, True)
+        if t.exit is None and t.over and len(t.path) >= 3 and not t.info.get("video_end"):
+            own = float(size(t.box[-1]))
+            x, y = _heading(t.path, own, at_start=False)
+            k = self.reach * own / max(math.hypot(x, y), 1e-6)
+            (qx, qy) = t.path[-1]
+            ahead = [name for name, no, away in self._met((qx, qy), (qx + x * k, qy + y * k)) if no == 2 and away and name in t.over]
+            if ahead:
+                t.exit = (ahead[0], t.f[-1], True)
+        return self.leave(t) if t.exit else None
+
+
 # ==================== Tracking + counting ====================
 
 class TripCounter:
@@ -502,6 +623,7 @@ class TripCounter:
         self.live: List[Track] = []
         self.ended: List[Track] = []      # out of sight, may still be re-joined
         self.halves: List[Trip] = []      # lost inside the junction; counted unless the other half turns up
+        self.parts: List[Track] = []      # lost after the first line of a movement; counted only when the other half turns up
         self.recent: Deque[Track] = deque(maxlen=60)
         self.max_lost = max(3, round(0.4 * fps))
         self.settle = max(3, round(SETTLE_S * fps))
@@ -553,6 +675,7 @@ class TripCounter:
         for trip in [h for h in self.halves if step - h.step > HALVES_S * self.fps]:
             self.halves.remove(trip)
             self._count(trip, trips, 0.45)
+        self.parts = [a for a in self.parts if step - a.f[-1] <= PARTS_S * self.fps]
         return [t for t in self.live if t.f[-1] == step], trips
 
     def finish(self) -> List[Trip]:
@@ -766,7 +889,9 @@ class TripCounter:
 
     def _left(self, t: Track, trips: List[Trip]) -> None:
         """The vehicle has clearly moved and has left the junction."""
-        first = self._first_half(t)
+        assert t.exit is not None
+        on_both_lines = isinstance(self.rule, MovementLinesRule) and not t.exit[2]
+        first = None if on_both_lines else self._first_half(t)
         if first:
             self._join(first, t)
         trip = self.rule.leave(t)
@@ -779,8 +904,12 @@ class TripCounter:
     def _join(self, first: Track, t: Track) -> None:
         self.halves = [h for h in self.halves if h.track is not first]
         self.ended = [a for a in self.ended if a is not first]
+        self.parts = [a for a in self.parts if a is not first]
         self.rejoined += 1
         first.duplicate = True
+        if isinstance(self.rule, MovementLinesRule):
+            self.rule.join(first, t)
+            return
         before = self.rule.finish(first)
         t.origin = t.origin or first.origin or (before.origin if before else "")
 
@@ -788,14 +917,17 @@ class TripCounter:
         """The path that was lost shortly before, close to where this one starts: the same vehicle."""
         if t.trimmed:
             return None
-        waiting = [(h.track, HALVES_S) for h in self.halves]
+        lines = self.rule if isinstance(self.rule, MovementLinesRule) else None
+        waiting = [(a, HALVES_S) for a in (*(h.track for h in self.halves), *self.parts)]
         waiting += [(a, 1.0) for a in self.ended if a.path and not a.closed_for_counting and not a.info["tail_still"] and not a.info["gone"]]
         found = []
         for a, longest in waiting:
             gap = (t.f[0] - a.f[-1]) / self.fps
             if a is t or not -0.5 <= gap <= (1.0 if t.origin else longest) or a.is_bike() != t.is_bike():
                 continue
-            gap = max(gap, 0.0)
+            if lines and not (lines.may_join(a, t) and _alike(a, t)):
+                continue
+            gap = max(gap, 0.0) if not lines or gap <= HIDDEN_S else 0.0
             sa, sb = float(size(a.box[-1])), float(size(t.box[0]))
             p, q, own = a.path[-1], t.path[0], (sa + sb) / 2
             far = math.hypot(q[0] - p[0], q[1] - p[1])
@@ -813,6 +945,8 @@ class TripCounter:
             self._join(first, t)
         trip = self.rule.finish(t)
         if trip is None:
+            if t.over and not t.info["gone"]:
+                self.parts.append(t)
             self.unassigned += 1
         elif t.info["gone"]:
             self._count(trip, trips, 0.45)
@@ -860,7 +994,7 @@ class TripCounter:
             short, long = (t, o) if t.f[-1] - t.f[0] <= o.f[-1] - o.f[0] else (o, t)
             f, boxes = np.array(short.f), np.array(short.box)
             both = (f >= long.f[0]) & (f <= long.f[-1])
-            if isinstance(self.rule, GateRule):  # a queue, or a bus passing in front of it, covers the vehicles that wait
+            if isinstance(self.rule, (GateRule, MovementLinesRule)):  # a queue, or a bus passing in front of it, covers the vehicles that wait
                 drove = ~np.array(short.still)
                 f, boxes, both = f[drove], boxes[drove], both[drove]
                 both &= np.interp(f, long.f, np.array(long.still, float)) < 0.5
@@ -876,11 +1010,9 @@ class TripCounter:
     def _continues_counted(self, t: Track) -> bool:
         """First seen just behind the line where a counted vehicle was lost moments before: the same one."""
         p, own = centre(t.box[0]), float(size(t.box[0]))
-        cars = ("Car", "Van")
         for o in self.recent:
             gap, last = (t.f[0] - o.f[-1]) / self.fps, float(size(o.box[-1]))
-            alike = o.category() == t.category() or (o.category() in cars and t.category() in cars)
-            if o is t or o.info.get("gone") or not -0.5 <= gap <= 1.5 or not alike or max(own, last) > 2.5 * min(own, last):
+            if o is t or o.info.get("gone") or not -0.5 <= gap <= 1.5 or not _alike(o, t) or max(own, last) > 2.5 * min(own, last):
                 continue
             speed = max(float(np.hypot(*o.v)), float(np.hypot(*t.v))) * self.fps
             if float(np.hypot(*(p - centre(o.box[-1])))) <= own + speed * max(gap, 0.0):

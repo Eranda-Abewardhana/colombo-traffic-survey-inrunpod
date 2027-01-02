@@ -1,4 +1,4 @@
-"""Junction sheets (J2, J5, J12): turning movements put together from several camera views, and cordon sheets (C3): the
+"""Junction sheets (J1, J2, J5, J12): turning movements put together from several camera views, and cordon sheets (C3): the
 traffic that enters or leaves the study area. In the layout of the THRIVE "Junction" and "Cordon" data entry workbooks.
 
 One CSV per day type, e.g. J2_Junction_Weekend.csv: the tabs M1, M2, ... and "Junction total" of the workbook, one below
@@ -7,7 +7,8 @@ one). One line across the road counts that total, so the movements stay empty th
 
 Each quarter of an hour of a movement comes from one camera view. When two views show the same movement the first one in the
 "sources" of JUNCTION_SURVEYS is used, and the other one only for quarters the first has not counted. They are never added up,
-as both film the same vehicles. A quarter that no view has counted stays empty.
+as both film the same vehicles. A quarter that no view has counted stays empty. A movement that the survey PDF marks in no
+camera view has an empty tab with that reason as its remark, and the total of the junction is made of the other movements.
 """
 
 from __future__ import annotations
@@ -86,7 +87,8 @@ def totals_of(code: str, movements: List[Movement], by_line: Dict[str, Cells], p
     """All movements of a junction, or the traffic that crosses a cordon. `by_line` has the counts of a cordon point where one
     line counts them together ("in" / "out"), and `partly` a remark for a quarter of an hour that its video shows in part."""
     if place_kind(code) == "junction":
-        return [_added_up("Junction total", f"{code} Junction Count total, all movements", movements)]
+        counted = [m for m in movements if not m.not_counted]
+        return [_added_up("Junction total", f"{code} Junction Count total, all movements", counted)]
     out = []
     for way in ("inbound", "outbound"):
         found = [m for m in movements if m.type == way]
@@ -131,7 +133,7 @@ def combine(code: str, survey: Dict[str, Any], by_view: Dict[int, Dict[str, Cell
         cells = [by_view[v][m][k] if v is not None else None for k, v in enumerate(views)]
         origin, dest = od.split("->")
         crosses = spec["type"] in ("inbound", "outbound")
-        reason = "" if sources else survey["not_counted"] if crosses else "Not part of the cordon count"
+        reason = "" if sources else survey["not_counted"] if crosses or place_kind(code) == "junction" else "Not part of the cordon count"
         out.append(Movement(m, spec["type"], origin, dest, cells, views, {v: by_view[v][m] for v in sources}, reason))
     return out
 
@@ -262,7 +264,12 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str
             }
             for v in views
         ],
-        "notes": [f"View {view}: {sentence[0].lower()}{sentence[1:]}" for view, _, _, sentence in missing],
+        "notes": [f"View {view}: {sentence[0].lower()}{sentence[1:]}" for view, _, _, sentence in missing]
+        + [
+            f"{m.id} ({m.origin} to {m.dest}): {m.not_counted[0].lower()}{m.not_counted[1:]}."
+            for m in movements
+            if m.not_counted and place_kind(code) == "junction"
+        ],
         "text": sheet_csv(code, kind, day, movements, totals, {(view, k): text for view, k, text, _ in missing}),
     }
 

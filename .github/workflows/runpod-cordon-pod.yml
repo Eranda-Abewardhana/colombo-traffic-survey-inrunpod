@@ -1,23 +1,25 @@
-name: Deploy & Run Cordon Points on RunPod GPU (other_gold_trout)
+name: Deploy & Run Cordon Point C3, Junctions J1 & J12 on RunPod GPU (other_gold_trout)
 
-# The cordon points have a GPU of their own. This workflow reacts to the branch "cordon" only, and the workflow of
+# The cordon points and the junctions J1 and J12 have a GPU of their own. This workflow reacts to the branch "cordon" only, and the workflow of
 # the corridors and junctions only to "junctions-corridors", so neither deploy starts or changes the Pod of the other.
 on:
   workflow_dispatch:
     inputs:
       pod_id:
-        description: "Name or ID of the RunPod Pod for the cordon points. The deploy stops if no Pod has this name."
+        description: "Name or ID of the RunPod Pod for C3, J1 and J12. The deploy stops if no Pod has this name."
         required: false
         default: "other_gold_trout"
       dataset_shard:
-        description: "Cordon points to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, camera C16)"
+        description: "Places to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, camera C16; 'j1_j12' = junctions J1 and J12)"
         required: false
         type: choice
         options:
+          - c3_j1_j12
           - c3
-        default: c3
+          - j1_j12
+        default: c3_j1_j12
       auto_start:
-        description: "Load and start all videos of the cordon points"
+        description: "Load and start all videos of these places"
         required: false
         type: boolean
         default: true
@@ -60,7 +62,7 @@ jobs:
           npm run build
 
   deploy-cordon-to-runpod:
-    name: Deploy the cordon points to ${{ inputs.pod_id || 'other_gold_trout' }}
+    name: Deploy C3, J1 & J12 to ${{ inputs.pod_id || 'other_gold_trout' }}
     runs-on: ubuntu-latest
     needs: [validate-frontend]
     timeout-minutes: 90
@@ -76,7 +78,7 @@ jobs:
       - name: Install orchestrator dependencies
         run: python -m pip install --upgrade pip requests
 
-      - name: Deploy the cordon points
+      - name: Deploy C3, J1 & J12
         id: deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -93,8 +95,8 @@ jobs:
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: keep
 
-          # Camera folders of the cordon points: JUNCTION_VIEWS in backend/survey_presets.py
-          SURVEY_DATASET: ${{ inputs.dataset_shard || 'c3' }}
+          # Camera folders of these places: JUNCTION_SURVEYS in backend/survey_presets.py
+          SURVEY_DATASET: ${{ inputs.dataset_shard || 'c3_j1_j12' }}
           AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
           VIDEO_LINKS: ""
 
@@ -112,8 +114,8 @@ jobs:
           DASHBOARD_PIN: ${{ secrets.DASHBOARD_PIN }}
           API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
 
-          UI_TITLE: "Colombo Traffic Survey — Cordon Points"
-          UI_SUBTITLE: "C3 Bastian Mawatha / Olcott Mawatha · Saturday 2026-12-19 · one inbound line (M2 + M3 + M7)"
+          UI_TITLE: "Colombo Traffic Survey — Cordon Point C3, Junctions J1 & J12"
+          UI_SUBTITLE: "C3 · one inbound line (M2 + M3 + M7) · J1, J12 · turning movements"
         run: |
           if [ -z "$RUNPOD_API_KEY" ]; then
             echo "::error title=Secret missing::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."

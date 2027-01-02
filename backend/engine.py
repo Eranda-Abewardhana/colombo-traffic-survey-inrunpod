@@ -34,17 +34,21 @@ from .counting import (
     HALVES_S,
     JOIN_STILL_S,
     LOOKAHEAD_S,
+    MOVEMENT_LINES_VERSION,
     STILL_OFFSETS_S,
     Detections,
     GateRule,
     LineRule,
+    MovementLines,
+    MovementLinesRule,
     Track,
     Trip,
     TripCounter,
     TwoLineRule,
+    movement_lines,
     standing_flags,
 )
-from .corridor import is_corridor, started_late
+from .corridor import interval_of, is_corridor, started_late
 from .downloader import (
     VideoDownloader,
     build_deferred_job,
@@ -72,8 +76,11 @@ from .survey_presets import (
     detect_default_line_for_camera,
     detect_place_from_name,
     expand_folder_url_to_items,
+    gates_fit_view,
+    has_movement_lines,
     place_kind,
     resolve_footage_stem,
+    shows_no_movement,
 )
 from .video_io import (
     LiveVideo,
@@ -100,6 +107,7 @@ from .vision import (
     clock,
     draw_gates,
     draw_line,
+    draw_movement_lines,
     draw_od_panel,
     draw_panel,
     draw_two_lines,
@@ -961,7 +969,8 @@ class PipelineHub:
         gates_file = self.settings.work_dir / "gates.json"
         if gates_file.is_file():
             try:
-                saved_gates_names = set(json.loads(gates_file.read_text(encoding="utf-8")).keys())
+                saved_gates = json.loads(gates_file.read_text(encoding="utf-8"))
+                saved_gates_names = {n for n, g in saved_gates.items() if gates_fit_view(n, g.get("gates") if isinstance(g, dict) else g)}
             except Exception:
                 pass
 
@@ -1036,6 +1045,9 @@ class PipelineHub:
                 url = str(v.get("url") or "").strip() or default_url_by_name.get(name.lower(), "")
                 pct = float(v.get("pct") or 0.0)
                 orig_state = str(v.get("pre_deploy_state") or v.get("state") or "waiting").lower()
+                if shows_no_movement(name) and orig_state != "done" and pct < 99.8:
+                    LOG.info("RESTORE", f"Left out Video {no} ({name}): the survey marks no movement in this camera view.")
+                    continue
 
                 place = PLACE_BY_CODE.get(str(v.get("place_code") or "").upper()) or detect_place_from_name(name) or detect_place_from_name(url)
                 cam_line = detect_default_line_for_camera(name) or detect_default_line_for_camera(url)
@@ -1054,8 +1066,11 @@ class PipelineHub:
                 )
                 # Never reset completed (100%) cards — only unfinished cards adopt newly calibrated boundaries.
                 was_completed_prev = orig_state == "done" or pct >= 99.8
+                # A junction video that was counted between gates across the roads is counted again, also when it was complete:
+                # the sheet of a junction does not mix those counts with the ones of the two lines per movement.
+                outdated = had_saved_gates and has_movement_lines(cam_gates) and not has_movement_lines(v.get("gates"))
                 upgraded_to_od_gates = bool(
-                    cam_gates and not has_manual_gates and not had_saved_gates and not was_completed_prev
+                    cam_gates and not has_manual_gates and ((not had_saved_gates and not was_completed_prev) or outdated)
                 )
                 upgraded_to_cam_line = bool(
                     cam_line
@@ -1161,6 +1176,7 @@ class PipelineHub:
                     st.done = -1
                     st.last_error = None
                     st._archived_current_run = False
+                    st.counting_version = st.method
                     pct = 0.0
                     orig_state = "queued"
                     saved_frame_img = None
@@ -1258,6 +1274,16 @@ class PipelineHub:
             self.jobs.extend(restored_jobs)
             self.streams.extend(restored_streams)
             self.next_video_no = max(self.next_video_no, max_no)
+
+        # Only now, next to the card of the next hour, a recording that was started late is known as such
+        for st in restored_streams:
+            if st.rows and st.started_late():
+                st._rebuild_counters_from_rows()
+                tbl = st.table(st.done + 1)
+                st.intervals_cache = tbl.to_dict("records")
+                if st.state == "done":
+                    st._safe_disk_write(lambda: save_counts(tbl, st.tag, self.settings, cfg=st.job))
+                    self.results[:] = [(*r[:2], tbl, *r[3:]) if r[0]["no"] == st.job["no"] else r for r in self.results]
 
         if self.results:
             try:
@@ -1398,7 +1424,6 @@ class Stream:
         # Runs at full GPU speed unless SMOOTH_LIVE asks for 1x playback or the viewer picks a speed
         self.speed: float = 1 if self.settings.smooth_live else 0
         self.speed_chosen: Optional[float] = None
-        self.counting_version = COUNTING_VERSION  # method that produced the rows held by this card
         self.cap: Optional[subprocess.Popen] = None
         self.eof = False  # the video is read to its end
         self.tail = False  # ... and everything is detected: only the frames in the look-ahead are left
@@ -1446,7 +1471,9 @@ class Stream:
         self.od_rows: List[Dict[str, Any]] = []
         self.gate_polys: List[Tuple[str, np.ndarray, str]] = []
         self.gate_center: np.ndarray = np.array([0.0, 0.0])
+        self.movement_lines: List[MovementLines] = []
         self._load_saved_gates()
+        self.counting_version = self.method  # the one that produced the rows held by this card
         self.line_geo: List[Tuple[str, np.ndarray, np.ndarray]] = []
         self._load_two_lines()
 
@@ -1495,14 +1522,13 @@ class Stream:
         return ckpt_dir / f"ckpt_{safe_name}_v{self.job['no']}_s{int(self.start_min)}.json"
 
     def _rebuild_counters_from_rows(self) -> None:
-        step_sec = max(1, self.settings.interval_min * 60)
         self.live = Counter()
         self.co2 = Counter()
         for r in self.rows:
             cat = r.get("category", "")
             dkey = r.get("dir_key", "in")
             if cat in COLUMNS:
-                k = int(float(r.get("time_s", 0.0)) // step_sec)
+                k = self.interval(float(r.get("time_s", 0.0)))
                 self.live[(k, dkey, cat)] += 1
                 self.co2[k] += float(r.get("co2_kg", 0.0))
         self.od_counts = {m: Counter() for m in MOVEMENT_TYPES}
@@ -1590,7 +1616,7 @@ class Stream:
         self.rate = 0.0
         self.mark = None
         has_prog = self.done >= self.first and (self.expected <= 0 or (self.done + 1) < int(0.995 * self.expected))
-        if not has_prog or self.counting_version != COUNTING_VERSION:
+        if not has_prog or self.counting_version != self.method:
             self.reset(auto_queue=True)
             return
 
@@ -1615,6 +1641,11 @@ class Stream:
             self.set_state("queued")
 
     @property
+    def method(self) -> int:
+        """Version of the method that counts this video."""
+        return MOVEMENT_LINES_VERSION if has_movement_lines(self.job.get("gates")) else COUNTING_VERSION
+
+    @property
     def count_mode(self) -> str:
         m = str(self.job.get("count_mode", "both")).lower()
         return m if m in ("both", "inbound", "outbound") else "both"
@@ -1626,9 +1657,10 @@ class Stream:
         if gates_file.is_file():
             try:
                 saved = json.loads(gates_file.read_text(encoding="utf-8"))
-                if self.job["name"] in saved:
+                entry = saved.get(self.job["name"])
+                gates = entry.get("gates") if isinstance(entry, dict) else entry
+                if self.job["name"] in saved and gates_fit_view(self.job["name"], gates):
                     has_saved_override = True
-                    entry = saved[self.job["name"]]
                     if isinstance(entry, dict):
                         self.job["gates"] = entry.get("gates") or []
                         pcode = str(entry.get("place_code") or "").upper().strip()
@@ -1639,7 +1671,7 @@ class Stream:
                         self.job["gates"] = entry
             except Exception:
                 pass
-        if not has_saved_override and not self.job.get("gates"):
+        if not has_saved_override and not (self.job.get("gates") and gates_fit_view(self.job["name"], self.job["gates"])):
             default_g = detect_default_gates_for_camera(str(self.job.get("name") or "")) or detect_default_gates_for_camera(
                 str(self.job.get("url") or "")
             )
@@ -1682,11 +1714,25 @@ class Stream:
                 continue
             pts = np.array([[float(x) * w, float(y) * h] for x, y in raw_line], dtype=float)
             polys.append((arm, pts, str(g.get("label", ""))))
+        place = PLACE_OD_SPECS.get(str(self.job.get("place_code") or "").upper(), {})
+        self.movement_lines = movement_lines(self.job.get("gates") or [], place.get("od_movements") or {}, w, h)
         # Junction centre = mean of gate midpoints; used to tell ENTRY (toward centre) from EXIT (away)
         self.gate_center = (
             np.mean([p.mean(axis=0) for _, p, _ in polys], axis=0) if polys else np.array([w / 2.0, h / 2.0])
         )
         return polys
+
+    def _draw_gates(self, img: np.ndarray, gates: List[Tuple[str, np.ndarray, str]]) -> None:
+        """The gates, or the two lines of every movement of a junction view, with their counts."""
+        place, counts = str(self.job.get("place_code") or ""), self.od_movement_counts
+        if self.movement_lines:
+            lines = [(m.movement["id"], m.first, m.second) for m in self.movement_lines]
+            shows = tuple((name, a.tobytes(), b.tobytes()) for name, a, b in lines)
+            self.layers.paste(img, "lines", shows, lambda part: draw_movement_lines(part, lines))
+            counts = Counter({name: counts[name] for name, _, _ in lines})
+        else:
+            draw_gates(img, gates, gate_center=self.gate_center, place_code=place)
+        draw_od_panel(img, self._od_snapshot(), place, counts)
 
     def _od_snapshot(self) -> Dict[str, Dict[str, int]]:
         totals = self.direction_totals()
@@ -1719,6 +1765,13 @@ class Stream:
             late = bool(key) and started_late(at, span_s, length_s, {at, *map(begins, same)})
             self._late_start = (known, clock(at + span_s - length_s, "00:00:00") if late else named)
         return self._late_start[1]
+
+    def started_late(self) -> bool:
+        return self.start_clock() != self.job.get("start_time")
+
+    def interval(self, t_sec: float) -> int:
+        """The interval that second `t_sec` of the video belongs to, as in the table of the card and in the data entry sheets."""
+        return interval_of(t_sec, self.job, self.started_late(), max(1, self.settings.interval_min * 60))
 
     def _camera_view_key(self) -> str:
         name = str(self.job.get("name") or "")
@@ -1840,13 +1893,7 @@ class Stream:
 
         g_polys = self._compile_gate_polys(frame.shape[1], frame.shape[0])
         if g_polys:
-            draw_gates(
-                frame,
-                g_polys,
-                gate_center=self.gate_center,
-                place_code=str(self.job.get("place_code") or ""),
-            )
-            draw_od_panel(frame, self._od_snapshot(), self.job.get("place_code", ""), self.od_movement_counts)
+            self._draw_gates(frame, g_polys)
         else:
             if self.job.get("line") and len(self.job["line"]) >= 2:
                 self.job["inbound"] = fit_inbound(
@@ -1866,7 +1913,7 @@ class Stream:
                     count_mode=self.count_mode,
                 )
         _, cur_sec = self._progress_pct_and_sec()
-        cur_k = int(cur_sec // max(1, self.settings.interval_min * 60))
+        cur_k = self.interval(cur_sec)
         draw_panel(
             frame,
             self.live,
@@ -2113,10 +2160,10 @@ class Stream:
 
         if resuming and self.expected > 0 and (self.done + 1) >= self.expected:
             resuming = False
-        if resuming and self.counting_version != COUNTING_VERSION:
+        if resuming and self.counting_version != self.method:
             LOG.warn("RESUME", f"Video {self.job['no']}: its first part was counted with the previous counting method. Restarting from 0% so the whole video uses one method.")
             resuming = False
-        self.counting_version = COUNTING_VERSION
+        self.counting_version = self.method
 
         self.w, self.h = work_size(W, H, self.settings.work_width)
         self.gate_polys = self._compile_gate_polys(self.w, self.h)
@@ -2200,7 +2247,6 @@ class Stream:
         self.events = csv.DictWriter(self.log, ev_fields, extrasaction="ignore")
         self.events.writeheader()
 
-        step_sec = self.settings.interval_min * 60
         if resuming:
             self.decode_start_frame = self.done + self.settings.frame_stride
             max_prev_tid = max(
@@ -2216,10 +2262,7 @@ class Stream:
                 self.log.flush()
             self.pos = self.done
             self.saved_at = self.decode_start_frame
-            self.next_report = max(
-                getattr(self, "next_report", 0),
-                int(self.decode_start_frame // max(1, int(step_sec * fps))),
-            )
+            self.next_report = max(getattr(self, "next_report", 0), self.interval(self.decode_start_frame / fps))
             self.next_live_t = self.decode_start_frame / fps
             LOG.ok(
                 "RESUME",
@@ -2235,7 +2278,7 @@ class Stream:
             self.od_rows = []
             self.pos = self.done = self.first - 1
             self.saved_at = self.first
-            self.next_report = int(self.first // max(1, int(step_sec * fps)))
+            self.next_report = self.interval(self.first / fps)
             self.next_live_t = self.first / fps
 
         self.counter = TripCounter(
@@ -2261,6 +2304,8 @@ class Stream:
                 return LineRule(self.P, self.N, self.w, self.h)
             way, normals = ("in", self.N) if self.count_mode == "inbound" else ("out", -self.N)
             return TwoLineRule([(way, self.P, normals)], self.w, self.h)  # only who crosses it that way
+        if self.movement_lines:
+            return MovementLinesRule(self.movement_lines, self.w, self.h)
         place = str(self.job.get("place_code") or "").upper()
         spec = PLACE_OD_SPECS.get(place, {})
         pairs = [tuple(a.strip() for a in k.split("->")) for k in spec.get("od_movements") or {} if "->" in k]
@@ -2417,7 +2462,7 @@ class Stream:
             tag=f"{OD_TAGS[trip.direction]} {trip.movement['id']}" if trip.movement else dkey,
             time_s=t_sec,
             playback_s=round(max(0.0, (frame_idx - self.first) / self.fps), 3),
-            shown=(int(t_sec // (self.settings.interval_min * 60)), dkey, cat),
+            shown=(self.interval(t_sec), dkey, cat),
         )
         self.live[t.info["shown"]] += 1
         self.unsaved.append(t)
@@ -2452,7 +2497,6 @@ class Stream:
         opinions = self._second_opinion(tracks) if verify else {}
         _, _, _, dir_label, _ = self.settings.direction_Info()
         labels = {"in": dir_label["in"], "out": dir_label["out"], "internal": "INTERNAL", "external": "EXTERNAL"}
-        step_sec = self.settings.interval_min * 60
         cam_id, p_code, p_name, _, footage_stem = resolve_video_identity(self.job)
         for t in tracks:
             model_category, probs = t.category(), opinions.get(t.id, {})
@@ -2482,7 +2526,7 @@ class Stream:
             }
             self.rows.append(row)
             self.live[info["shown"]] -= 1
-            k = int(t_sec // step_sec)
+            k = self.interval(t_sec)
             self.live[(k, dkey, category)] += 1
             self.co2[k] += row["co2_kg"]
             if trip is not None and trip.movement:
@@ -2554,8 +2598,8 @@ class Stream:
         (self.review_dir / "retrain" / "labels" / f"{self.tag}_id{t.id}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def table(self, end_frame: int) -> pd.DataFrame:
-        cfg = {**self.job, "start_time": self.start_clock()}
-        return interval_table(self.rows, cfg, self.first / self.fps, end_frame / self.fps, self.settings)
+        cfg = {**self.job, "started_late": self.started_late()}
+        return interval_table(self.rows, cfg, self.first / self.fps, end_frame / self.fps, self.settings, self.od_rows)
 
     def step(self, i: int, frame: np.ndarray, between: Tuple[np.ndarray, ...], det: Detections) -> None:
         """Takes in one detected frame and counts the frame LOOKAHEAD_S before it."""
@@ -2577,7 +2621,6 @@ class Stream:
     def advance(self, n: int, i: int, frame: np.ndarray, between: Tuple[np.ndarray, ...] = ()) -> None:
         """Tracks, counts and shows one frame. `n` is its step number, `i` its frame number in the video."""
         fps = self.fps
-        step_sec = self.settings.interval_min * 60
         mode = self.count_mode
         self.done = i
         if (
@@ -2645,11 +2688,12 @@ class Stream:
                 self.cache_at = time.time()
 
         # an interval is complete once vehicles that were still waiting to be re-joined are counted too
-        if (i / fps) >= ((self.next_report + 1) * step_sec + JOIN_STILL_S + HALVES_S + 5):
+        if self.interval(i / fps - (JOIN_STILL_S + HALVES_S + 5)) > self.next_report:
             done_tbl = self.table(i + 1)
             self.intervals_cache = done_tbl.to_dict("records")
-            start_clk = clock(max(self.next_report * step_sec, self.first / fps), self.start_clock())
-            completed_slice = done_tbl[done_tbl["from"] == start_clk]
+            first_k = self.interval(self.first / fps)
+            self.next_report = max(self.next_report, first_k)
+            completed_slice = done_tbl[done_tbl["from"] == done_tbl["from"].unique()[self.next_report - first_k]]
             if not completed_slice.empty:
                 LOG.interval(
                     f"Completed {self.settings.interval_min}-min interval on Video {self.job['no']} ({self.job['name']}):\n"
@@ -2686,15 +2730,13 @@ class Stream:
         for _, box, category, tag, tid in boxes:
             draw_vehicle_box(canvas, box, category, self.settings, direction=tag, tid=tid)
         if gates:
-            place = str(self.job.get("place_code") or "")
-            draw_gates(canvas, gates, gate_center=self.gate_center, place_code=place)
-            draw_od_panel(canvas, self._od_snapshot(), place, self.od_movement_counts)
+            self._draw_gates(canvas, gates)
         elif self.line_geo:
             shows = (look, mode, tuple((way, P.tobytes()) for way, P, _ in self.line_geo))
             self.layers.paste(canvas, "lines", shows, lambda img: draw_two_lines(img, self.line_geo, self.settings, count_mode=mode))
         else:
             self.layers.paste(canvas, "lines", (look, mode, self.P.tobytes()), lambda img: draw_line(img, self.P, self.N, self.settings, count_mode=mode))
-        k, live = int((i / self.fps) // (self.settings.interval_min * 60)), dict(self.live)
+        k, live = self.interval(i / self.fps), dict(self.live)
         shows = (look, mode, bool(gates), k, tuple(live.items()), round(self.co2[k], 1))
         self.layers.paste(canvas, "panel", shows, lambda img: draw_panel(img, live, self.co2, k, self.settings, *tables))
         draw_video_time(canvas, (i + 1) / self.fps, *tables)
@@ -2761,7 +2803,8 @@ class Stream:
         LOG.ok(
             "COUNT",
             f"Video {self.job['no']}: {len(self.rows)} vehicles counted | {self.counter.rejoined} broken paths re-joined | "
-            f"{self.counter.unassigned} moved without passing through (parking, turning back, leaving the view)",
+            f"{self.counter.unassigned} moved without "
+            + ("driving over both lines of a movement" if self.movement_lines else "passing through (parking, turning back, leaving the view)"),
         )
         self.rows.sort(key=lambda r: r["time_s"])
         self.od_rows.sort(key=lambda r: r["time_s"])
@@ -2949,10 +2992,14 @@ def build_final_reports(hub: PipelineHub) -> Dict[str, Any]:
     pv_df.to_csv(settings.work_dir / "counts_per_video.csv", index=False)
 
     cols_sum = COLUMNS + ["Total"] + (["CO2_kg"] if settings.show_co2 else [])
-    by_date_dir = everything.groupby(["date", "direction"], sort=False)[cols_sum].sum().reset_index()
+    # M1 of one junction is not M1 of another: together they are added up by what their movements are
+    ways = {"inbound": to_in, "outbound": to_out, "internal": "INTERNAL", "external": "EXTERNAL"}
+    way_of = {(p, m["id"]): ways[m["type"]] for p, spec in PLACE_OD_SPECS.items() for m in spec["od_movements"].values()}
+    by_way = everything.assign(direction=[way_of.get(pd_, pd_[1]) for pd_ in zip(everything["place_code"], everything["direction"])])
+    by_date_dir = by_way.groupby(["date", "direction"], sort=False)[cols_sum].sum().reset_index()
 
-    summary = everything.groupby("direction")[COLUMNS + ["Total"]].sum().T
-    extra_od_cols = [c for c in ("INTERNAL", "EXTERNAL") if c in summary.columns]
+    summary = by_way.groupby("direction")[COLUMNS + ["Total"]].sum().T
+    extra_od_cols = ["INTERNAL", "EXTERNAL"] if any(job.get("gates") for job, *_ in results) else []
     summary = summary.reindex(columns=[to_in, to_out] + extra_od_cols, fill_value=0)
     summary["Both directions"] = summary[[to_in, to_out]].sum(axis=1)
     if extra_od_cols:

@@ -131,7 +131,7 @@ export default function HistoryPanel({
       ((activeReplay.final_counts?.internal?.Total || 0) > 0 ||
         (activeReplay.final_counts?.external?.Total || 0) > 0 ||
         (activeReplay.intervals || []).some(
-          (r) => r.direction === "INTERNAL" || r.direction === "EXTERNAL"
+          (r) => /^(INTERNAL|EXTERNAL|M\d+)$/.test(r.direction)
         ))
   );
   const justCrossedEvent = useMemo(() => {
