@@ -1,4 +1,4 @@
-name: Deploy & Run Cordon Point C3, Junctions J1 & J12 on RunPod GPU (other_gold_trout)
+name: Deploy & Run Cordon Points C3, C6 & C7, Junctions J1 & J12 on RunPod GPU (other_gold_trout)
 
 # The cordon points and the junctions J1 and J12 have a GPU of their own. This workflow reacts to the branch "cordon" only, and the workflow of
 # the corridors and junctions only to "junctions-corridors", so neither deploy starts or changes the Pod of the other.
@@ -6,18 +6,22 @@ on:
   workflow_dispatch:
     inputs:
       pod_id:
-        description: "Name or ID of the RunPod Pod for C3, J1 and J12. The deploy stops if no Pod has this name."
+        description: "Name or ID of the RunPod Pod for C3, C6, C7, J1 and J12. The deploy stops if no Pod has this name."
         required: false
         default: "other_gold_trout"
       dataset_shard:
-        description: "Places to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, camera C16; 'j1_j12' = junctions J1 and J12)"
+        description: "Places to load ('c3' = Bastian Mawatha / Olcott Mawatha, 2026-12-19, camera C16; 'c6' and 'c7' = Saunders Place at New Moor Street and at Central Road, 2026-12-17; 'j1_j12' = junctions J1 and J12)"
         required: false
         type: choice
         options:
+          - c3_c6_c7_j1_j12
+          - c3_c6_c7
           - c3_j1_j12
           - c3
+          - c6
+          - c7
           - j1_j12
-        default: c3_j1_j12
+        default: c3_c6_c7_j1_j12
       auto_start:
         description: "Load and start all videos of these places"
         required: false
@@ -67,7 +71,7 @@ jobs:
           npm run build
 
   deploy-cordon-to-runpod:
-    name: Deploy C3, J1 & J12 to ${{ inputs.pod_id || 'other_gold_trout' }}
+    name: Deploy C3, C6, C7, J1 & J12 to ${{ inputs.pod_id || 'other_gold_trout' }}
     runs-on: ubuntu-latest
     needs: [validate-frontend]
     timeout-minutes: 90
@@ -102,7 +106,7 @@ jobs:
           REQUIRE_FULL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.require_full_backup) || 'true' }}
 
           # Camera folders of these places: JUNCTION_SURVEYS in backend/survey_presets.py
-          SURVEY_DATASET: ${{ inputs.dataset_shard || 'c3_j1_j12' }}
+          SURVEY_DATASET: ${{ inputs.dataset_shard || 'c3_c6_c7_j1_j12' }}
           AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
           VIDEO_LINKS: ""
 
@@ -120,8 +124,8 @@ jobs:
           DASHBOARD_PIN: ${{ secrets.DASHBOARD_PIN }}
           API_AUTH_TOKEN: ${{ secrets.API_AUTH_TOKEN }}
 
-          UI_TITLE: "Colombo Traffic Survey — Cordon Point C3, Junctions J1 & J12"
-          UI_SUBTITLE: "C3 · one inbound line (M2 + M3 + M7) · J1, J12 · turning movements"
+          UI_TITLE: "Colombo Traffic Survey — Cordon Points C3, C6 & C7, Junctions J1 & J12"
+          UI_SUBTITLE: "C3, C7 · one inbound line · C6 · one outbound line · J1, J12 · turning movements"
         run: |
           if [ -z "$RUNPOD_API_KEY" ]; then
             echo "::error title=Secret missing::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."

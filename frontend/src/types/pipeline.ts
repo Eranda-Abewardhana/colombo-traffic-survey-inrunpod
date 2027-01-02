@@ -212,7 +212,7 @@ export interface JunctionSheet {
     views: number[];
     overlap: { views: [number, number]; totals: [number, number]; bins: number } | null;
   }[];
-  views: { view: number; camera: string; movements: string[]; hours: CorridorSheet["hours"] }[];
+  views: { view: number; camera: string; movements: string[]; count_mode: string; hours: CorridorSheet["hours"] }[];
 }
 
 export interface Junction {

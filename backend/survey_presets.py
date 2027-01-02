@@ -21,13 +21,18 @@ _C12_INBOUND = "down"
 _C16_LINE = [[0.212, 0.428], [0.312, 0.413], [0.369, 0.387], [0.530, 0.316]]  # across Bastian Mawatha, from kerb to kerb
 _C16_INBOUND = "down"
 
+# C6: across New Moor Street east, which leaves the picture at the lower left. All three ways out (M1, M3, M6) cross it, and the
+# traffic along Saunders Place stays above it. "up" is the way in, so the outbound traffic is the one that drives down.
+_C21_LINE = [[0.000, 0.640], [0.100, 0.710], [0.300, 0.830], [0.480, 1.000]]
+_C21_INBOUND = "up"
+
 _C15_LINE = [[0.008, 0.845], [0.445, 0.655]]
 _C15_INBOUND = "down"
 
 _C4_LINE = [[0.135, 0.555], [0.165, 0.998]]
 _C4_INBOUND = "right"
 
-_C18_LINE = [[0.060, 0.610], [0.555, 0.535]]
+_C18_LINE = [[0.020, 0.614], [0.360, 0.454]]  # C7: across Central Road east, past the kerb on both sides
 _C18_INBOUND = "down"
 
 _C36_LINE = [[0.025, 0.720], [0.555, 0.895]]
@@ -357,7 +362,8 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     "C18": {
         "line": _C18_LINE,
         "inbound": _C18_INBOUND,
-        "line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
+        "count_mode": "inbound",
+        "line_source": "C7 / C18_Lens2 one inbound line across Central Road",
     },
     "C36": {
         "line": _C36_LINE,
@@ -415,11 +421,6 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "C", "line": [[0.062, 0.465], [0.022, 0.675]], "label": _C5_ARM_LABELS["C"]},
         {"arm": "D", "line": [[0.068, 0.456], [0.535, 0.428]], "label": _C5_ARM_LABELS["D"]},
         {"arm": "E", "line": [[0.565, 0.422], [0.994, 0.744]], "label": _C5_ARM_LABELS["E"]},
-    ],
-    "C18": [
-        {"arm": "A", "line": [[0.060, 0.610], [0.555, 0.535]], "label": _C7_ARM_LABELS["A"]},
-        {"arm": "B", "line": [[0.790, 0.488], [0.985, 0.642]], "label": _C7_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.125, 0.905], [0.980, 0.765]], "label": _C7_ARM_LABELS["C"]},
     ],
     "C4": [
         {"arm": "A", "line": [[0.135, 0.555], [0.165, 0.998]], "label": _C7_ARM_LABELS["A"]},
@@ -991,6 +992,75 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
             "not_counted": "Not counted separately: one line counts M2 + M3 + M7 together as inbound",
         },
     ],
+    "C6": [
+        {
+            "date": "2026-12-17",
+            "other_days_elsewhere": True,  # this camera filmed other places on other days
+            "views": [
+                {
+                    "view": 2,
+                    "camera": "C21_Lens2",
+                    "folder_id": "1EB7O_Br_QLQHxPg6IGYHc1rj_c86IzqY",
+                    "subfolder_id": "1Gri4l-Clw0zPfz_sFJPR4fqLEz-Mn4RG",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C21_LINE,
+                    "inbound": _C21_INBOUND,
+                    "count_mode": "outbound",
+                    "videos": {  # 2026-12-17, hour -> file
+                        7: "1VPmLb2nnjwtMnqQ6oLfXFkee8GnSREmP",
+                        8: "1dN-R_e2QQxnBbt9HgZbfovqY-NoI4dZB",
+                        9: "1g_t9t5Ikv5yKN9-aaHJTORgcnnl9LA2R",
+                        10: "1uZSVJlDZCZ2tu5We_0ObOUz6HXLd_yTT",
+                        11: "1DmArFY5lzaiFtm7HkIpOM6Gx1BvqwuLd",
+                        12: "1CfuQZoQug6cUDHSMbqdQA0cvSAkgGHEN",
+                        13: "13K7sZqhkdX8zVd6jdiauWA5vwqBvma5j",
+                        14: "1U4AnXNR_mmGF216LC0BTFR1DP0808mCq",
+                        15: "1oeqr-5SCpb6XpHLVEKmlYV9rkpSshLNg",
+                        16: "1zek8HoV-g4Qk5IJhylwmoqk_Y1pWFVxq",
+                        17: "1flqt0llIvcYI5kL8Ml7S31_Q59dMzEnE",
+                        18: "1iriRrGoFXzzDyUHqYNzinfnMd63QMLcU",
+                    },
+                },
+            ],
+            "sources": {},
+            "not_counted": "Not counted separately: one line counts M1 + M3 + M6 together as outbound",
+        },
+    ],
+    "C7": [
+        {
+            "date": "2026-12-17",
+            "other_days_elsewhere": True,  # this camera filmed other places on other days
+            "views": [
+                {
+                    "view": 2,
+                    "camera": "C18_Lens2",
+                    "folder_id": "1tlB7NiakxQu4WGlqQE07gPJL3GRmbTNy",
+                    "subfolder_id": "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C18_LINE,
+                    "count_mode": "inbound",
+                    "videos": {  # 2026-12-17, hour -> file
+                        7: "1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX",
+                        8: "1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN",
+                        9: "14CN3yV-mgYDb1R8yhC7ZP_7cRqfzm1q_",
+                        10: "1eJKtO8eRDCDoAl5y9SbSBe1sYKOujDtR",
+                        11: "1bPJTmjiSNFDN1FBPxDSud6BXeu1rjuvG",
+                        12: "1XYKuNpwBEmSOQMaAYjlEuyQ-ZSNm84Lz",
+                        13: "103dSmjO1O2xrcwpQaHDWT8Q71J47W3WJ",
+                        14: "1yidq0P7ZXdvCLZ7z4WDkluaOyDAR3H60",
+                        15: "1hwLfw337j8YXEpOrrjGtWIsAF_PiTXwQ",
+                        16: "1DxmtIVrKElVAky9BbGX9OBW_q_qmYrQu",
+                        17: "16jHEdE33nrAy3ENPESihnHmZHMYV2A9b",
+                        18: "18GY7HlzQ_07duzR8J5u7C58QOFAzYVbJ",
+                    },
+                },
+            ],
+            "sources": {},
+            "not_counted": "Not counted separately: one line counts M1 + M2 together as inbound",
+        },
+    ],
 }
 
 
@@ -1136,7 +1206,7 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         ],
         "internal_movements": ["M2 (A->D)", "M4 (B->D)", "M5 (D->B)"],
         "external_movements": [],
-        "note": "There is no inbound movement at this point.",
+        "note": "One outbound line across New Moor St east counts M1, M3 and M6 together: the cordon count. There is no inbound movement at this point.",
         "default_line": None,
         "default_inbound": "right",
         "default_line_source": "",
@@ -1154,11 +1224,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "outbound_movements": [],
         "internal_movements": ["M3 (B->C)"],
         "external_movements": [],
-        "note": "There is no outbound movement at this point.",
+        "note": "One inbound line across Central Rd east counts M1 and M2 together: the cordon count. There is no outbound movement at this point.",
         "default_line": _C18_LINE,
         "default_inbound": _C18_INBOUND,
-        "default_line_source": "C7 / C18_Lens2 3-Arm O-D Gates (Inbound/Internal)",
-        "default_gates": CAMERA_DEFAULT_GATES["C18"],
+        "default_line_source": "C7 / C18_Lens2 one inbound line across Central Road",
     },
     {
         "place_code": "C9",
@@ -1507,7 +1576,7 @@ JUNCTION_FOLDERS: List[Dict[str, Any]] = [
     {
         "place_code": code,
         "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
-        "label": f"{code} {survey['date']} View {view['view']} — {', '.join(view['movements']) or 'inbound line'} · {view['camera'].replace('_', ' ')}",
+        "label": f"{code} {survey['date']} View {view['view']} — {', '.join(view['movements']) or view['count_mode'] + ' line'} · {view['camera'].replace('_', ' ')}",
         "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
         "count_mode": view.get("count_mode", "both"),
     }
@@ -1576,8 +1645,8 @@ def _make_junction_videos(place_code: str) -> List[Dict[str, Any]]:
                     "url": f"https://drive.google.com/file/d/{view['videos'][hour]}/view",
                     "count_mode": view.get("count_mode", "both"),
                     "line": view.get("line"),
-                    "inbound": "down",
-                    "line_source": f"{place_code} view {view['view']}: {', '.join(view['movements']) or 'inbound line'}",
+                    "inbound": view.get("inbound", "down"),
+                    "line_source": f"{place_code} view {view['view']}: {', '.join(view['movements']) or view['count_mode'] + ' line'}",
                     "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in view["gates"]],
                 }
             )
@@ -1899,7 +1968,11 @@ FOLDER_DATASETS: Dict[str, Tuple[str, ...]] = {
     "s4_s5_j2_j5": ("S5", "S4", "J2", "J5"),
     "s4_s5_j2_j5_j12": ("S5", "S4", "J2", "J5", "J12"),
     "c3": ("C3",),
+    "c6": ("C6",),
+    "c7": ("C7",),
+    "c3_c6_c7": ("C3", "C6", "C7"),
     "c3_j1_j12": ("C3", "J1", "J12"),
+    "c3_c6_c7_j1_j12": ("C3", "C6", "C7", "J1", "J12"),
     "j1_j2_j5_j12": ("J1", "J2", "J5", "J12"),
     "s4_s5_j1_j2_j5_j12": ("S5", "S4", "J1", "J2", "J5", "J12"),
 }
@@ -1915,7 +1988,7 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     **{name: [v for code in codes for v in _FOLDER_VIDEOS[code]] for name, codes in FOLDER_DATASETS.items()},
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + DATASET_SHARDS["s4_s5_j1_j2_j5_j12"] + JUNCTION_VIDEOS["C3"]
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + DATASET_SHARDS["s4_s5_j1_j2_j5_j12"] + DATASET_SHARDS["c3_c6_c7"]
 
 PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
     S5_FOLDER_ID: S5_VIDEOS,
@@ -1929,7 +2002,6 @@ PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
         if key in view
     },
     "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
-    "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C7"],
     "1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C9"],
     "10hAvpPmpdBDom06GAPwmY_mp6si8nanN": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C11"],
 }
@@ -2076,7 +2148,7 @@ def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
     if m_id and m_id.group(1) in _DEFAULT_BY_ID:
         return _DEFAULT_BY_ID[m_id.group(1)]
     low = Path(name_or_url).name.lower()
-    for v in JUNCTION_VIDEOS["C3"] + ALL_PRESET_VIDEOS:  # the C16 files of C3 are in the Day 4 list too
+    for v in DATASET_SHARDS["c3_c6_c7"] + ALL_PRESET_VIDEOS:  # the files of C3 and C7 are in the lists of Day 1 to 4 too
         v_low = v["name"].lower()
         if v_low == low or Path(v_low).stem == low:
             return v

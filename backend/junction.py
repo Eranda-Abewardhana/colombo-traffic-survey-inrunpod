@@ -1,4 +1,4 @@
-"""Junction sheets (J1, J2, J5, J12): turning movements put together from several camera views, and cordon sheets (C3): the
+"""Junction sheets (J1, J2, J5, J12): turning movements put together from several camera views, and cordon sheets (C3, C6, C7): the
 traffic that enters or leaves the study area. In the layout of the THRIVE "Junction" and "Cordon" data entry workbooks.
 
 One CSV per day type, e.g. J2_Junction_Weekend.csv: the tabs M1, M2, ... and "Junction total" of the workbook, one below
@@ -252,6 +252,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str
                 "view": v["view"],
                 "camera": v["camera"].replace("_", " "),
                 "movements": v["movements"],
+                "count_mode": v.get("count_mode", ""),
                 "hours": [
                     {
                         "video_no": r.no,

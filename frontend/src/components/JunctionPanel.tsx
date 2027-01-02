@@ -19,7 +19,7 @@ const SECTIONS = {
   junction: { title: "Junctions", note: "Turning movements: a vehicle is counted when it drives over both lines of a movement", Icon: Waypoints },
   cordon: {
     title: "Cordon",
-    note: "Traffic that enters the study area",
+    note: "Traffic that enters or leaves the study area",
     Icon: ShieldCheck,
   },
 };
@@ -281,7 +281,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
           <div key={v.view} className="rounded-lg border p-2" style={border}>
             <b>View {v.view}</b>{" "}
             <span style={muted}>
-              {v.camera} · {v.movements.join(", ") || "one inbound line"}
+              {v.camera} · {v.movements.join(", ") || `one ${v.count_mode} line`}
             </span>
             <div className="mt-1 flex flex-wrap gap-1" aria-label={`Hours of view ${v.view}`}>
               {v.hours.length === 0 && <span style={muted}>No videos loaded</span>}

@@ -57,7 +57,7 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 | Branch | Pod | Places | Workflow |
 | :--- | :--- | :--- | :--- |
 | `junctions-corridors` | `remaining_brown_slug` | Corridors S4 and S5, junctions J2 and J5 | `runpod-s4-s5-pod.yml` |
-| `cordon` | `other_gold_trout` | Cordon point C3, junctions J1 and J12 | `runpod-cordon-pod.yml`, on that branch |
+| `cordon` | `other_gold_trout` | Cordon points C3, C6 and C7, junctions J1 and J12 | `runpod-cordon-pod.yml`, on that branch |
 | `main` | none | The code that both share | |
 
 - A push to one of the two branches restarts its own Pod with the new code, then loads and starts its videos. The other Pod is
@@ -73,7 +73,9 @@ no Pod has that name: no Pod is created, and no other Pod is changed.
 | Point | Date | Cameras | Counted |
 | :--- | :--- | :--- | :--- |
 | C3 Bastian Mawatha / Olcott Mawatha | Saturday 2026-12-19 | C16 Lens 1 | Inbound traffic (M2 + M3 + M7), by one line across Bastian Mawatha |
+| C6 New Moor Street / Saunders Place | Thursday 2026-12-17 | C21 Lens 2 | Outbound traffic (M1 + M3 + M6), by one line across New Moor Street east |
+| C7 Central Road / Saunders Place | Thursday 2026-12-17 | C18 Lens 2 | Inbound traffic (M1 + M2), by one line across Central Road east |
 
 - The sheets `C3_Cordon_Weekday.csv` and `C3_Cordon_Weekend.csv` have the tabs of the THRIVE "Cordon" workbook, one below the
   other. The date of a video decides which of them it goes to.
-- The line gives the inbound total. The tabs of the single movements M1 to M7 stay empty.
+- The line gives the inbound total, or the outbound total of C6. The tabs of the single movements stay empty.

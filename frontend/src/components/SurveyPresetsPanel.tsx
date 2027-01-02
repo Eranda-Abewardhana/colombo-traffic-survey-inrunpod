@@ -41,8 +41,8 @@ interface GroupDef {
 
 const isS4S5 = (v: DefaultVideoPreset) => v.dataset === "s4_s5";
 const isJunction = (v: DefaultVideoPreset) => /^j\d+$/.test(v.dataset ?? "");
-const isC3 = (v: DefaultVideoPreset) => v.dataset === "c3";
-const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJunction(v) || isC3(v);
+const isCordonPoint = (v: DefaultVideoPreset) => /^c\d+$/.test(v.dataset ?? "");
+const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJunction(v) || isCordonPoint(v);
 
 const isDay4 = (v: DefaultVideoPreset) =>
   !isFolderSet(v) && (v.dataset === "day4" || v.date === "2026-12-19");
@@ -106,7 +106,19 @@ const VIDEO_GROUPS: GroupDef[] = [
     id: "C3",
     label: "C3 Cordon · C16",
     sublabel: "Bastian Mw / Olcott Mw · Dec 19 · one inbound line (M2 + M3 + M7)",
-    match: (v) => isC3(v),
+    match: (v) => v.dataset === "c3",
+  },
+  {
+    id: "C6",
+    label: "C6 Cordon · C21",
+    sublabel: "New Moor St / Saunders Pl · Dec 17 · one outbound line (M1 + M3 + M6)",
+    match: (v) => v.dataset === "c6",
+  },
+  {
+    id: "C7",
+    label: "C7 Cordon · C18",
+    sublabel: "Central Rd / Saunders Pl · Dec 17 · one inbound line (M1 + M2)",
+    match: (v) => v.dataset === "c7",
   },
   {
     id: "DAY4_RTX4090",
@@ -207,8 +219,9 @@ const VIDEO_GROUPS: GroupDef[] = [
 ];
 
 /** The first corridor, junction or cordon point of a pod that has such folders. */
+const cordonPlace = (ds?: string) => ds?.match(/^c\d+(?=_|$)/)?.[0].toUpperCase();
 const firstFolderPlace = (presets: PresetsPayload | null) =>
-  presets?.active_dataset?.startsWith("c3") ? "C3" : presets?.places.find((p) => /^[SJ]\d+$/.test(p.place_code))?.place_code;
+  cordonPlace(presets?.active_dataset) ?? presets?.places.find((p) => /^[SJ]\d+$/.test(p.place_code))?.place_code;
 
 function ModeBadge({ mode }: { mode: CountMode }) {
   const isBoth = mode === "both";
@@ -251,8 +264,8 @@ export default function SurveyPresetsPanel({
       ? "J5_1215"
       : ds === "j12"
       ? "J12"
-      : ds?.startsWith("c3")
-      ? "C3"
+      : cordonPlace(ds)
+      ? cordonPlace(ds)!
       : ds === "s5"
       ? "S5_C20"
       : ds === "s4"
@@ -425,12 +438,14 @@ export default function SurveyPresetsPanel({
                 : `Colombo Survey Presets — All ${presets.videos.length} Videos (C5–C11 / S6)`}
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              {presets.active_dataset?.startsWith("c3") ? (
+              {cordonPlace(presets.active_dataset) ? (
                 <>
-                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>C16_Lens1</b>. One line across Bastian Mawatha counts the{" "}
-                  <b style={{ color: "var(--ui-text)" }}>inbound</b> traffic.
-                  {presets.active_dataset !== "c3" && (
+                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> (C16_Lens1),{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C6</b> (C21_Lens2) &amp; <b style={{ color: "var(--ui-accent)" }}>C7</b>{" "}
+                  (C18_Lens2) are cordon points. One line across the road counts the{" "}
+                  <b style={{ color: "var(--ui-text)" }}>inbound</b> traffic of C3 and C7 and the{" "}
+                  <b style={{ color: "var(--ui-text)" }}>outbound</b> traffic of C6.
+                  {presets.active_dataset?.includes("_j") && (
                     <>
                       {" "}
                       <b style={{ color: "var(--ui-accent)" }}>J1 &amp; J12</b> are junctions: every camera view counts the turning
@@ -451,7 +466,7 @@ export default function SurveyPresetsPanel({
                 <>
                   Mapped by Place &amp; Camera ID with diagram-verified{" "}
                   <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> cordon rules.{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C18 (C7), C36 (C9/S6) &amp; C2 (C11)</b> ship with multi-arm O–D Gates enabled by default;{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C36 (C9/S6) &amp; C2 (C11)</b> ship with multi-arm O–D Gates enabled by default;{" "}
                   other cameras auto-detect their yellow boundary (editable in UI).
                 </>
               )}
