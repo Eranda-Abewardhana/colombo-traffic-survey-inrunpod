@@ -25,7 +25,7 @@ from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
 from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
-    JUNCTION_VIEWS,
+    JUNCTION_SURVEYS,
     PLACE_BY_CODE,
     describe_arm_role,
     detect_camera_id,
@@ -390,12 +390,12 @@ def draw_od_panel(
     place_code: str = "",
     od_movement_counts: Optional[Counter] = None,
 ) -> None:
-    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary & legend box on the frame. A junction (J2) has
+    """Draws a crisp 4-row Inbound / Outbound / Internal / External summary & legend box on the frame. A junction (J2, ...) has
     one row per turning movement instead."""
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     row_h = int(26 * z)
-    junction = place_code in JUNCTION_VIEWS
+    junction = place_code in JUNCTION_SURVEYS
     turning = sorted((od_movement_counts or {}).items()) if junction else []
     has_mvs = bool(od_movement_counts) and not junction
     pw = int((230 if junction else 335) * z)
@@ -549,6 +549,8 @@ def draw_panel(
     z = max(H / 1080.0, 0.55)
     now, whole = Counter(), Counter()
     for (j, d, category), v in live.items():
+        if count_mode == "internal":
+            d = "internal"  # a junction: inbound, outbound and through vehicles in one column
         if category in vbgr:
             whole[(d, category)] += v
             if j == k:
@@ -614,7 +616,7 @@ def draw_panel(
         cols_x = [14, 230, 395] + ([530] if settings.show_co2 else [])
         pw = int((620 if settings.show_co2 else 520) * z)
         headers = ["VEHICLE", f"{im}m {dir_short['out']}", f"ALL {dir_short['out']}"] + (["CO2 kg"] if settings.show_co2 else [])
-    elif count_mode == "internal":  # a junction: its movements have no inbound and outbound
+    elif count_mode == "internal":  # a junction: all its vehicles, the movements have their own list
         active_dirs = ("internal",)
         cols_x = [14, 185, 305] + ([425] if settings.show_co2 else [])
         pw = int((515 if settings.show_co2 else 420) * z)
@@ -944,6 +946,8 @@ def resolve_counting_lines(jobs: List[Dict[str, Any]], pool: DetectorPool, setti
             if not job.get("line_source"):
                 job["line_source"] = "preset yellow boundary"
             job.setdefault("auto_line", job["line"])
+        elif job.get("gates"):  # the gates count; the line is only a place holder, so there is nothing to search
+            job.update(line=[[0.10, 0.60], [0.90, 0.60]], inbound="down", auto_line=None, line_source="arm gates")
         else:
             LOG.info("LINE", f"Auto-detecting yellow counting line boundary on Video {job['no']} ({job['name']})...")
             job["auto_line"] = suggest_line(

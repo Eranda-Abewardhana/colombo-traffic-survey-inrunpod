@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import itertools
 import os
 from pathlib import Path
 import re
@@ -261,6 +262,47 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
             "D->B": {"id": "M9", "type": "internal"},
         },
     },
+    "J5": {
+        "arms": ["A", "B", "C", "D"],
+        "arm_labels": {
+            "A": "Lotus Road north (Olcott Mw side) (LK016)",
+            "B": "D. R. Wijewardena Mw (LK017)",
+            "C": "Lotus Road south (LK011)",
+            "D": "York Street (N025 side) (LK018)",
+        },
+        "arm_zones": {"A": "inside", "B": "outside", "C": "outside", "D": "inside"},
+        "entry_only_arms": [],
+        "exit_only_arms": ["D"],
+        # Numbered as in the "J5_C2 Movements" PDFs and the J5_Junction workbooks. Also cordon station C2.
+        "strict_movements": True,
+        "od_movements": {
+            "A->D": {"id": "M1", "type": "internal"},
+            "A->C": {"id": "M2", "type": "outbound"},
+            "A->B": {"id": "M3", "type": "outbound"},
+            "B->D": {"id": "M4", "type": "inbound"},
+            "B->C": {"id": "M5", "type": "external"},
+            "C->D": {"id": "M6", "type": "inbound"},
+        },
+    },
+    "J12": {
+        "arms": ["A", "B", "C"],
+        "arm_labels": {
+            "A": "Sea Beach Road north (LK042)",
+            "B": "Beach Street (LK041)",
+            "C": "Sea Beach Road south (LK043)",
+        },
+        "arm_zones": {"A": "outside", "B": "inside", "C": "inside"},
+        "entry_only_arms": [],
+        "exit_only_arms": ["B"],
+        # Numbered as in "J12 Movements.pdf" and the J12_Junction workbooks.
+        "strict_movements": True,
+        "od_movements": {
+            "A->C": {"id": "M1", "type": "inbound"},
+            "A->B": {"id": "M2", "type": "inbound"},
+            "C->A": {"id": "M3", "type": "outbound"},
+            "C->B": {"id": "M4", "type": "internal"},
+        },
+    },
 }
 
 CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
@@ -407,9 +449,15 @@ _C18_DEC19_GATES: List[Dict[str, Any]] = [
 # Junctions filmed by several cameras. No camera sees every movement, so each video is counted for the movements listed for
 # its view only. A movement that two views show is taken from the first of its "sources", never added up (see junction.py).
 # The views are numbered as in the survey PDF; "camera" is how the file names start.
-_J2_GATES: Dict[int, List[Dict[str, Any]]] = {
-    view: [{"arm": arm, "line": line, "label": PLACE_OD_SPECS["J2"]["arm_labels"][arm]} for arm, line in gates.items()]
-    for view, gates in {
+def _arm_gates(code: str, views: Dict[int, Dict[str, List[List[float]]]]) -> Dict[int, List[Dict[str, Any]]]:
+    """The gates of every camera view of a junction: arm -> line."""
+    labels = PLACE_OD_SPECS[code]["arm_labels"]
+    return {view: [{"arm": arm, "line": line, "label": labels[arm]} for arm, line in gates.items()] for view, gates in views.items()}
+
+
+_J2_GATES = _arm_gates(
+    "J2",
+    {
         1: {
             "A": [[0.030, 0.600], [0.030, 0.690]],
             "B": [[0.270, 0.500], [0.405, 0.450], [0.430, 0.475], [0.540, 0.475], [0.600, 0.410]],
@@ -434,110 +482,371 @@ _J2_GATES: Dict[int, List[Dict[str, Any]]] = {
             "C": [[0.330, 0.255], [0.800, 0.560], [0.830, 0.690]],
             "D": [[0.230, 0.970], [0.330, 0.750], [0.820, 0.720]],
         },
-    }.items()
-}
+    },
+)
 
-JUNCTION_VIEWS: Dict[str, Dict[str, Any]] = {
-    "J2": {
-        "views": [
-            {
-                "view": 1,
-                "camera": "Camera22_Lens1",
-                "folder_id": "1rMo2mhILvUCafN7jGI5dcsD4wIVfZOJH",
-                "movements": ["M2", "M7"],
-                "gates": _J2_GATES[1],
-                "videos": {  # 2026-12-12, hour -> file
-                    7: "17PhOlb6Zv27BZg-VvRUSFMbZOYSI2JxR",
-                    8: "1geOVVVIBUrv2BSv5T2YnER01aZy6jIVA",
-                    9: "1iwEoeUaD_2AciOomo9txpMibf2Ch1DGR",
-                    10: "1uAbpwVqlKSiU9LJ7gBpZ0FLMK1_K7ZmB",
-                    11: "1-fZPRSKuJ7p9y99R9oZ1ISvVd-i09d_v",
-                    12: "1s85KVEv-JrUgjvBo_iebnyK0550ZFDG5",
-                    13: "1Zbk89pIMuegaV9pg2ifHUYq9ns3fLDag",
-                    14: "10q8RZIzhlPyz_FrGq123Q8aOriDp0c_W",
-                    15: "1wA6jqgmy8pXE2ESmC65Xqe2T_iqJoX7Y",
-                    16: "1lmkQuWrVxQss_FqpccjonWVhc6gjy6uv",
-                    17: "13DOrOmr1C2hio3ym7hlAqsZ_FZhPdzgJ",
-                    18: "1g2HuRcOY1yY0mNwAidZ3c1bM_tgFmQ6U",
-                },
-            },
-            {
-                "view": 2,
-                "camera": "Camera2_Lens2",
-                "folder_id": "1_M4ZsYBr59UDxKF8cQSRy4ZnSghhda77",
-                "movements": ["M1"],
-                "gates": _J2_GATES[2],
-                "videos": {  # 2026-12-12, hour -> file
-                    8: "1FPCq7E431ICh4VV51VhoEwo6eDOJhe0z",
-                    9: "1eW-i3xHPjrcunsT8LSa3_9-_a92I_uSn",
-                    10: "1onnxXXI6ASnmJg5re8ukTcA_kIdARPkE",
-                    11: "1YVHg_z0mkeE2ZeBCRjANH1HDTyEqvIjn",
-                    12: "1_-U1uenlL4ji9-k8KZU3ovS5uLjw4M7s",
-                    13: "1kd2XSvgceiTST9UPFFI4WdHnJe6Io0w_",
-                    14: "1KdAhsrVQpFP6726GC95VX8NDUoasr8Q1",
-                    15: "1UjkCRY-R0IYcUghzibHp_pAfVXlPnrtW",
-                    16: "1IGxzHw2mikvXszXSPU3fMD1yJGZQbX57",
-                    17: "1J8mbtVoitzZfoMkWhibj54LXbm-b8xIU",
-                    18: "1YZ28jFC526LNwy4fqauAFYuZiIn-vcQb",
-                },
-            },
-            {
-                "view": 3,
-                "camera": "Camera14_Lens2",
-                "folder_id": "10_6eCc4mfWCVUknMJSGXI3uf6s9Kk2qk",
-                "movements": ["M3", "M4", "M5", "M6", "M7", "M8", "M9"],
-                "gates": _J2_GATES[3],
-                "videos": {  # 2026-12-12, hour -> file
-                    7: "1VwPoVtlsAYlm8p55ntaE9PyCcwAyPwHt",
-                    8: "1YL1OLQJuF-3k1DEOTR5PxYpgtnxq4QVa",
-                    9: "1yEJFoM8wjY2Dx9jBUvoezciHu1p-MtOR",
-                    10: "1WU8vXknOxqPFSScSmaWnylNiMIMmyTfi",
-                    11: "1SF4mCw0yhCIC_Ye7BPZNl9FUN7dWWIKk",
-                    12: "1uW2Oc3KBgUYcwxBag7a1Ba48VoycpKY3",
-                    13: "1ab42LGeUTU5IRzld2Cd_I1FHB1nDwpIl",
-                    14: "1eJSZ_QHPCEPNXAzecERReugZEWaWF4wq",
-                    15: "1a9rebJHI9sNgAF5ouluma16idOinXry1",
-                    16: "1O0TSshA9Q7Ph1w51dpImcSmm-QHaB4DB",
-                    17: "1r921vUlIWBgYvPBpLmP9TGiTNRF2xOT0",
-                    18: "1i2O3brNUC5U_RmSIyrB4r-G1Oz8pUGUL",
-                },
-            },
-            {
-                "view": 4,
-                "camera": "Camera22_Lens2",
-                "folder_id": "100MlCIdRnEtnD3MAMoH6DIHZsAPoBLRQ",
-                "movements": ["M2", "M5", "M6", "M7"],
-                "gates": _J2_GATES[4],
-                "videos": {  # 2026-12-12, hour -> file
-                    7: "105eNpQvxPnAtnU34yDlV-zXOBXr9W_ol",
-                    8: "1Gkd5WHTbpUUJjZtNcnl6pEhcYSpyhHj2",
-                    9: "1eQJxG7Z0_c1bSJDg-uzfBDXqTK9nrWrw",
-                    10: "1wzoLx4IcnymucWTHRQe-lT4cnLpCwqFK",
-                    11: "1lfS2rCXwQ_o3DjrK4Vgwm4iki7CZnJqY",
-                    12: "1q-3zWr8VCVrHunJKwO763ndUDZh1Regi",
-                    13: "1xl4NVfaBz1PNjQahpoqPowg9epKFlXCi",
-                    14: "1ZFvaX_C9JPw3ZQ30ue21EQXvN5dhVHPg",
-                    15: "14XFc49AaQFsCKzwkYnr866iGTo2fVIG3",
-                    16: "1dniMi3ey2QBt6RRHt1c91dPVr3WgAceF",
-                    17: "1MZ1iEC7aixiUgXUtReaqY2r4z9Ca3V2o",
-                    18: "1xGYEKoJkW9ZwOE5OXtRBphzxtOeP56Q-",
-                },
-            },
-        ],
-        "sources": {
-            "M1": [2], "M2": [1, 4], "M3": [3], "M4": [3], "M5": [3, 4], "M6": [3, 4], "M7": [1, 3, 4], "M8": [3], "M9": [3],
+# Weekday: two cameras, each with two lenses, on the corners of Lotus Road.
+_J5_TUESDAY_GATES = _arm_gates(
+    "J5",
+    {
+        1: {
+            "A": [[0.370, 0.405], [0.620, 0.380]],
+            "B": [[0.930, 0.340], [0.930, 0.560]],
+            "C": [[0.930, 0.580], [0.900, 0.930], [0.350, 0.930]],
+            "D": [[0.060, 0.420], [0.060, 0.950]],
+        },
+        2: {
+            "A": [[0.420, 0.455], [0.500, 0.470], [0.620, 0.450]],
+            "B": [[0.930, 0.460], [0.930, 0.930]],
+            "C": [[0.060, 0.570], [0.060, 0.950]],
+            "D": [[0.060, 0.420], [0.060, 0.550]],
+        },
+        3: {
+            "A": [[0.040, 0.430], [0.040, 0.540]],
+            "B": [[0.060, 0.405], [0.300, 0.410]],
+            "C": [[0.870, 0.430], [0.870, 0.700]],
+            "D": [[0.060, 0.600], [0.060, 0.930], [0.720, 0.930]],
+        },
+        4: {
+            "A": [[0.925, 0.360], [0.925, 0.525]],
+            "B": [[0.925, 0.540], [0.900, 0.930], [0.450, 0.930]],
+            "C": [[0.080, 0.460], [0.100, 0.800]],
+            "D": [[0.210, 0.400], [0.250, 0.460], [0.410, 0.462], [0.470, 0.390]],
         },
     },
+)
+
+# Weekend: one camera with two lenses on the corner of York Street.
+_J5_SATURDAY_GATES = _arm_gates(
+    "J5",
+    {
+        1: {
+            "A": [[0.070, 0.420], [0.290, 0.410], [0.310, 0.350]],
+            "B": [[0.660, 0.370], [0.670, 0.475], [0.930, 0.475]],
+            "C": [[0.940, 0.500], [0.940, 0.930], [0.400, 0.930]],
+            "D": [[0.050, 0.430], [0.050, 0.950]],
+        },
+        2: {
+            "A": [[0.040, 0.470], [0.040, 0.600]],
+            "B": [[0.050, 0.440], [0.160, 0.455]],
+            "C": [[0.760, 0.450], [0.740, 0.720]],
+            "D": [[0.040, 0.630], [0.040, 0.930], [0.660, 0.930]],
+        },
+    },
+)
+
+_J12_GATES = _arm_gates(
+    "J12",
+    {
+        1: {
+            "A": [[0.060, 0.440], [0.060, 0.950]],
+            "B": [[0.200, 0.505], [0.460, 0.495]],
+            "C": [[0.930, 0.440], [0.930, 0.950]],
+        },
+        2: {
+            "A": [[0.000, 0.320], [0.050, 0.500], [0.200, 0.960]],
+            "B": [[0.730, 0.430], [0.980, 0.500]],
+            "C": [[0.940, 0.500], [0.870, 0.920], [0.300, 0.920]],
+        },
+    },
+)
+
+# A junction can be filmed on several days, from other places: every survey has its own camera views.
+JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
+    "J2": [
+        {
+            "date": "2026-12-12",
+            "views": [
+                {
+                    "view": 1,
+                    "camera": "Camera22_Lens1",
+                    "folder_id": "1rMo2mhILvUCafN7jGI5dcsD4wIVfZOJH",
+                    "movements": ["M2", "M7"],
+                    "gates": _J2_GATES[1],
+                    "videos": {  # 2026-12-12, hour -> file
+                        7: "17PhOlb6Zv27BZg-VvRUSFMbZOYSI2JxR",
+                        8: "1geOVVVIBUrv2BSv5T2YnER01aZy6jIVA",
+                        9: "1iwEoeUaD_2AciOomo9txpMibf2Ch1DGR",
+                        10: "1uAbpwVqlKSiU9LJ7gBpZ0FLMK1_K7ZmB",
+                        11: "1-fZPRSKuJ7p9y99R9oZ1ISvVd-i09d_v",
+                        12: "1s85KVEv-JrUgjvBo_iebnyK0550ZFDG5",
+                        13: "1Zbk89pIMuegaV9pg2ifHUYq9ns3fLDag",
+                        14: "10q8RZIzhlPyz_FrGq123Q8aOriDp0c_W",
+                        15: "1wA6jqgmy8pXE2ESmC65Xqe2T_iqJoX7Y",
+                        16: "1lmkQuWrVxQss_FqpccjonWVhc6gjy6uv",
+                        17: "13DOrOmr1C2hio3ym7hlAqsZ_FZhPdzgJ",
+                        18: "1g2HuRcOY1yY0mNwAidZ3c1bM_tgFmQ6U",
+                    },
+                },
+                {
+                    "view": 2,
+                    "camera": "Camera2_Lens2",
+                    "folder_id": "1_M4ZsYBr59UDxKF8cQSRy4ZnSghhda77",
+                    "movements": ["M1"],
+                    "gates": _J2_GATES[2],
+                    "videos": {  # 2026-12-12, hour -> file
+                        8: "1FPCq7E431ICh4VV51VhoEwo6eDOJhe0z",
+                        9: "1eW-i3xHPjrcunsT8LSa3_9-_a92I_uSn",
+                        10: "1onnxXXI6ASnmJg5re8ukTcA_kIdARPkE",
+                        11: "1YVHg_z0mkeE2ZeBCRjANH1HDTyEqvIjn",
+                        12: "1_-U1uenlL4ji9-k8KZU3ovS5uLjw4M7s",
+                        13: "1kd2XSvgceiTST9UPFFI4WdHnJe6Io0w_",
+                        14: "1KdAhsrVQpFP6726GC95VX8NDUoasr8Q1",
+                        15: "1UjkCRY-R0IYcUghzibHp_pAfVXlPnrtW",
+                        16: "1IGxzHw2mikvXszXSPU3fMD1yJGZQbX57",
+                        17: "1J8mbtVoitzZfoMkWhibj54LXbm-b8xIU",
+                        18: "1YZ28jFC526LNwy4fqauAFYuZiIn-vcQb",
+                    },
+                },
+                {
+                    "view": 3,
+                    "camera": "Camera14_Lens2",
+                    "folder_id": "10_6eCc4mfWCVUknMJSGXI3uf6s9Kk2qk",
+                    "movements": ["M3", "M4", "M5", "M6", "M7", "M8", "M9"],
+                    "gates": _J2_GATES[3],
+                    "videos": {  # 2026-12-12, hour -> file
+                        7: "1VwPoVtlsAYlm8p55ntaE9PyCcwAyPwHt",
+                        8: "1YL1OLQJuF-3k1DEOTR5PxYpgtnxq4QVa",
+                        9: "1yEJFoM8wjY2Dx9jBUvoezciHu1p-MtOR",
+                        10: "1WU8vXknOxqPFSScSmaWnylNiMIMmyTfi",
+                        11: "1SF4mCw0yhCIC_Ye7BPZNl9FUN7dWWIKk",
+                        12: "1uW2Oc3KBgUYcwxBag7a1Ba48VoycpKY3",
+                        13: "1ab42LGeUTU5IRzld2Cd_I1FHB1nDwpIl",
+                        14: "1eJSZ_QHPCEPNXAzecERReugZEWaWF4wq",
+                        15: "1a9rebJHI9sNgAF5ouluma16idOinXry1",
+                        16: "1O0TSshA9Q7Ph1w51dpImcSmm-QHaB4DB",
+                        17: "1r921vUlIWBgYvPBpLmP9TGiTNRF2xOT0",
+                        18: "1i2O3brNUC5U_RmSIyrB4r-G1Oz8pUGUL",
+                    },
+                },
+                {
+                    "view": 4,
+                    "camera": "Camera22_Lens2",
+                    "folder_id": "100MlCIdRnEtnD3MAMoH6DIHZsAPoBLRQ",
+                    "movements": ["M2", "M5", "M6", "M7"],
+                    "gates": _J2_GATES[4],
+                    "videos": {  # 2026-12-12, hour -> file
+                        7: "105eNpQvxPnAtnU34yDlV-zXOBXr9W_ol",
+                        8: "1Gkd5WHTbpUUJjZtNcnl6pEhcYSpyhHj2",
+                        9: "1eQJxG7Z0_c1bSJDg-uzfBDXqTK9nrWrw",
+                        10: "1wzoLx4IcnymucWTHRQe-lT4cnLpCwqFK",
+                        11: "1lfS2rCXwQ_o3DjrK4Vgwm4iki7CZnJqY",
+                        12: "1q-3zWr8VCVrHunJKwO763ndUDZh1Regi",
+                        13: "1xl4NVfaBz1PNjQahpoqPowg9epKFlXCi",
+                        14: "1ZFvaX_C9JPw3ZQ30ue21EQXvN5dhVHPg",
+                        15: "14XFc49AaQFsCKzwkYnr866iGTo2fVIG3",
+                        16: "1dniMi3ey2QBt6RRHt1c91dPVr3WgAceF",
+                        17: "1MZ1iEC7aixiUgXUtReaqY2r4z9Ca3V2o",
+                        18: "1xGYEKoJkW9ZwOE5OXtRBphzxtOeP56Q-",
+                    },
+                },
+            ],
+            "sources": {
+                "M1": [2], "M2": [1, 4], "M3": [3], "M4": [3], "M5": [3, 4], "M6": [3, 4], "M7": [1, 3, 4], "M8": [3], "M9": [3],
+            },
+        },
+    ],
+    "J5": [
+        {
+            "date": "2026-12-15",
+            "views": [
+                {
+                    "view": 1,
+                    "camera": "C32_Lens1",
+                    "folder_id": "1VNlQEDMUQzRBZxySsQOwOfYToL3NoW4Q",
+                    "movements": ["M1", "M4"],
+                    "gates": _J5_TUESDAY_GATES[1],
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1D4VqoqUBVUI03Do5COWJODCdpqaOn--z",
+                        8: "1G_8W6xbxaVuhrlNPzjH5t17NFfL28eFv",
+                        9: "1DJdNVJfsn1rK3FfLR2gFu-n2xRdepqZh",
+                        10: "1GoWeeTDZxoGlzgF5fx4-ogAnZ2cSFvf7",
+                        11: "1cddzJo4TxEWAV9yA-OYcIr-eXZAhAj0G",
+                        12: "1K8OdeP8mSEMalcohYhhuzb6f05WMFJ17",
+                        13: "1qeixN7ctlaswFGqdfha7B2Kc_1ohRtrr",
+                        14: "1PBaD7-Pb3_ARya0w8-C0Fc_y8NLqOKIy",
+                        15: "1l3RagVr8ODVeeCF1Ylj_zhmmaLMpcmOw",
+                        16: "1ee1pFiuAcgTDjUCxH8vZR1nGfSuPauBh",
+                        17: "1GRPOeXooXbWUnhC-zTJvFaaPH55mR6OW",
+                        18: "1_8yHdEZWJBOX2hFOnVzo3NNGwnXvse5R",
+                    },
+                },
+                {
+                    "view": 2,
+                    "camera": "C9_Lens1",
+                    "folder_id": "1tlI0sEFb0jhkWKJDHXmjTGoplFxgqsFE",
+                    "movements": ["M3"],
+                    "gates": _J5_TUESDAY_GATES[2],
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "11anbYXHP2P8Hue8z1CC6rWsSCggSaa8t",
+                        8: "15LcJ2RZt-_7DbAgDm_2Glgn1OIQM6AEz",
+                        9: "1uDz3lGNIyEafaD_EIEDpysrL69EMRvXW",
+                        10: "1ryl-3bb-vTNkAtvJFXy2MVgA1ErM04zu",
+                        11: "1UvSxmAqRaNvoqNE4-9MrNtKmPfD1Yd-z",
+                        12: "14B-AcMVe94X7DN7VrZToo4W6kEWjW9d7",
+                        13: "13CJ-gIatBYXYd1A5w_Zpe4p5WAITFLSm",
+                        14: "1tO8n0fVT3jTpmpoSRMmRd6xrzeThnvs4",
+                        15: "1Ct0WnLLaLB8XnLEyVhZjy3I-Mmox6VTN",
+                        16: "18UF24aLE2AKlwrbrxhvFOWxMtzltVNUp",
+                        17: "1opg72Mdzsemyesi2Y4oU248K7K1bltKi",
+                        18: "1a2TVZqbAGPoas2G3SvGRbEHHSQh9Doqq",
+                    },
+                },
+                {
+                    "view": 3,
+                    "camera": "C32_Lens2",
+                    "folder_id": "16wLLCEWiIf3fZixC6A-SAl5EE36EBLkd",
+                    "movements": ["M6"],
+                    "gates": _J5_TUESDAY_GATES[3],
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1IKLYxFubi-4dsZ0Hm1n1ID3M0RW555YA",
+                        8: "1ZYyyuM8i3QDyKv61piI6y9Ptnh9II7rc",
+                        9: "1x3MApSznXrCpptcGKMKdQtqrJWK8fO9U",
+                        10: "1AUuve5rTBE7099CwNLSCUgbscpt0S1xf",
+                        11: "1GeNRRp5fpAdO9bqzSCJXgIA1diwOtB3e",
+                        12: "1ChZ0UgNDUsihOFiVWNz0ug95wlsN0C4u",
+                        13: "1GAaupJAH3NoGG07GLyk2-EKn7PE33NWN",
+                        14: "1qx0HkbtbJVTzbfVZqc5GRHxIO_DA8FM0",
+                        15: "1jVrb4FD7TPavqGvplBiU3Xnpjo9tpM7q",
+                        16: "1BlGpUD4WrvB6ul-aI27_zKk9T3RPnhkA",
+                        17: "1ZwMOtiqrUUGxJVugIQB3xQQ4_Dg4yJ5R",
+                        18: "17spdcA55uTic-EGDJju4e2igsofJv11C",
+                    },
+                },
+                {
+                    "view": 4,
+                    "camera": "C9_Lens2",
+                    "folder_id": "1QdkUzB3-Z5K4N8atITpsC2pbg1XywV5t",
+                    "movements": ["M2", "M4", "M5"],
+                    "gates": _J5_TUESDAY_GATES[4],
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1ucPUh-ATwy29VKqoxItv_LbD8S9y8-nK",
+                        8: "1nDzBmfyzU5WRp9Z1jKDorVZKc-CySwOg",
+                        9: "1y7tsYjgh3fKaCf8SXg8nRVDsdvZbLNpw",
+                        10: "1k4sdl2BJ3Zh6Vs6vJAnWV5zEBO6iHPPF",
+                        11: "1hUOqrm_ITCgxYATvWDkoin2oGnxScHpg",
+                        12: "1DLgC-U3HSTzRkR-1KxuaxhcSeMEid8qQ",
+                        13: "1xt3q-8mxlSWsmKBBF7mhKwQETrQrdgf7",
+                        14: "1u7cv5RR5psWBeRt1YyLjc0Lp_KJnblhr",
+                        15: "1ssHZxB5Yl-HkumvvrwbSbDkxyVq2v-xy",
+                        16: "1c-kTF6hLlXTH4VsguezGXdAxj-S7GQT3",
+                        17: "1pqbu0FBi2-OYF5Be_pJwJDZl9XDNS0aG",
+                        18: "1dbD4_fRW_YwDweVX_eqdeJDkna5v0AHB",
+                    },
+                },
+            ],
+            "sources": {"M1": [1], "M2": [4], "M3": [2], "M4": [4, 1], "M5": [4], "M6": [3]},
+        },
+        {
+            "date": "2026-12-12",
+            "views": [
+                {
+                    "view": 1,
+                    "camera": "Camera28_Lens1",
+                    "folder_id": "1JObK6KSzIdvxzUmywl4ywScyee_rBk_r",
+                    "movements": ["M1", "M2", "M3", "M4", "M5"],
+                    "gates": _J5_SATURDAY_GATES[1],
+                    "videos": {  # 2026-12-12, hour -> file
+                        7: "1eOptGyEAwRLro6mag7y6N6bGonAYV6k3",
+                        8: "1650--3RI8LM78b_CRqGM-uJmvmp3sFbh",
+                        9: "1Q6FkVGYR7FXrIh_hpGLvJdex0ERj4u8l",
+                        10: "1uYK7DsJOjK7JKOUZeNDx_2xjR1HIstgu",
+                        11: "1lw8_OsKCfzvHjGjlEPIJrwOc6FtnCklO",
+                        12: "1hWklKIGJGrtX5KC1T5UNe7gJX6w76j79",
+                        13: "1p38EY8KTtZeLbUXvk45IjtpQ6P0375n6",
+                        14: "1SHF6-5K4E_c67AyhG1nJg7Lk1thytF1j",
+                        15: "1n6AqUI1G_Le03RpsC9tmbwFHmUpQ-vFW",
+                        16: "1BjGqk4YvFsmly8DxlUnJ3ZSOKGk07Kqf",
+                        17: "1mZJONQ-s3cC32STxTtG8Yeg0QFe6yTwR",
+                        18: "1Ml7Qsi-z4uz57Lk0B7gNTz2vY7zPly1x",
+                    },
+                },
+                {
+                    "view": 2,
+                    "camera": "Camera28_Lens2",
+                    "folder_id": "11GkhCHQcF8u50dauZNgQr9cWs5czBA9U",
+                    "movements": ["M6"],
+                    "gates": _J5_SATURDAY_GATES[2],
+                    "videos": {  # 2026-12-12, hour -> file
+                        7: "1u_qZo_RnrGPHpG3GYtXU3T2mPn2NgP1b",
+                        8: "1300Mx-4t_ASlUlvrb0WNFLCXaKaGruvV",
+                        9: "1VH28YZsB9FgtqVKG1wcXHruMnpQfuXDg",
+                        10: "1j2KS4z3gcq5diuChm9ffhwzNhdxGfbrL",
+                        11: "1AmqulYkiZsEIv1V1uv_yQ9Y7KkRt59Uq",
+                        12: "1CoaKHIUX4cEvkBYO-1jhmuPAnQNJ2zoe",
+                        13: "1pAfOYpDsYB2DyGCONE2qpLmS-rQTBkyI",
+                        14: "1iRhuRrUn1vcAOOEAkaS0gulN7U6FoV38",
+                        15: "1ZrsvA_YhxR6JxYZpU3VIpK4TPetSBMZs",
+                        16: "16v7TSdyzF2nN1hXEf4Cxks3d4Uquxf68",
+                        17: "1icdGKw33LdqPVxf9Y1Fr3nkCiRGspjdX",
+                        18: "1dphbww4d0TEibT-vfpueMqyksGxxN4MP",
+                    },
+                },
+            ],
+            "sources": {"M1": [1], "M2": [1], "M3": [1], "M4": [1], "M5": [1], "M6": [2]},
+        },
+    ],
+    "J12": [
+        {
+            "date": "2026-12-19",
+            "views": [
+                {
+                    "view": 1,
+                    "camera": "C38_Lens1",
+                    "folder_id": "1yzT6cK3EvZb-O0renDAGU6C3YHPMjL-G",
+                    "movements": ["M1", "M4"],
+                    "gates": _J12_GATES[1],
+                    "videos": {  # 2026-12-19, hour -> file
+                        7: "1ds3rufR8CgxF-SaWIyhP83V-ZpLK_vq3",
+                        8: "1SO_u0PSkLwJUkVJjgug1BsWzqFInoqhg",
+                        9: "1OMYNZharijQVWHUrAdQk_9NkvMIS_MgJ",
+                        10: "1pkv7VsfFGh6jismfLCmWXS6Z6vX3zvKN",
+                        11: "1iRoi1mwOZmhPgWyMbRB5DxIJjUjwnCmb",
+                        12: "156qFdkBhpePw-4znsLHtGMzpIk_atLut",
+                        13: "1PXk3YXDgcmcD-zM-AVfdy5eXf40FaDf9",
+                        14: "1cMW0xlN41d_xGc1b7nPMRCQwWQH4cpDw",
+                        15: "1v4q86LhPo529SH313XjM7Q35FOMAMe-v",
+                        16: "1PVCqOezV9VVhCjReSAll3NIDeEcEa5ZY",
+                        17: "14rYiE_aKAD07a_auD_KAzVNP9M25uXXd",
+                        18: "1sVweKQszl2wAP1rMRLBPq9QJMfGRbbBF",
+                    },
+                },
+                {
+                    "view": 2,
+                    "camera": "C38_Lens2",
+                    "folder_id": "1kdAXOwgma3YeL4sQiATY3bCeJS5b6hYw",
+                    "movements": ["M2", "M3"],
+                    "gates": _J12_GATES[2],
+                    "videos": {  # 2026-12-19, hour -> file
+                        7: "1b9-m9QNyE7IVseH7gSzzI44uN1MD6EcZ",
+                        8: "177IdVnCip9gH-5X9_fCtzpK3ooPd4ZS5",
+                        9: "1XlW-_IZxv7uGbB2z_hPRN7AkLRpzjGRK",
+                        10: "1R7LZ19oAuyFb18YfYFcC6LuSLq1g-WxX",
+                        11: "13_WTFndynE7oQJicacg_0WkRYvxT0rSK",
+                        12: "1CNyqSDAUkA6vn7V3Qf8HhDTtN7sUR12T",
+                        13: "16XBve5B07092M5Ecc7cosQHJ5DgOkV9A",
+                        14: "1P6VI45Vhh2lIjThT3vMD7LGaOS8nadyh",
+                        15: "1z_6oZLllMNcH0DljnGnvrG39JevCp9I1",
+                        16: "1IFiHfqkJEE6BL8YLm_Bw-SqYDa_Lu4uL",
+                        17: "1tSML3YPJgSegfNnDdkSECuRs5XTjbPSp",
+                        18: "1tAGGhodf8TXvG0n1Sbv2A1u5faXnmrW8",
+                    },
+                },
+            ],
+            "sources": {"M1": [1], "M2": [2], "M3": [2], "M4": [1]},
+        },
+    ],
 }
 
 
 def junction_view(name_or_url: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     """(junction, camera view) of a file name such as Camera22_Lens1_2026-12-12_07-00_to_08-00.mp4."""
     name = Path(name_or_url or "").name.lower()
-    for code, junction in JUNCTION_VIEWS.items():
-        for view in junction["views"]:
-            if name.startswith(view["camera"].lower() + "_"):
-                return code, view
+    for code, surveys in JUNCTION_SURVEYS.items():
+        for survey in surveys:
+            for view in survey["views"]:
+                if name.startswith(view["camera"].lower() + "_"):
+                    return code, view
     return None
 
 
@@ -760,22 +1069,30 @@ S4_S5_PLACES: List[Dict[str, Any]] = [
     },
 ]
 
-JUNCTION_PLACES: List[Dict[str, Any]] = [
-    {
-        "place_code": "J2",
-        "name": "York Street / Sir Baron Jayathilake Mawatha",
-        "camera_ids": [],  # C2 and C14 also filmed other places: these videos are known by their file names
-        "camera_label": "C22 Lens 1, C2 Lens 2, C14 Lens 2, C22 Lens 2",
+def _junction_place(code: str, name: str) -> Dict[str, Any]:
+    """The place of a junction. Its cameras also film other places, so its videos are known by their file names."""
+    by_type: Dict[str, List[str]] = {"inbound": [], "outbound": [], "internal": [], "external": []}
+    for od, m in PLACE_OD_SPECS[code]["od_movements"].items():
+        by_type[m["type"]].append(f"{m['id']} ({od})")
+    views = [view for survey in JUNCTION_SURVEYS[code] for view in survey["views"]]
+    return {
+        "place_code": code,
+        "name": name,
+        "camera_ids": [],
+        "camera_label": ", ".join(v["camera"].replace("Camera", "C").replace("_Lens", " Lens ") for v in views),
         "default_count_mode": "both",
-        "inbound_movements": [],
-        "outbound_movements": [],
-        "internal_movements": [f"{m['id']} ({od})" for od, m in PLACE_OD_SPECS["J2"]["od_movements"].items()],
-        "external_movements": [],
-        "note": "Four camera views, put together into movements M1 to M9. Weekday or weekend sheet is chosen from the date of each video.",
+        **{f"{kind}_movements": found for kind, found in by_type.items()},
+        "note": f"{len(views)} camera views, put together into the turning movements. Weekday or weekend sheet is chosen from the date of each video.",
         "default_line": None,
         "default_inbound": "down",
-        "default_line_source": "J2 arm gates, one set per camera view",
-    },
+        "default_line_source": f"{code} arm gates, one set per camera view",
+    }
+
+
+JUNCTION_PLACES: List[Dict[str, Any]] = [
+    _junction_place("J2", "York Street / Sir Baron Jayathilake Mawatha"),
+    _junction_place("J5", "York Street corner D. R. Wijewardena Mawatha"),
+    _junction_place("J12", "Sea Beach Road / Beach Street"),
 ]
 
 CAMERA_TO_PLACE: Dict[str, Dict[str, Any]] = {}
@@ -988,15 +1305,17 @@ S4_S5_FOLDERS: List[Dict[str, Any]] = [
 ]
 
 
-J2_FOLDERS: List[Dict[str, Any]] = [
+JUNCTION_FOLDERS: List[Dict[str, Any]] = [
     {
-        "place_code": "J2",
+        "place_code": code,
         "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
-        "label": f"J2 View {view['view']} — {', '.join(view['movements'])} · {view['camera'].replace('_', ' ')}",
+        "label": f"{code} {survey['date']} View {view['view']} — {', '.join(view['movements'])} · {view['camera'].replace('_', ' ')}",
         "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
         "count_mode": "both",
     }
-    for view in JUNCTION_VIEWS["J2"]["views"]
+    for code, surveys in JUNCTION_SURVEYS.items()
+    for survey in surveys
+    for view in survey["views"]
 ]
 
 
@@ -1033,12 +1352,13 @@ def _make_s4_s5_video(
     }
 
 
-def _make_junction_videos(place_code: str, date: str) -> List[Dict[str, Any]]:
+def _make_junction_videos(place_code: str) -> List[Dict[str, Any]]:
     """The videos of all camera views, hour by hour, so that every hour is complete as early as possible."""
     place = PLACE_BY_CODE[place_code]
     videos = []
-    for hour in range(24):
-        for view in JUNCTION_VIEWS[place_code]["views"]:
+    for survey, hour in itertools.product(JUNCTION_SURVEYS[place_code], range(24)):
+        date = survey["date"]
+        for view in survey["views"]:
             if hour not in view["videos"]:
                 continue
             camera, lens = view["camera"].split("_")
@@ -1362,7 +1682,22 @@ S4_VIDEOS: List[Dict[str, Any]] = [
 
 S4_S5_VIDEOS: List[Dict[str, Any]] = S5_VIDEOS + S4_VIDEOS
 
-J2_VIDEOS: List[Dict[str, Any]] = _make_junction_videos("J2", "2026-12-12")
+JUNCTION_VIDEOS: Dict[str, List[Dict[str, Any]]] = {code: _make_junction_videos(code) for code in JUNCTION_SURVEYS}
+
+# The folders of the corridors and junctions: a dataset is one of these names or several, joined by "_", e.g. "j5_j12".
+FOLDER_DATASETS: Dict[str, Tuple[str, ...]] = {
+    "s4_s5": ("S5", "S4"),
+    "s5": ("S5",),
+    "s4": ("S4",),
+    "j2": ("J2",),
+    "j5": ("J5",),
+    "j12": ("J12",),
+    "j5_j12": ("J5", "J12"),
+    "j2_j5_j12": ("J2", "J5", "J12"),
+    "s4_s5_j2": ("S5", "S4", "J2"),
+    "s4_s5_j2_j5_j12": ("S5", "S4", "J2", "J5", "J12"),
+}
+_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {"S5": S5_VIDEOS, "S4": S4_VIDEOS, **JUNCTION_VIDEOS}
 
 DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day4": DAY4_VIDEOS,
@@ -1371,21 +1706,19 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day1_3": DEFAULT_VIDEOS,
     "day1": DEFAULT_VIDEOS,
     "cordon": DEFAULT_VIDEOS,
-    "s4_s5": S4_S5_VIDEOS,
-    "s5": S5_VIDEOS,
-    "s4": S4_VIDEOS,
-    "j2": J2_VIDEOS,
-    "s4_s5_j2": S4_S5_VIDEOS + J2_VIDEOS,
+    **{name: [v for code in codes for v in _FOLDER_VIDEOS[code]] for name, codes in FOLDER_DATASETS.items()},
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS + J2_VIDEOS
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + DATASET_SHARDS["s4_s5_j2_j5_j12"]
 
 PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
     S5_FOLDER_ID: S5_VIDEOS,
     S4_FOLDER_ID: S4_VIDEOS,
     **{
-        view["folder_id"]: [v for v in J2_VIDEOS if v["name"].startswith(view["camera"] + "_")]
-        for view in JUNCTION_VIEWS["J2"]["views"]
+        view["folder_id"]: [v for v in JUNCTION_VIDEOS[code] if v["name"].startswith(view["camera"] + "_")]
+        for code, surveys in JUNCTION_SURVEYS.items()
+        for survey in surveys
+        for view in survey["views"]
     },
     "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
     "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C7"],
@@ -1647,12 +1980,12 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
 
 def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
-    codes = {"s4_s5": ("S5", "S4"), "s5": ("S5",), "s4": ("S4",), "j2": ("J2",), "s4_s5_j2": ("S5", "S4", "J2")}.get(ds)
+    codes = FOLDER_DATASETS.get(ds)
     if codes:
         return {
             "active_dataset": ds,
             "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES if p["place_code"] in codes],
-            "folders": [f for f in S4_S5_FOLDERS + J2_FOLDERS if f["place_code"] in codes],
+            "folders": [f for f in S4_S5_FOLDERS + JUNCTION_FOLDERS if f["place_code"] in codes],
             "videos": DATASET_SHARDS[ds],
         }
     if ds in ("day4", "day4_a40", "day4_rtx4090"):

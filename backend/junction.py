@@ -1,9 +1,9 @@
-"""Junction sheets (J2): turning movements put together from several camera views, in the layout of the THRIVE "Junction"
+"""Junction sheets (J2, J5, J12): turning movements put together from several camera views, in the layout of the THRIVE "Junction"
 data entry workbooks.
 
 One CSV per day type, e.g. J2_Junction_Weekend.csv: the tabs M1, M2, ... and "Junction total" of the workbook, one below
 the other. Each quarter of an hour of a movement comes from one camera view. When two views show the same movement the
-first one in JUNCTION_VIEWS[...]["sources"] is used, and the other one only for quarters the first has not counted. They are
+first one in the "sources" of JUNCTION_SURVEYS is used, and the other one only for quarters the first has not counted. They are
 never added up, as both film the same vehicles. A quarter that no view has counted stays empty.
 """
 
@@ -30,7 +30,7 @@ from .corridor import (
     quarter_of,
     run_of,
 )
-from .survey_presets import JUNCTION_VIEWS, PLACE_BY_CODE, PLACE_OD_SPECS, junction_view
+from .survey_presets import JUNCTION_SURVEYS, PLACE_BY_CODE, PLACE_OD_SPECS, junction_view
 
 CATEGORIES = [category for _, category in SHEET_COLUMNS]
 
@@ -65,12 +65,12 @@ def view_cells(runs: Iterable[Run], movements: Iterable[str]) -> Dict[str, Cells
     return cells
 
 
-def combine(code: str, by_view: Dict[int, Dict[str, Cells]]) -> List[Movement]:
+def combine(code: str, survey: Dict[str, Any], by_view: Dict[int, Dict[str, Cells]]) -> List[Movement]:
     """Every movement of the junction, each quarter of an hour from the best view that has counted it."""
     out = []
     for od, spec in PLACE_OD_SPECS[code]["od_movements"].items():
         m = spec["id"]
-        sources = [v for v in JUNCTION_VIEWS[code]["sources"][m] if v in by_view]
+        sources = [v for v in survey["sources"][m] if v in by_view]
         views = [next((v for v in sources if by_view[v][m][k] is not None), None) for k in range(BINS)]
         cells = [by_view[v][m][k] if v is not None else None for k, v in enumerate(views)]
         origin, dest = od.split("->")
@@ -117,14 +117,14 @@ def sheet_csv(code: str, kind: str, day: str, movements: List[Movement], partly:
     return buf.getvalue()
 
 
-def junction_runs(streams: Iterable[Any]) -> Dict[Tuple[str, str], Dict[int, List[Run]]]:
-    """(junction, date) -> camera view -> its videos among the cards of the workspace."""
-    found: Dict[Tuple[str, str], Dict[int, List[Run]]] = defaultdict(lambda: defaultdict(list))
+def junction_runs(streams: Iterable[Any]) -> Dict[Tuple[str, str], Dict[str, List[Run]]]:
+    """(junction, date) -> camera -> its videos among the cards of the workspace."""
+    found: Dict[Tuple[str, str], Dict[str, List[Run]]] = defaultdict(lambda: defaultdict(list))
     for s in list(streams):
         view = junction_view(str(s.job.get("name") or ""))
         code = str(s.job.get("place_code") or "").strip().upper()
         if view and view[0] == code and (run := run_of(s, s.od_rows)):
-            found[(code, run.date)][view[1]["view"]].append(run)
+            found[(code, run.date)][view[1]["camera"]].append(run)
     return found
 
 
@@ -139,10 +139,19 @@ def _overlap(m: Movement) -> Optional[Dict[str, Any]]:
     return {"views": [v1, v2], "totals": [sum(map(sum, side)) for side in zip(*both)], "bins": len(both)}
 
 
-def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str) -> Dict[str, Any]:
-    views = JUNCTION_VIEWS[code]["views"]
-    chosen = {v["view"]: best_runs(runs.get(v["view"], [])) for v in views}
-    movements = combine(code, {v["view"]: view_cells(chosen[v["view"]], v["movements"]) for v in views})
+def survey_of(code: str, kind: str, cameras: Iterable[str]) -> Dict[str, Any]:
+    """The camera views of one day: the survey with most of these cameras. Without videos, the one of that kind of day."""
+    used = set(cameras)
+    return max(
+        JUNCTION_SURVEYS[code], key=lambda s: (sum(v["camera"] in used for v in s["views"]), day_type(s["date"]) == kind)
+    )
+
+
+def _sheet(code: str, kind: str, day: str, runs: Dict[str, List[Run]], name: str) -> Dict[str, Any]:
+    survey = survey_of(code, kind, runs)
+    views = survey["views"]
+    chosen = {v["view"]: best_runs(runs.get(v["camera"], [])) for v in views}
+    movements = combine(code, survey, {v["view"]: view_cells(chosen[v["view"]], v["movements"]) for v in views})
     missing = [(view, *gap) for view, found in chosen.items() for run in found for gap in gaps(run)]
     return {
         "day_type": kind,
@@ -154,6 +163,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
         "movements": [
             {
                 "id": m.id,
+                "type": PLACE_OD_SPECS[code]["od_movements"][f"{m.origin}->{m.dest}"]["type"],
                 "origin": m.origin,
                 "dest": m.dest,
                 "counts": dict(zip(CATEGORIES, m.totals)),
@@ -190,7 +200,7 @@ def build_junctions(streams: Iterable[Any]) -> List[Dict[str, Any]]:
     """Every junction with a weekday and a weekend sheet. Without videos of that kind of day the sheet is the empty form."""
     runs = junction_runs(streams)
     out = []
-    for code in JUNCTION_VIEWS:
+    for code in JUNCTION_SURVEYS:
         sheets = []
         for kind in ("Weekday", "Weekend"):
             days = sorted(day for c, day in runs if c == code and day_type(day) == kind)

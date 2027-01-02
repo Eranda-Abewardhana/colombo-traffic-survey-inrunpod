@@ -1,4 +1,4 @@
-name: Deploy & Run S4, S5 & J2 Folders on RunPod GPU (select_indigo_cockroach)
+name: Deploy & Run S4, S5, J2, J5 & J12 Folders on RunPod GPU (select_indigo_cockroach)
 
 on:
   workflow_dispatch:
@@ -17,16 +17,21 @@ on:
         required: false
         default: "select_indigo_cockroach"
       dataset_shard:
-        description: "Google Drive folders to sync ('s4_s5_j2' = S5, S4 & the four camera folders of junction J2, 's4_s5', 's5', 's4', 'j2')"
+        description: "Google Drive folders to sync: corridors S4 and S5, junctions J2, J5 and J12 (all of them if left as it is)"
         required: false
         type: choice
         options:
+          - s4_s5_j2_j5_j12
           - s4_s5_j2
           - s4_s5
           - s5
           - s4
+          - j2_j5_j12
+          - j5_j12
           - j2
-        default: s4_s5_j2
+          - j5
+          - j12
+        default: s4_s5_j2_j5_j12
       auto_start:
         description: "Automatically load & start queueing all videos from these Google Drive folders"
         required: false
@@ -106,7 +111,7 @@ jobs:
           npm run build
 
   deploy-s4-s5-to-runpod:
-    name: Deploy S4, S5 & J2 Folders to select_indigo_cockroach
+    name: Deploy S4, S5, J2, J5 & J12 Folders to select_indigo_cockroach
     runs-on: ubuntu-latest
     needs: [validate-frontend]
     if: ${{ always() && (needs.validate-frontend.result == 'success' || needs.validate-frontend.result == 'skipped') }}
@@ -146,9 +151,9 @@ jobs:
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
 
-          # Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders, then junction J2
-          # (four camera folders, see JUNCTION_VIEWS in backend/survey_presets.py)
-          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5_j2' }}
+          # Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders, then junctions J2, J5 and J12
+          # (camera folders, see JUNCTION_SURVEYS in backend/survey_presets.py)
+          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5_j2_j5_j12' }}
           AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
           VIDEO_LINKS: ""
 
@@ -169,8 +174,8 @@ jobs:
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
           INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
           VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || 'false' }}
-          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline, J2 Junction (select_indigo_cockroach)"
-          UI_SUBTITLE: "S5 & S4 · Saturday 2026-12-19 · inbound + outbound line · J2 · Saturday 2026-12-12 · movements M1 to M9"
+          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline, Junctions J2, J5 & J12 (select_indigo_cockroach)"
+          UI_SUBTITLE: "S5 & S4 · Saturday 2026-12-19 · inbound + outbound line · J2, J5, J12 · turning movements"
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then
             echo "::notice title=Configure GitHub Secrets::Add RUNPOD_API_KEY in Settings -> Secrets and variables -> Actions."

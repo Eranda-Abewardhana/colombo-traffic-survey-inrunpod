@@ -5,15 +5,18 @@ import io
 import json
 import types
 
+import numpy as np
 import pytest
 
+from backend.counting import COUNTING_VERSION, GateRule
 from backend.junction import build_junctions
 from backend.survey_presets import (
     DATASET_SHARDS,
-    J2_VIDEOS,
-    JUNCTION_VIEWS,
+    JUNCTION_SURVEYS,
+    JUNCTION_VIDEOS,
     PLACE_OD_SPECS,
     PRESET_FOLDER_VIDEOS,
+    classify_od_movement,
     counted_movements,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
@@ -22,23 +25,31 @@ from backend.survey_presets import (
     junction_view,
 )
 
-CAMERA = {v["view"]: v["camera"] for v in JUNCTION_VIEWS["J2"]["views"]}
-SHOWS = {v["view"]: v["movements"] for v in JUNCTION_VIEWS["J2"]["views"]}
-SOURCES = JUNCTION_VIEWS["J2"]["sources"]
+(J2,) = JUNCTION_SURVEYS["J2"]
+J2_VIDEOS = JUNCTION_VIDEOS["J2"]
+CAMERA = {v["view"]: v["camera"] for v in J2["views"]}
+SHOWS = {v["view"]: v["movements"] for v in J2["views"]}
+SOURCES = J2["sources"]
+SURVEYS = [pytest.param(code, s, id=f"{code}-{s['date']}") for code, surveys in JUNCTION_SURVEYS.items() for s in surveys]
 SHARED = next(m for m, views in SOURCES.items() if len(views) > 1)  # a movement that two cameras film
 
 
-def card(view, hour, rows=(), *, date="2026-12-12", state="done", done=0, place="J2", no=1, minutes=60.0):
-    name = f"{CAMERA[view]}_{date}_{hour:02d}-00_to_{hour + 1:02d}-00.mp4"
+def card(view, hour, rows=(), *, date="2026-12-12", state="done", done=0, place="J2", no=1, minutes=60.0, camera=""):
+    name = f"{camera or CAMERA[view]}_{date}_{hour:02d}-00_to_{hour + 1:02d}-00.mp4"
     job = {"no": no, "name": name, "place_code": place, "date": date, "start_time": f"{hour:02d}:00:00", "minutes": minutes, "named_minutes": 60}
     od = [{"time_s": t, "movement_id": m, "category": kind} for t, m, kind in rows]
     return types.SimpleNamespace(
-        job=job, state=state, done=done, fps=20.0, rows=[], od_rows=od, count_mode="both", counting_version=3
+        job=job, state=state, done=done, fps=20.0, rows=[], od_rows=od, count_mode="both", counting_version=COUNTING_VERSION
     )
 
 
-def sheet(cards, kind="Weekend"):
-    (junction,) = build_junctions(cards)
+def junction_of(cards, place="J2"):
+    (found,) = [j for j in build_junctions(cards) if j["place_code"] == place]
+    return found
+
+
+def sheet(cards, kind="Weekend", place="J2"):
+    junction = junction_of(cards, place)
     (found,) = [s for s in junction["sheets"] if s["day_type"] == kind]
     return found
 
@@ -71,7 +82,7 @@ def test_layout_of_the_workbook():
 
 
 def test_weekday_and_weekend_file():
-    (junction,) = build_junctions([card(2, 8, [(1, "M1", "Car")])])
+    junction = junction_of([card(2, 8, [(1, "M1", "Car")])])
     assert [(s["name"], s["date"]) for s in junction["sheets"]] == [
         ("J2_Junction_Weekday.csv", ""), ("J2_Junction_Weekend.csv", "2026-12-12")
     ]
@@ -79,7 +90,7 @@ def test_weekday_and_weekend_file():
     assert empty[0][0][0] == "J2 M1 Junction Count: A to B (Weekday)" and empty[0][0][7] == ""
     assert all(set(row[2:9]) == {""} for t in empty for row in t[3:])
 
-    (junction,) = build_junctions([card(2, 8, [(1, "M1", "Car")], date="2026-12-11")])
+    junction = junction_of([card(2, 8, [(1, "M1", "Car")], date="2026-12-11")])
     assert [(s["name"], s["weekday"]) for s in junction["sheets"]] == [
         ("J2_Junction_Weekday.csv", "Friday"), ("J2_Junction_Weekend.csv", "")
     ]
@@ -87,7 +98,7 @@ def test_weekday_and_weekend_file():
 
 def test_two_days_of_the_same_kind_get_their_own_files():
     cards = [card(2, 8, [(1, "M1", "Car")], date=d) for d in ("2026-12-12", "2026-12-13")]
-    (junction,) = build_junctions(cards)
+    junction = junction_of(cards)
     assert [s["name"] for s in junction["sheets"]] == [
         "J2_Junction_Weekday.csv", "J2_Junction_Weekend_2026-12-12.csv", "J2_Junction_Weekend_2026-12-13.csv"
     ]
@@ -133,38 +144,111 @@ def test_running_video_shows_only_complete_quarters():
 
 
 def test_other_places_are_left_out():
-    (junction,) = build_junctions([card(2, 8, [(1, "M1", "Car")], place="C11")])
+    junction = junction_of([card(2, 8, [(1, "M1", "Car")], place="C11")])
     assert all(not s["date"] for s in junction["sheets"])
 
 
-# ---------- the videos of J2 ----------
+# ---------- J5 and J12 ----------
 
-def test_every_movement_has_a_view_that_shows_it():
-    assert list(SOURCES) == [m["id"] for m in PLACE_OD_SPECS["J2"]["od_movements"].values()] == [f"M{n}" for n in range(1, 10)]
-    for m, views in SOURCES.items():
-        assert views and all(m in SHOWS[v] for v in views)
-    assert all(v in SOURCES[m] for v, movements in SHOWS.items() for m in movements)
+def test_j5_has_other_cameras_on_each_survey_day():
+    weekday = [
+        card(4, 8, [(1, "M2", "Car"), (2, "M4", "Bus")], date="2026-12-15", place="J5", camera="C9_Lens2", no=1),
+        card(1, 8, [(1, "M1", "Van"), (2, "M4", "Bus"), (3, "M4", "Bus")], date="2026-12-15", place="J5", camera="C32_Lens1", no=2),
+    ]
+    weekend = [card(1, 8, [(t, "M4", "Motorbike") for t in range(3)], place="J5", camera="Camera28_Lens1", no=3)]
+    day, end = sheet(weekday + weekend, "Weekday", "J5"), sheet(weekday + weekend, "Weekend", "J5")
+    assert (day["name"], day["date"], end["name"], end["date"]) == (
+        "J5_Junction_Weekday.csv", "2026-12-15", "J5_Junction_Weekend.csv", "2026-12-12"
+    )
+    assert {m["id"]: m["total"] for m in day["movements"]} == {"M1": 1, "M2": 1, "M3": 0, "M4": 1, "M5": 0, "M6": 0}
+    assert {m["id"]: m["total"] for m in end["movements"]} == {"M1": 0, "M2": 0, "M3": 0, "M4": 3, "M5": 0, "M6": 0}
+    m4 = next(m for m in day["movements"] if m["id"] == "M4")
+    assert m4["views"] == [4] and m4["overlap"]["views"] == [4, 1] and m4["overlap"]["totals"] == [1, 2]
+    found = tabs(day["text"])
+    assert len(found) == 7 and found[0][0][0] == "J5 M1 Junction Count: A to D (Weekday)"
+    assert found[6][1][:2] == ["Made of", "M1 + M2 + M3 + M4 + M5 + M6"]
 
 
-def test_gates_lie_in_the_picture_and_lead_to_known_roads():
-    for view in JUNCTION_VIEWS["J2"]["views"]:
+def test_j12_is_a_weekend_survey():
+    cards = [
+        card(1, 9, [(1, "M1", "Car"), (2, "M4", "Van")], date="2026-12-19", place="J12", camera="C38_Lens1", no=1),
+        card(2, 9, [(1, "M3", "Bus"), (2, "M2", "Freight")], date="2026-12-19", place="J12", camera="C38_Lens2", no=2),
+    ]
+    found = sheet(cards, place="J12")
+    assert (found["name"], found["date"], found["bins_counted"]) == ("J12_Junction_Weekend.csv", "2026-12-19", 4)
+    assert [(m["id"], m["type"], m["total"]) for m in found["movements"]] == [
+        ("M1", "inbound", 1), ("M2", "inbound", 1), ("M3", "outbound", 1), ("M4", "internal", 1)
+    ]
+
+
+# ---------- the videos of the junctions ----------
+
+@pytest.mark.parametrize("code, survey", SURVEYS)
+def test_every_movement_has_a_view_that_shows_it(code, survey):
+    shows = {v["view"]: v["movements"] for v in survey["views"]}
+    ids = [m["id"] for m in PLACE_OD_SPECS[code]["od_movements"].values()]
+    assert list(survey["sources"]) == ids == [f"M{n}" for n in range(1, len(ids) + 1)]
+    for m, views in survey["sources"].items():
+        assert views and all(m in shows[v] for v in views)
+    assert all(v in survey["sources"][m] for v, movements in shows.items() for m in movements)
+
+
+@pytest.mark.parametrize("code, survey", SURVEYS)
+def test_gates_lie_in_the_picture_and_lead_to_known_roads(code, survey):
+    for view in survey["views"]:
         arms = [g["arm"] for g in view["gates"]]
         assert len(set(arms)) == len(arms) >= 2
         assert all(0 <= c <= 1 for g in view["gates"] for p in g["line"] for c in p)
-        for od, m in PLACE_OD_SPECS["J2"]["od_movements"].items():
+        for od, m in PLACE_OD_SPECS[code]["od_movements"].items():
             if m["id"] in view["movements"]:
                 assert set(od.split("->")) <= set(arms), (view["view"], m["id"])
 
 
-def test_videos_and_folders():
-    assert len(J2_VIDEOS) == 47 and len({v["url"] for v in J2_VIDEOS}) == 47
-    assert [len(PRESET_FOLDER_VIDEOS[v["folder_id"]]) for v in JUNCTION_VIEWS["J2"]["views"]] == [12, 11, 12, 12]
+@pytest.mark.parametrize("code, survey", SURVEYS)
+def test_a_vehicle_that_drives_from_gate_to_gate_gets_its_movement(code, survey):
+    """The sides of the gates: a straight drive through the middle of two gates is the movement between their roads."""
+    from backend.counting import Track
+
+    spec = PLACE_OD_SPECS[code]
+    for view in survey["views"]:
+        gates = [(g["arm"], np.array(g["line"], float) * (2304, 1296), "") for g in view["gates"]]
+        rule = GateRule(
+            gates, lambda o, d, seen: classify_od_movement(code, o, d, seen), spec["entry_only_arms"], spec["exit_only_arms"], [], 10.0, 2304, 1296
+        )
+        for od, m in spec["od_movements"].items():
+            if m["id"] not in view["movements"]:
+                continue
+            a, b = (np.array(rule.by_arm[arm].middle) for arm in od.split("->"))
+            path = [tuple(a + (b - a) * k) for k in np.linspace(0.0, 1.0, 40)]
+            t = Track(1)
+            for k, p in enumerate(path):
+                t.f.append(k), t.box.append(np.array([p[0] - 40, p[1] - 60, p[0] + 40, p[1]])), t.still.append(False), t.path.append(p)
+            t.info["gone"] = False
+            trip = rule.finish(t)
+            assert trip and trip.movement["id"] == m["id"], (view["camera"], od, trip and trip.movement["id"])
+
+
+@pytest.mark.parametrize("code, per_view", [("J2", [12, 11, 12, 12]), ("J5", [12] * 6), ("J12", [12, 12])])
+def test_videos_of_a_junction(code, per_view):
+    videos = JUNCTION_VIDEOS[code]
+    assert len(videos) == len({v["url"] for v in videos}) == len({v["name"] for v in videos}) == sum(per_view)
+    views = [v for s in JUNCTION_SURVEYS[code] for v in s["views"]]
+    assert [len(PRESET_FOLDER_VIDEOS[v["folder_id"]]) for v in views] == per_view
+    for v in videos:
+        assert detect_place_from_name(v["name"])["place_code"] == code
+        assert detect_default_gates_for_camera(v["name"]) == v["gates"] and detect_default_line_for_camera(v["name"]) is None
+
+
+def test_the_data_set_of_all_sections():
+    everything = DATASET_SHARDS["s4_s5_j2_j5_j12"]
+    assert len(everything) == len({v["url"] for v in everything}) == 24 + 47 + 72 + 24
+    assert [p["place_code"] for p in get_presets_payload("s4_s5_j2_j5_j12")["places"]] == ["S5", "S4", "J2", "J5", "J12"]
+
+
+def test_the_data_set_of_j2():
     assert DATASET_SHARDS["s4_s5_j2"] == DATASET_SHARDS["s4_s5"] + J2_VIDEOS
     payload = get_presets_payload("s4_s5_j2")
     assert [p["place_code"] for p in payload["places"]] == ["S5", "S4", "J2"] and len(payload["folders"]) == 6
-    for v in J2_VIDEOS:
-        assert detect_place_from_name(v["name"])["place_code"] == "J2"
-        assert detect_default_gates_for_camera(v["name"]) == v["gates"] and detect_default_line_for_camera(v["name"]) is None
 
 
 def test_the_same_cameras_on_another_day_and_at_other_places():
@@ -201,11 +285,19 @@ def test_engine_drops_trips_of_other_views():
     assert counted == [1, 0]
 
 
+def test_a_video_with_gates_needs_no_line_search(tmp_path, monkeypatch):
+    from backend import vision
+
+    monkeypatch.setattr(vision, "moving_tracks", lambda *a, **k: pytest.fail("searched for a line"))
+    job = {"no": 1, "name": J2_VIDEOS[0]["name"], "width": 2304, "height": 1296, "gates": J2_VIDEOS[0]["gates"]}
+    vision.resolve_counting_lines([job], None, types.SimpleNamespace(work_dir=tmp_path, default_inbound="left"))
+    assert job["line"] and job["line_source"] == "arm gates"
+
+
 def test_a_counted_card_survives_a_restart_of_the_pod(tmp_path):
     pytest.importorskip("torch")
     pytest.importorskip("gdown")
     from backend.config import Settings
-    from backend.counting import COUNTING_VERSION
     from backend.engine import PipelineHub
 
     settings = Settings(work_dir=tmp_path / "out", model_dir=tmp_path / "m" / "models", video_dir=tmp_path / "videos", live_dir=tmp_path / "live")
@@ -259,7 +351,6 @@ def test_the_sheet_of_a_place_by_kind_of_day():
 
 
 def test_the_picture_of_a_junction_shows_its_movements(monkeypatch):
-    import numpy as np
     from backend import vision
     from backend.config import Settings
 

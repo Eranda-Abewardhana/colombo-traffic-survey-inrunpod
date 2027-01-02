@@ -197,6 +197,7 @@ export interface JunctionSheet {
   bins_counted: number;
   movements: {
     id: string;
+    type?: "inbound" | "outbound" | "internal" | "external";
     origin: string;
     dest: string;
     counts: Record<string, number>;

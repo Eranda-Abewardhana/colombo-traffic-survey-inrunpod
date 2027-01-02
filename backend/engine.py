@@ -62,7 +62,7 @@ from .survey_presets import (
     DATASET_SHARDS,
     DAY4_VIDEOS,
     DEFAULT_VIDEOS,
-    JUNCTION_VIEWS,
+    JUNCTION_SURVEYS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
     PLACE_OD_SPECS,
@@ -2668,8 +2668,8 @@ class Stream:
 
     def _tables(self, gates: Any) -> Tuple[str, bool]:
         """What the tables on the picture show: (directions, whether inbound, outbound, internal and external are split).
-        The turning movements of a junction are none of these four."""
-        if gates and self.job.get("place_code") in JUNCTION_VIEWS:
+        A junction shows its turning movements instead."""
+        if gates and self.job.get("place_code") in JUNCTION_SURVEYS:
             return "internal", False
         return self.count_mode, bool(gates)
 

@@ -410,7 +410,7 @@ export default function DashboardPage() {
               inAndOut
             )}
 
-            {/* Junctions (J2): turning movements from several cameras, sheets, monitoring and video cards */}
+            {/* Junctions (J2, J5, J12): turning movements from several cameras, sheets, monitoring and video cards */}
             <JunctionPanel config={config} videos={junctionVideos} renderCards={renderCards} />
 
             {/* Compact Live Process Console Log Stream */}

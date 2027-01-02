@@ -1109,6 +1109,8 @@ export default function VideoStreamCard({
               if (typeof bucket.Total === "number") return bucket.Total;
               return visibleCats.reduce((acc, c) => acc + (bucket[c] || 0), 0);
             };
+            const sumOf = (buckets: (Record<string, number> | undefined)[]) =>
+              Object.fromEntries(visibleCats.map((c) => [c, buckets.reduce((n, b) => n + (b?.[c] || 0), 0)]));
             const allRows = [
               { key: "inbound", label: "INBOUND", color: "#22C55E", data: od?.inbound || countsIn },
               { key: "outbound", label: "OUTBOUND", color: "#F97316", data: od?.outbound || countsOut },
@@ -1116,7 +1118,7 @@ export default function VideoStreamCard({
               { key: "external", label: "EXTERNAL", color: "#A855F7", data: od?.external },
             ] as const;
             const odRows = isJunction
-              ? [{ key: "all", label: "VEHICLES", color: "var(--ui-accent)", data: od?.internal }]
+              ? [{ key: "all", label: "VEHICLES", color: "var(--ui-accent)", data: sumOf(allRows.map((r) => r.data)) }]
               : allRows;
 
             return (

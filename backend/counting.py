@@ -23,7 +23,7 @@ from scipy.optimize import linear_sum_assignment
 from .config import COLUMNS
 
 BIKE = COLUMNS.index("Motorbike")
-COUNTING_VERSION = 3  # stored with every run: counts of different versions are never mixed inside one video
+COUNTING_VERSION = 4  # stored with every run: counts of different versions are never mixed inside one video
 
 MOVE_MIN = 0.7        # A vehicle counts after moving 0.7 x its own size
 MIN_FRAMES = 5        # ...seen in at least this many frames while moving
@@ -905,7 +905,7 @@ class TripCounter:
 
     def _is_trip(self, t: Track) -> bool:
         """The vehicle has clearly left its spot (a parked one, or a sign, never does)."""
-        if len(t.f) >= MIN_FRAMES and isinstance(self.rule, TwoLineRule) and self._drove(t):
+        if len(t.f) >= MIN_FRAMES and self._drove(t):
             return True
         go = np.flatnonzero(~np.array(t.still))  # boxes that are not standing in one place
         runs = np.split(go, np.flatnonzero(np.diff(go) > 4) + 1)  # unbroken stretches of driving
