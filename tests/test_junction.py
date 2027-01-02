@@ -24,6 +24,7 @@ from backend.survey_presets import (
     detect_place_from_name,
     gates_fit_view,
     get_presets_payload,
+    junction_movements,
     junction_view,
     shows_no_movement,
 )
@@ -417,6 +418,7 @@ def test_engine_drops_trips_of_other_views():
         me = types.SimpleNamespace(
             count_mode="both", job={"place_code": "J2", "name": f"{CAMERA[2]}_2026-12-12_08-00_to_09-00.mp4"},
             decode_start_frame=0, settings=types.SimpleNamespace(frame_stride=2, interval_min=15), fps=20.0, first=0, start_clock=lambda: "08:00:00",
+            interval=lambda t_sec: 0,
             live=dict.fromkeys([(0, "internal", "Car")], 0), unsaved=[], od_movement_counts={"M1": 0, "M9": 0},
         )
         Stream.record_trip(me, trip)
@@ -583,3 +585,103 @@ def test_the_picture_shows_both_lines_of_every_movement_in_its_colour(monkeypatc
     monkeypatch.setattr(vision.cv2, "putText", lambda img, text, *a, **k: texts.append(text))
     vision.draw_movement_lines(picture, lines)
     assert sorted(set(texts)) == ["M2 1/2", "M2 2/2", "M7 1/2", "M7 2/2"]
+
+
+def counted_vehicles(*seen):
+    """What a video has counted, as the engine keeps it: (second, movement, direction, category) -> rows, movements."""
+    rows = [{"time_s": t, "direction": d, "category": c, "co2_kg": 0.1, "track_id": n} for n, (t, _, d, c) in enumerate(seen)]
+    return rows, [{"time_s": t, "movement_id": m, "category": c, "track_id": n} for n, (t, m, _, c) in enumerate(seen)]
+
+
+def interval_rows(job, rows, od_rows, end_s, **settings):
+    from backend.config import Settings
+    from backend.vision import interval_table
+
+    return interval_table(rows, job, 0.0, end_s, Settings(**settings), od_rows)
+
+
+WAYS = {"inbound": "INBOUND", "outbound": "OUTBOUND", "internal": "INTERNAL", "external": "EXTERNAL"}
+
+
+@pytest.mark.parametrize("code, survey", SURVEYS)
+def test_the_table_of_a_card_has_the_movements_and_the_quarters_of_the_sheet(code, survey):
+    types_of = {m["id"]: m["type"] for m in PLACE_OD_SPECS[code]["od_movements"].values()}
+    for view in survey["views"]:
+        name = f"{view['camera']}_{survey['date']}_08-00_to_09-00.mp4"
+        job = {"name": name, "place_code": code, "gates": view["gates"], "date": survey["date"], "start_time": "08:00:00", "minutes": 60.0, "named_minutes": 60}
+        assert junction_movements(code, name) == sorted(view["movements"])
+        seen = [(60.0 + 900 * k, m, WAYS[types_of[m]], "Car") for m in view["movements"] for k in (0, 3)]
+        table = interval_rows(job, *counted_vehicles(*seen), 3600.0)
+        quarters = [("08:00", "08:15"), ("08:15", "08:30"), ("08:30", "08:45"), ("08:45", "09:00")]
+        assert list(zip(table["from"], table["to"], table["direction"])) == [(*q, m) for q in quarters for m in sorted(view["movements"])]
+        assert list(table["Total"]) == [n for n in (1, 0, 0, 1) for _ in view["movements"]]
+
+
+def test_a_recording_started_at_07_38_is_counted_in_the_quarters_of_the_clock():
+    (video,) = [v for v in J2_VIDEOS if v["name"].startswith("Camera22_Lens1_2026-12-12_07-00")]
+    job = {"name": video["name"], "place_code": "J2", "gates": video["gates"], "date": "2026-12-12", "start_time": "07:00:00",
+           "minutes": 1299 / 60, "named_minutes": 60, "started_late": True}
+    seen = [(0.0, "M7", "INTERNAL", "Bus"), (398.0, "M2", "INTERNAL", "Car"), (400.0, "M2", "INTERNAL", "Car"), (1299.0, "M7", "INTERNAL", "Van")]
+    table = interval_rows(job, *counted_vehicles(*seen), 1299.0)  # 07:38:21, 07:44:59, 07:45:01 and 08:00:00
+    assert [(r["from"], r["to"], r["direction"], r["Total"]) for r in table.to_dict("records")] == [
+        ("07:30", "07:45", "M2", 1), ("07:30", "07:45", "M7", 1), ("07:45", "08:00", "M2", 1), ("07:45", "08:00", "M7", 1),
+    ]
+
+
+def test_the_files_of_a_junction_video_have_a_column_per_movement():
+    from backend.config import Settings
+    from backend.vision import as_csv, as_text
+
+    video = J2_VIDEOS[0]
+    job = {"name": video["name"], "place_code": "J2", "gates": video["gates"], "date": "2026-12-12", "start_time": "07:00:00", "minutes": 60.0, "named_minutes": 60}
+    rows, od_rows = counted_vehicles((5.0, "M2", "INTERNAL", "Car"), (6.0, "M7", "INTERNAL", "Car"), (7.0, "M7", "INTERNAL", "Bus"))
+    table = interval_rows(job, rows, od_rows, 1800.0)
+    found = list(csv.reader(io.StringIO(as_csv(table, Settings(), cfg=job))))
+    assert found[2][0] == "2026-12-12 07:00 to 07:15" and found[3] == ["", "M2", "M7", "Total"]
+    assert ["Total", "1", "2", "3"] in found and not any("INBOUND" in row for row in found)
+    text = as_text(table, Settings(), cfg=job).splitlines()
+    assert text[3].split() == ["M2", "M7", "Total"] and text[2].startswith("2026-12-12 07:00 to 07:15")
+    # a vehicle whose movement is not known still counts, so that the table adds up to the total of the video
+    assert interval_rows(job, rows, od_rows[:2], 900.0)[["direction", "Total"]].values.tolist() == [["M2", 1], ["M7", 1], ["INTERNAL", 1]]
+
+
+def test_other_videos_keep_their_directions():
+    job = {"name": "C25_Lens2_2026-12-19_09-00_to_10-00.mp4", "place_code": "S4", "date": "2026-12-19", "start_time": "09:00:00", "minutes": 60.05, "named_minutes": 60}
+    rows, _ = counted_vehicles((1.0, "", "INBOUND", "Car"), (3602.0, "", "OUTBOUND", "Car"))
+    table = interval_rows(job, rows, [], 3603.0)  # 3 s longer than its hour: no interval from 10:00 on
+    assert list(table["direction"]) == ["INBOUND", "OUTBOUND"] * 4 and list(table["Total"]) == [1, 0, 0, 0, 0, 0, 0, 1]
+    assert list(table["from"].unique()) == ["09:00", "09:15", "09:30", "09:45"]
+    undated = interval_rows({"name": "clip.mp4"}, rows[:1], [], 1000.0)
+    assert list(zip(undated["from"], undated["to"]))[::2] == [("00:00:00", "00:15:00"), ("00:15:00", "00:16:40")]
+
+
+def test_the_table_of_a_late_recording_agrees_with_the_sheet_after_a_restart(tmp_path):
+    late, after = (next(v for v in J2_VIDEOS if v["name"].startswith(f"Camera22_Lens1_2026-12-12_{h}-00")) for h in ("07", "08"))
+    cards = [saved_card(1, late, duration_s=1299), saved_card(2, after, "waiting", 0.0)]
+    work = tmp_path / "out"
+    seen = [(3.0, "M2", "Car"), (398.0, "M7", "Bus"), (400.0, "M7", "Car"), (1290.0, "M2", "Van")]
+    hub_with(tmp_path, [])
+    (work / "workspace_state.json").write_text(json.dumps({"videos": cards}), encoding="utf-8")
+    (work / "events_video1_from0min.csv").write_text("dir_key,direction,category,playback_s,time_s,co2_kg,track_id\n" + "".join(
+        f"internal,INTERNAL,{c},{t},{t},0.1,{n}\n" for n, (t, _, c) in enumerate(seen)), encoding="utf-8")
+    (work / "od_counts_video1_from0min.csv").write_text("time_s,origin_arm,dest_arm,movement_id,movement_type,category,track_id\n" + "".join(
+        f"{t},A,B,{m},internal,{c},{n}\n" for n, (t, m, c) in enumerate(seen)), encoding="utf-8")
+
+    from backend.config import Settings
+    from backend.engine import PipelineHub
+
+    hub = PipelineHub(Settings(work_dir=work, model_dir=tmp_path / "m" / "models", video_dir=tmp_path / "videos", live_dir=tmp_path / "live"))
+    hub.restore_workspace_from_disk()
+    s = hub.streams[0]
+    table = [(r["from"], r["to"], r["direction"], r["Total"]) for r in s.intervals_cache]
+    assert table == [("07:30", "07:45", "M2", 1), ("07:30", "07:45", "M7", 1), ("07:45", "08:00", "M2", 1), ("07:45", "08:00", "M7", 1)]
+    for n, m in ((0, "M2"), (1, "M7")):
+        m_tab = tabs(sheet(hub.streams)["text"])[int(m[1]) - 1]
+        in_sheet = {(r[0], r[1]): int(r[8]) for r in m_tab[3:-1] if r[8]}
+        assert in_sheet == {(a, b): total for a, b, d, total in table if d == m}
+    # the table on the picture counts in the same quarters
+    assert s.interval(1298.0) == 31 and sum(v for (k, _, _), v in s.live.items() if k == 31) == 2
+    assert "07:45 to 08:00" in (work / "counts_video1_from0min.csv").read_text(encoding="utf-8")
+    # the summary over all videos still adds up what the movements are
+    total = next(r for r in hub.final_report["survey_summary"] if r["category"] == "Total")
+    assert (total["inbound"], total["outbound"], total["internal"], total["external"]) == (0, 0, 4, 0)

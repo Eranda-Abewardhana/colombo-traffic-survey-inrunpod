@@ -899,6 +899,16 @@ def counted_movements(place_code: str, name: str) -> Optional[FrozenSet[str]]:
     return frozenset(found[1]["movements"]) if found and found[0] == (place_code or "").upper() else None
 
 
+def junction_movements(place_code: str, name: str) -> List[str]:
+    """The movements (M1, M2, ...) that the tables of a junction video list: those its camera view counts. Empty for a video of
+    any other place."""
+    code = (place_code or "").strip().upper()
+    if not re.fullmatch(r"J\d+", code) or code not in PLACE_OD_SPECS:
+        return []
+    only = counted_movements(code, name)
+    return [m["id"] for m in PLACE_OD_SPECS[code]["od_movements"].values() if only is None or m["id"] in only]
+
+
 def has_movement_lines(gates: Any) -> bool:
     """True for the two lines per movement of a junction view, False for gates, which lie across the roads."""
     return isinstance(gates, list) and any(isinstance(g, dict) and g.get("movement") for g in gates)
