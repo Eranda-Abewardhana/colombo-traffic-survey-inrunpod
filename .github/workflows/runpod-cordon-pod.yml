@@ -1,7 +1,7 @@
 name: Deploy & Run Cordon Points on RunPod GPU (other_gold_trout)
 
-# The cordon points have a GPU of their own. This workflow reacts to the branch "cordon" only, and the workflows of the other
-# Pods only to "main", so neither deploy starts or changes the Pods of the other.
+# The cordon points have a GPU of their own. This workflow reacts to the branch "cordon" only, and the workflow of
+# the corridors and junctions only to "junctions-corridors", so neither deploy starts or changes the Pod of the other.
 on:
   workflow_dispatch:
     inputs:
