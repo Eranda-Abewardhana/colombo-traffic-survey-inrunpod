@@ -11,6 +11,7 @@ import {
   LogsResponse,
   OdCounts,
   PipelineStatus,
+  PlaceKind,
   PresetsPayload,
   TwoLines,
   UICustomizationConfig,
@@ -347,16 +348,17 @@ export async function fetchCorridorSheets(
   return res.json();
 }
 
-/** The weekday or weekend file of a corridor (S4) or junction (J2) in the THRIVE layout, for the day of this video. */
+/** The weekday or weekend file of a corridor (S4), junction (J2) or cordon point (C3) in the THRIVE layout, for the day of
+ * this video. */
 export function placeSheetUrl(backendUrl: string, place: string, kind: "Weekday" | "Weekend", day = ""): string {
   const query = day ? `?day=${day}` : "";
   return buildMediaUrl(backendUrl, `/api/sheets/${encodeURIComponent(place)}/${kind.toLowerCase()}.csv${query}`);
 }
 
-export async function fetchJunctions(backendUrl: string): Promise<Junction[]> {
-  const res = await fetch(`${resolveApiBase(backendUrl)}/api/junctions`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Junction movements HTTP ${res.status}`);
-  return (await res.json()).junctions;
+export async function fetchJunctions(backendUrl: string, kind: PlaceKind): Promise<Junction[]> {
+  const res = await fetch(`${resolveApiBase(backendUrl)}/api/${kind}s`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Movements HTTP ${res.status}`);
+  return (await res.json())[`${kind}s`];
 }
 
 export async function fetchHistoryDetail(

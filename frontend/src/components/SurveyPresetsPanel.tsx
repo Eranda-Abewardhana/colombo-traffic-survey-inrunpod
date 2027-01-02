@@ -41,7 +41,8 @@ interface GroupDef {
 
 const isS4S5 = (v: DefaultVideoPreset) => v.dataset === "s4_s5";
 const isJ2 = (v: DefaultVideoPreset) => v.dataset === "j2";
-const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJ2(v);
+const isC3 = (v: DefaultVideoPreset) => v.dataset === "c3";
+const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJ2(v) || isC3(v);
 
 const isDay4 = (v: DefaultVideoPreset) =>
   !isFolderSet(v) && (v.dataset === "day4" || v.date === "2026-12-19");
@@ -70,6 +71,12 @@ const VIDEO_GROUPS: GroupDef[] = [
     label: "J2 Junction · 4 cameras",
     sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M9",
     match: (v) => isJ2(v),
+  },
+  {
+    id: "C3",
+    label: "C3 Cordon · 2 cameras",
+    sublabel: "Bastian Mw / Olcott Mw · Dec 19 · inbound M2 + M3 + M7, also M4 and M5",
+    match: (v) => isC3(v),
   },
   {
     id: "DAY4_RTX4090",
@@ -204,6 +211,8 @@ export default function SurveyPresetsPanel({
       ? "S4_S5_ALL"
       : ds === "j2"
       ? "J2"
+      : ds === "c3"
+      ? "C3"
       : ds === "s5"
       ? "S5_C20"
       : ds === "s4"
@@ -226,6 +235,8 @@ export default function SurveyPresetsPanel({
       ? "S5"
       : presets?.active_dataset === "j2"
       ? "J2"
+      : presets?.active_dataset === "c3"
+      ? "C3"
       : presets?.active_dataset === "s4"
       ? "S4"
       : "C5"
@@ -240,6 +251,8 @@ export default function SurveyPresetsPanel({
       setExpandedPlace("S5");
     } else if (ds === "j2") {
       setExpandedPlace("J2");
+    } else if (ds === "c3") {
+      setExpandedPlace("C3");
     } else if (ds === "s4") {
       setExpandedPlace("S4");
     }
@@ -267,7 +280,7 @@ export default function SurveyPresetsPanel({
   const isVideoLoaded = (v: DefaultVideoPreset) =>
     loadedSet.has(v.name.toLowerCase()) || loadedSet.has(v.url.trim());
 
-  const isFolderDataset = ["s4_s5", "s4", "s5", "j2", "s4_s5_j2"].includes(presets.active_dataset ?? "");
+  const isFolderDataset = ["s4_s5", "s4", "s5", "j2", "s4_s5_j2", "c3"].includes(presets.active_dataset ?? "");
   const availableGroups = VIDEO_GROUPS.filter((g) => presets.videos.some(g.match));
   const groupsToRender = availableGroups.length > 0 ? availableGroups : VIDEO_GROUPS;
   const currentGroupDef =
@@ -387,7 +400,14 @@ export default function SurveyPresetsPanel({
                 : `Colombo Survey Presets — All ${presets.videos.length} Videos (C5–C11 / S6)`}
             </h2>
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
-              {isFolderDataset ? (
+              {presets.active_dataset === "c3" ? (
+                <>
+                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> is a cordon point, filmed by{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C16_Lens1</b> and <b style={{ color: "var(--ui-accent)" }}>C22_Lens1</b>.
+                  Arm gates count the movements M2 to M5 and M7; M2, M3 and M7 from Bastian Mawatha are the{" "}
+                  <b style={{ color: "var(--ui-text)" }}>inbound</b> cordon count.
+                </>
+              ) : isFolderDataset ? (
                 <>
                   Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>S5 (C20_Lens1)</b> &amp;{" "}
                   <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> have one{" "}

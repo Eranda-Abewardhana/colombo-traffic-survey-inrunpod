@@ -534,7 +534,8 @@ export default function VideoStreamCard({
 
   // A junction counts turning movements (M1, M2, ...), no inbound and outbound
   const isJunction = /^J\d+$/.test(video.place_code || "");
-  const hasDaySheet = isJunction || /^S\d+$/.test(video.place_code || "");
+  const isCordon = video.section === "cordon";
+  const hasDaySheet = isJunction || isCordon || /^S\d+$/.test(video.place_code || "");
   const movements = Object.entries(syncMeta?.od_movement_counts || video.od_movement_counts || {}).sort((a, b) =>
     a[0].localeCompare(b[0])
   );
@@ -1248,7 +1249,7 @@ export default function VideoStreamCard({
                     video.name.match(/\d{4}-\d\d-\d\d/)?.[0]
                   )}
                   title={`${video.place_code} data entry sheet (${kind.toLowerCase()} format): the whole day, ${
-                    isJunction ? "all cameras" : "both directions"
+                    isJunction || isCordon ? "all cameras" : "both directions"
                   }. Empty form when there are no ${kind.toLowerCase()} videos.`}
                   className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black text-black"
                   style={{ backgroundColor: "var(--ui-accent)" }}

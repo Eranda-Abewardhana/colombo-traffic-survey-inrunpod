@@ -79,6 +79,7 @@ export interface VideoSnapshot {
   inbound: string;
   place_code?: string;
   place_name?: string;
+  section?: PlaceKind | ""; // of a place filmed by several cameras, for example "cordon" for C3
   gates?: ArmGate[];
   od_counts?: OdCounts;
   od_movement_counts?: Record<string, number>;
@@ -187,6 +188,9 @@ export interface Corridor {
   files: { day_type: "Weekday" | "Weekend"; date: string; name: string }[];
 }
 
+/** What a place filmed by several cameras is: a junction (J2) or a cordon point (C3). */
+export type PlaceKind = "junction" | "cordon";
+
 export interface JunctionSheet {
   day_type: "Weekday" | "Weekend";
   date: string; // empty when there is no video of this kind of day yet
@@ -195,8 +199,11 @@ export interface JunctionSheet {
   notes: string[]; // what the videos do not show of their hour
   bins: number;
   bins_counted: number;
+  // all movements of a junction; the inbound or outbound movements of a cordon point
+  totals: { label: string; made_of: string[]; counts: Record<string, number>; total: number; bins_counted: number }[];
   movements: {
     id: string;
+    type: "inbound" | "outbound" | "internal" | "external";
     origin: string;
     dest: string;
     counts: Record<string, number>;
@@ -204,6 +211,7 @@ export interface JunctionSheet {
     bins_counted: number;
     views: number[];
     overlap: { views: [number, number]; totals: [number, number]; bins: number } | null;
+    not_visible: string; // why no camera can count it, or empty
   }[];
   views: { view: number; camera: string; movements: string[]; hours: CorridorSheet["hours"] }[];
 }

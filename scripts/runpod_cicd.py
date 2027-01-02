@@ -315,6 +315,15 @@ class RunPodClient:
                 pass
         return []
 
+    def pod_id_of(self, pod: str) -> str:
+        """The ID of a Pod that is given by its ID or by its name, e.g. 'select_indigo_cockroach' as the RunPod page shows it."""
+        if "_" not in pod:
+            return pod  # an ID
+        found = [p for p in self.list_my_pods() if str(p.get("name") or "").strip().lower() == pod.lower()]
+        if len(found) != 1:
+            raise ValueError(f"{len(found)} Pods are named '{pod}'. Enter the ID of the Pod (it is part of its web address).")
+        return str(found[0]["id"])
+
     def find_existing_running_pod(self, preferred_gpus: List[str]) -> Optional[Dict[str, Any]]:
         """Finds an already-RUNNING Pod matching the requested GPU (or any single running Pod) so CI/CD reuses it instead of double-billing."""
         pods = self.list_my_pods()
@@ -1298,7 +1307,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
         return 0
 
     mode = (cli_mode or os.environ.get("DEPLOYMENT_MODE", "deploy_live")).strip().lower() or "deploy_live"
-    existing_pod_id = os.environ.get("RUNPOD_POD_ID", "").strip()
+    existing_pod_id = client.pod_id_of(os.environ.get("RUNPOD_POD_ID", "").strip())
 
     if mode == "terminate_pod":
         if not existing_pod_id:
@@ -1364,6 +1373,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
         if existing_pod_id:
             pod_id = existing_pod_id
             log("TARGET", f"Isolated deployment target: Pod {pod_id} (all other running Pods remain untouched)")
+            gh_notice("Deploy started", f"Pod ID: {pod_id} | Page when ready: https://{pod_id}-3000.proxy.runpod.net/live")
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
             backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
             if os.environ.get("CLEANUP_STALE_CI_PODS", "").strip().lower() == "true":
@@ -1428,7 +1438,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
 
             # 1c. Sync SURVEY_DATASET / GPU shard (e.g. 'day4_rtx4090' = 40 videos, 'day4_a40' = 31 videos) additively!
             survey_ds = os.environ.get("SURVEY_DATASET", "").strip().lower()
-            if survey_ds in ("day4", "day4_a40", "day4_rtx4090", "day1_3", "s4_s5", "s4", "s5", "j2", "s4_s5_j2"):
+            if survey_ds in ("day4", "day4_a40", "day4_rtx4090", "day1_3", "s4_s5", "s4", "s5", "j2", "s4_s5_j2", "c3"):
                 auto_st = os.environ.get("AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
                 try:
                     sr = requests.post(
@@ -1547,6 +1557,8 @@ def main() -> int:
         return run_orchestrator(cleanup_only=args.cleanup_only, cli_mode=args.mode)
     except Exception as exc:
         log("FATAL", str(exc))
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=Deploy stopped::" + str(exc).replace("\n", "%0A"), flush=True)
         return 1
 
 

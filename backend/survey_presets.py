@@ -77,10 +77,10 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
     "C3": {
         "arms": ["A", "B", "C", "D"],
         "arm_labels": {
-            "A": "Olcott Mw east (LK027)",
+            "A": "Olcott Mawatha east (LK027)",
             "B": "W. E. Bastian Mw (LK045)",
-            "C": "Fort Railway Stn Rd",
-            "D": "Olcott Mw west (LK044)",
+            "C": "Road to Fort Railway Station (no link ID)",
+            "D": "Olcott Mawatha west (LK044)",
         },
         # Bastian Mw is the outside cordon road (inbound only); M5 / M6 are same-arm U-turns.
         "arm_zones": {"A": "inside", "B": "outside", "C": "inside", "D": "inside"},
@@ -327,18 +327,41 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
 }
 
 # Default Multi-Arm O-D Gates per camera frame (normalized 0..1 frame coordinates).
-_C3_ARM_LABELS = PLACE_OD_SPECS["C3"]["arm_labels"]
 _C5_ARM_LABELS = PLACE_OD_SPECS["C5"]["arm_labels"]
 _C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
 _C9_ARM_LABELS = PLACE_OD_SPECS["C9"]["arm_labels"]
 _C11_ARM_LABELS = PLACE_OD_SPECS["C11"]["arm_labels"]
+# Roads that vehicles use in a camera view of C3 but that are not arms of the survey
+_C3_VIEW_ROADS: Dict[int, Dict[str, str]] = {
+    1: {},
+    2: {"E": "Opening in the median of Olcott Mawatha", "F": "1st Cross Street (not in the survey)"},
+}
+_C3_GATES: Dict[int, List[Dict[str, Any]]] = {
+    view: [
+        {"arm": arm, "line": line, "label": {**PLACE_OD_SPECS["C3"]["arm_labels"], **_C3_VIEW_ROADS[view]}[arm]}
+        for arm, line in gates.items()
+    ]
+    for view, gates in {
+        1: {
+            # its end keeps away from B: gates that touch are taken as one road mouth, and nobody leaves through B
+            "A": [[0.165, 0.490], [0.235, 0.740]],
+            "B": [[0.239, 0.423], [0.474, 0.341], [0.555, 0.365]],
+            # a yellow kerb at the right edge divides the two roads: C runs above it along the shops, D below it
+            "C": [[0.800, 0.430], [0.925, 0.665]],
+            "D": [[0.925, 0.675], [0.830, 0.900], [0.310, 0.920]],
+        },
+        2: {
+            "A": [[0.930, 0.670], [0.780, 0.800], [0.680, 1.000]],
+            # the ends of D and E keep apart too: people and vehicles that wait on D do not leave through E
+            "D": [[0.045, 0.595], [0.120, 0.600], [0.420, 0.550]],
+            "E": [[0.045, 0.692], [0.055, 0.800], [0.160, 1.000]],
+            "F": [[0.690, 0.560], [0.870, 0.590]],
+        },
+    }.items()
+}
+
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
-    "C16": [
-        {"arm": "A", "line": [[0.215, 0.418], [0.235, 0.725]], "label": _C3_ARM_LABELS["A"]},
-        {"arm": "B", "line": [[0.240, 0.395], [0.555, 0.365]], "label": _C3_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.575, 0.375], [0.805, 0.895]], "label": _C3_ARM_LABELS["C"]},
-        {"arm": "D", "line": [[0.310, 0.920], [0.785, 0.920]], "label": _C3_ARM_LABELS["D"]},
-    ],
+    "C16": _C3_GATES[1],
     "C1": [
         {"arm": "A", "line": [[0.065, 0.572], [0.265, 0.592]], "label": _C5_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.395, 0.580], [0.895, 0.632]], "label": _C5_ARM_LABELS["B"]},
@@ -439,6 +462,7 @@ _J2_GATES: Dict[int, List[Dict[str, Any]]] = {
 
 JUNCTION_VIEWS: Dict[str, Dict[str, Any]] = {
     "J2": {
+        "kind": "junction",
         "views": [
             {
                 "view": 1,
@@ -528,6 +552,69 @@ JUNCTION_VIEWS: Dict[str, Dict[str, Any]] = {
             "M1": [2], "M2": [1, 4], "M3": [3], "M4": [3], "M5": [3, 4], "M6": [3, 4], "M7": [1, 3, 4], "M8": [3], "M9": [3],
         },
     },
+    "C3": {
+        "kind": "cordon",
+        # The cameras stood at other places on other days, so only these days are known to show C3
+        "dates": ["2026-12-19"],
+        "views": [
+            {
+                "view": 1,
+                "camera": "C16_Lens1",
+                "folder_id": "181a9sBQndyrSdGhxWeDP7WT1BkViu3Ma",
+                "subfolder_id": "1C65p9rsRlbgaFVHdsasq-Shtdr2zrH_1",
+                "movements": ["M2", "M3", "M7"],
+                "gates": _C3_GATES[1],
+                # Vehicles also drive between the station road (C) and the opening in the median: not in the survey
+                "paths": {"B->D": "M2", "B->C": "M3", "B->A": "M7", "C->A": "", "A->C": "", "C->D": "", "A->D": ""},
+                "only_if_seen": ["C->D", "A->D"],
+                "videos": {  # 2026-12-19, hour -> file
+                    7: "1FTZ7vNUeqGNkDDvnn6LD6zbvodaIeLVj",
+                    8: "1HXcA0EezTVZVw9YTFl9XljHiwOXAvNhU",
+                    9: "11w2Rr6hlaOLM8C1ckoJxCx7uPOgkq9zp",
+                    10: "1aGGY-1dzp9WhRlI--AkPWNDKQKa-7fjy",
+                    11: "1bOCmiBRxybg8E8QEH-3tNCXwdLj-lAjH",
+                    12: "1lEOXriuV34zWuFn1PBUwIRe6quB3exbd",
+                    13: "1o4oPoyX0PcWZJKiVkU6lGLfmyFXrx_hZ",
+                    14: "1fZPb1LN-WKDi520eIZDYDmiP8xRxjvfi",
+                    15: "1Fwn_t_eON_6T025ZlW9yZxxV1KWYatw2",
+                    16: "14wW2v7ZGIskZdNgaaQFEQfGmMAz-PSPh",
+                    17: "1hSNjP3vQAw-XnU2WrjwJHNr-blzW9_Rx",
+                    18: "1Yeb05KgaHGuiexYLk0n9tlE5jU4Xacx6",
+                },
+            },
+            {
+                "view": 2,
+                "camera": "C22_Lens1",
+                "folder_id": "1SVGPvO4BwCaPZI3HjNibxC5G1kCidFJr",
+                "subfolder_id": "1HkpZNJY4H7BYF8X-tnMe3bk084laft0Y",
+                "movements": ["M4", "M5"],
+                "gates": _C3_GATES[2],
+                "roads": _C3_VIEW_ROADS[2],
+                "paths": {"D->A": "M4", "D->E": "M5", "E->A": "M6/M7", "F->A": "", "F->E": "", "D->F": "", "E->F": ""},
+                "only_if_seen": ["F->E", "D->F", "E->F"],
+                "also_counted": ["M6/M7"],  # kept in the files of the video, but in no tab of the sheet
+                "videos": {  # 2026-12-19, hour -> file
+                    7: "1txmC1k4G5q6-Mbm1j2xi4qhgfNRAmqDv",
+                    8: "1ShUFTBL0QrO5rZzRpn2E_UK4WFyzPvq9",
+                    9: "1ABjtsha_6yBWEdgMmWmZrAv4QqLROrNX",
+                    10: "1JoKRT1VufLgbCh1B479xBenTkr1ZmEKg",
+                    11: "1Zt69mpCTw1UWaCR6Q2fx8VFTZN5WhEu9",
+                    12: "1Sg4F4t63GIsDAUBibIgjrvvTWc57ulyf",
+                    13: "1zZII5juR8y69SCQmlV3UeNb_QV-CumoH",
+                    14: "1rbGJOIEIHR07Y0F8c06UqFloRFpk_D7g",
+                    15: "1wx-mNXuCEsjezFC0dvAHyxW_7YrFSDVu",
+                    16: "15uRYfcsQ12yj9jFKGpaYa2BWqCvHpflk",
+                    17: "1PMJwkTYVyxil65_99w96cFT2_01BrEyd",
+                    18: "1Xt2hkhQfcClpMm9q-5tub0EjxgAFwVuC",
+                },
+            },
+        ],
+        "sources": {"M1": [], "M2": [1], "M3": [1], "M4": [2], "M5": [2], "M6": [], "M7": [1]},
+        "not_visible": {
+            "M1": "Not filmed: this carriageway of Olcott Mawatha is behind both cameras",
+            "M6": "Not counted: looks the same as M7 in camera view 2, both come through the opening in the median",
+        },
+    },
 }
 
 
@@ -535,16 +622,49 @@ def junction_view(name_or_url: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     """(junction, camera view) of a file name such as Camera22_Lens1_2026-12-12_07-00_to_08-00.mp4."""
     name = Path(name_or_url or "").name.lower()
     for code, junction in JUNCTION_VIEWS.items():
+        if "dates" in junction and not any(day in name for day in junction["dates"]):
+            continue
         for view in junction["views"]:
             if name.startswith(view["camera"].lower() + "_"):
                 return code, view
     return None
 
 
+def place_kind(place_code: str) -> str:
+    """What a place filmed by several cameras is: "junction" (J2) or "cordon" (C3). Empty for every other place."""
+    return str(JUNCTION_VIEWS.get(place_code.strip().upper(), {}).get("kind", ""))
+
+
 def counted_movements(place_code: str, name: str) -> Optional[FrozenSet[str]]:
     """The movements a video is counted for, or None for all of them."""
     found = junction_view(name)
-    return frozenset(found[1]["movements"]) if found and found[0] == (place_code or "").upper() else None
+    if not found or found[0] != (place_code or "").upper():
+        return None
+    return frozenset(found[1]["movements"] + found[1].get("also_counted", []))
+
+
+def gate_spec(place_code: str, name: str) -> Dict[str, Any]:
+    """Arms and movements that the gates of a video stand for: those of the place, or of this camera view when it shows roads
+    of its own ("paths" in JUNCTION_VIEWS)."""
+    spec = PLACE_OD_SPECS.get((place_code or "").upper(), {})
+    found = junction_view(name)
+    if not found or found[0] != (place_code or "").upper() or "paths" not in found[1]:
+        return spec
+    view = found[1]
+    types = {m["id"]: m["type"] for m in spec["od_movements"].values()}
+    pairs = [od.split("->") for od in view["paths"]]
+    roads = view.get("roads", {})
+    arms = [*spec["arms"], *roads]
+    return {
+        **spec,
+        "arms": arms,
+        "arm_labels": {**spec["arm_labels"], **roads},
+        "entry_only_arms": [a for a in arms if a in {o for o, _ in pairs} - {d for _, d in pairs}],
+        "exit_only_arms": [a for a in arms if a in {d for _, d in pairs} - {o for o, _ in pairs}],
+        # a way without a movement of the survey is named by its arms: the vehicle is recognised, and not counted
+        "od_movements": {od: {"id": m or od, "type": types.get(m, "internal")} for od, m in view["paths"].items()},
+        "only_if_seen": view.get("only_if_seen", []),
+    }
 
 
 # Mapped strictly from the survey spreadsheet (Place -> Camera ID) and junction movement diagrams (C4-C11).
@@ -552,8 +672,8 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
     {
         "place_code": "C3",
         "name": "Bastian Mawatha / Olcott Mawatha",
-        "camera_ids": ["C16"],
-        "camera_label": "C16 Camera",
+        "camera_ids": ["C16"],  # C22 also filmed other places: its C3 videos are known by their file names
+        "camera_label": "C16 Lens 1, C22 Lens 1",
         "default_count_mode": "both",
         "inbound_movements": [
             "M2: B to D — W. E. Bastian Mw (LK045) -> Olcott Mw west (LK044)",
@@ -563,7 +683,7 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "outbound_movements": [],
         "internal_movements": ["M1 (A->D)", "M4 (D->A)", "M5 (D->D U-turn)", "M6 (A->A U-turn)"],
         "external_movements": [],
-        "note": "All seven turning movements counted; only M2, M3, M7 (from Bastian Mw) form the cordon / S3 count. No outbound movement.",
+        "note": "Only M2, M3, M7 (from Bastian Mw) form the cordon / S3 count. No outbound movement. The two cameras show M2, M3, M4, M5 and M7; M1 and M6 cannot be counted from them.",
         "default_line": _C16_LINE,
         "default_inbound": _C16_INBOUND,
         "default_line_source": "C3 / C16_Lens1 4-Arm O-D Gates (Inbound/Internal + U-turns)",
@@ -830,6 +950,15 @@ def classify_od_movement(
     return None
 
 
+def video_movement(place_code: str, name: str, origin: str, dest: str, observed: bool) -> Optional[Dict[str, str]]:
+    """What a vehicle of this video did that drove from one gate to another, or None when it cannot have."""
+    spec = gate_spec(place_code, name)
+    if "only_if_seen" not in spec:
+        return classify_od_movement(place_code, origin, dest, observed)
+    way = f"{origin}->{dest}"
+    return spec["od_movements"].get(way) if observed or way not in spec["only_if_seen"] else None
+
+
 def describe_arm_role(place_code: str, arm: str) -> Dict[str, str]:
     """
     Returns diagram-accurate visual metadata for an O-D arm gate:
@@ -988,16 +1117,21 @@ S4_S5_FOLDERS: List[Dict[str, Any]] = [
 ]
 
 
-J2_FOLDERS: List[Dict[str, Any]] = [
-    {
-        "place_code": "J2",
-        "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
-        "label": f"J2 View {view['view']} — {', '.join(view['movements'])} · {view['camera'].replace('_', ' ')}",
-        "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
-        "count_mode": "both",
-    }
-    for view in JUNCTION_VIEWS["J2"]["views"]
-]
+def _view_folders(place_code: str) -> List[Dict[str, Any]]:
+    return [
+        {
+            "place_code": place_code,
+            "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
+            "label": f"{place_code} View {view['view']} — {', '.join(view['movements'])} · {view['camera'].replace('_', ' ')}",
+            "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
+            "count_mode": "both",
+        }
+        for view in JUNCTION_VIEWS[place_code]["views"]
+    ]
+
+
+J2_FOLDERS: List[Dict[str, Any]] = _view_folders("J2")
+C3_FOLDERS: List[Dict[str, Any]] = _view_folders("C3")
 
 
 def _make_s4_s5_video(
@@ -1363,6 +1497,7 @@ S4_VIDEOS: List[Dict[str, Any]] = [
 S4_S5_VIDEOS: List[Dict[str, Any]] = S5_VIDEOS + S4_VIDEOS
 
 J2_VIDEOS: List[Dict[str, Any]] = _make_junction_videos("J2", "2026-12-12")
+C3_VIDEOS: List[Dict[str, Any]] = _make_junction_videos("C3", "2026-12-19")
 
 DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day4": DAY4_VIDEOS,
@@ -1376,16 +1511,20 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "s4": S4_VIDEOS,
     "j2": J2_VIDEOS,
     "s4_s5_j2": S4_S5_VIDEOS + J2_VIDEOS,
+    "c3": C3_VIDEOS,
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS + J2_VIDEOS
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + S4_S5_VIDEOS + J2_VIDEOS + C3_VIDEOS
 
 PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
     S5_FOLDER_ID: S5_VIDEOS,
     S4_FOLDER_ID: S4_VIDEOS,
     **{
-        view["folder_id"]: [v for v in J2_VIDEOS if v["name"].startswith(view["camera"] + "_")]
-        for view in JUNCTION_VIEWS["J2"]["views"]
+        view[key]: [v for v in videos if v["name"].startswith(view["camera"] + "_")]
+        for code, videos in (("J2", J2_VIDEOS), ("C3", C3_VIDEOS))
+        for view in JUNCTION_VIEWS[code]["views"]
+        for key in ("folder_id", "subfolder_id")  # the shared C3 folders hold the videos in a folder "Lens 1"
+        if key in view
     },
     "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
     "1I3sP9IAz3dzwJRcHMBe3naXoAwFkY0aq": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C7"],
@@ -1535,7 +1674,7 @@ def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
     if m_id and m_id.group(1) in _DEFAULT_BY_ID:
         return _DEFAULT_BY_ID[m_id.group(1)]
     low = Path(name_or_url).name.lower()
-    for v in ALL_PRESET_VIDEOS:
+    for v in C3_VIDEOS + ALL_PRESET_VIDEOS:  # the C16 files of C3 are in the Day 4 list too, without their movements
         v_low = v["name"].lower()
         if v_low == low or Path(v_low).stem == low:
             return v
@@ -1647,12 +1786,14 @@ def detect_place_from_name(name_or_url: str) -> Optional[Dict[str, Any]]:
 
 def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     ds = (dataset or os.environ.get("SURVEY_DATASET", "")).strip().lower()
-    codes = {"s4_s5": ("S5", "S4"), "s5": ("S5",), "s4": ("S4",), "j2": ("J2",), "s4_s5_j2": ("S5", "S4", "J2")}.get(ds)
+    codes = {
+        "s4_s5": ("S5", "S4"), "s5": ("S5",), "s4": ("S4",), "j2": ("J2",), "s4_s5_j2": ("S5", "S4", "J2"), "c3": ("C3",),
+    }.get(ds)
     if codes:
         return {
             "active_dataset": ds,
-            "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES if p["place_code"] in codes],
-            "folders": [f for f in S4_S5_FOLDERS + J2_FOLDERS if f["place_code"] in codes],
+            "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES + SURVEY_PLACES if p["place_code"] in codes],
+            "folders": [f for f in S4_S5_FOLDERS + J2_FOLDERS + C3_FOLDERS if f["place_code"] in codes],
             "videos": DATASET_SHARDS[ds],
         }
     if ds in ("day4", "day4_a40", "day4_rtx4090"):

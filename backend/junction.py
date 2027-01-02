@@ -1,10 +1,13 @@
-"""Junction sheets (J2): turning movements put together from several camera views, in the layout of the THRIVE "Junction"
-data entry workbooks.
+"""Junction sheets (J2) and cordon sheets (C3): turning movements put together from several camera views, in the layout of the
+THRIVE "Junction" and "Cordon" data entry workbooks.
 
 One CSV per day type, e.g. J2_Junction_Weekend.csv: the tabs M1, M2, ... and "Junction total" of the workbook, one below
-the other. Each quarter of an hour of a movement comes from one camera view. When two views show the same movement the
-first one in JUNCTION_VIEWS[...]["sources"] is used, and the other one only for quarters the first has not counted. They are
-never added up, as both film the same vehicles. A quarter that no view has counted stays empty.
+the other. A cordon file, e.g. C3_Cordon_Weekend.csv, ends with "Inbound total" instead (and "Outbound total" where there is
+one): only the movements that cross the cordon. A movement that no camera shows stays empty, with the reason as its remark.
+
+Each quarter of an hour of a movement comes from one camera view. When two views show the same movement the first one in
+JUNCTION_VIEWS[...]["sources"] is used, and the other one only for quarters the first has not counted. They are never added
+up, as both film the same vehicles. A quarter that no view has counted stays empty.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from .corridor import (
     quarter_of,
     run_of,
 )
-from .survey_presets import JUNCTION_VIEWS, PLACE_BY_CODE, PLACE_OD_SPECS, junction_view
+from .survey_presets import JUNCTION_VIEWS, PLACE_BY_CODE, PLACE_OD_SPECS, junction_view, place_kind
 
 CATEGORIES = [category for _, category in SHEET_COLUMNS]
 
@@ -39,6 +42,7 @@ class Movement(NamedTuple):
     """One turning movement of one day."""
 
     id: str
+    type: str                        # inbound / outbound / internal / external
     origin: str
     dest: str
     cells: Cells
@@ -48,6 +52,27 @@ class Movement(NamedTuple):
     @property
     def totals(self) -> List[int]:
         return [sum(c[i] for c in self.cells if c is not None) for i in range(len(CATEGORIES))]
+
+
+class Total(NamedTuple):
+    """Movements that are added up in a tab of their own."""
+
+    label: str
+    tab: str                         # the heading of that tab, without the day type
+    movements: List[Movement]
+
+
+def totals_of(code: str, movements: List[Movement]) -> List[Total]:
+    if place_kind(code) == "junction":
+        return [Total("Junction total", f"{code} Junction Count total, all movements", movements)]
+    crossing = {way: [m for m in movements if m.type == way] for way in ("inbound", "outbound")}
+    return [Total(f"Cordon count, {way}", f"{code} Cordon Count, {way} total", found) for way, found in crossing.items() if found]
+
+
+def _heading(code: str, m: Movement) -> str:
+    """The title of a tab, for example "C3 M2 Cordon Count: B to D" or "C3 M5 Turning Movement Count: D to D U-turn"."""
+    what = "Junction" if place_kind(code) == "junction" else "Cordon" if m.type in ("inbound", "outbound") else "Turning Movement"
+    return f"{code} {m.id} {what} Count: {m.origin} to {m.dest}" + (" U-turn" if m.origin == m.dest else "")
 
 
 def view_cells(runs: Iterable[Run], movements: Iterable[str]) -> Dict[str, Cells]:
@@ -74,7 +99,7 @@ def combine(code: str, by_view: Dict[int, Dict[str, Cells]]) -> List[Movement]:
         views = [next((v for v in sources if by_view[v][m][k] is not None), None) for k in range(BINS)]
         cells = [by_view[v][m][k] if v is not None else None for k, v in enumerate(views)]
         origin, dest = od.split("->")
-        out.append(Movement(m, origin, dest, cells, views, {v: by_view[v][m] for v in sources}))
+        out.append(Movement(m, spec["type"], origin, dest, cells, views, {v: by_view[v][m] for v in sources}))
     return out
 
 
@@ -87,6 +112,11 @@ def _table(w: Any, cells: Cells, notes: List[str]) -> None:
     w.writerow(["Total", "", *([*totals, sum(totals)] if counted else [""] * 7), ""])
 
 
+def _not_visible(code: str, movement: str) -> str:
+    """Why no camera can count this movement, or "" when one does."""
+    return JUNCTION_VIEWS[code].get("not_visible", {}).get(movement, "")
+
+
 def sheet_csv(code: str, kind: str, day: str, movements: List[Movement], partly: Dict[Tuple[int, int], str]) -> str:
     """The tabs of the workbook one below the other, with the same rows and columns. `partly` has a remark for a (camera
     view, quarter of an hour) that the video shows only in part."""
@@ -95,30 +125,34 @@ def sheet_csv(code: str, kind: str, day: str, movements: List[Movement], partly:
     buf = io.StringIO(newline="")
     w = csv.writer(buf)
     for m in movements:
-        w.writerow([f"{code} {m.id} Junction Count: {m.origin} to {m.dest} ({kind})", "", "", "", "", "", "Date", day, "", ""])
+        w.writerow([f"{_heading(code, m)} ({kind})", "", "", "", "", "", "Date", day, "", ""])
         origin, dest = f"{m.origin}: {labels[m.origin]}", f"{m.dest}: {labels[m.dest]}"
         w.writerow(["From", origin, "", "", "", "To", dest, "", "", ""])
         w.writerow([*heads, "Remarks"])
         remarks = [[f"Camera view {v}", partly.get((v, k), "")] if v else [] for k, v in enumerate(m.views)]
+        remarks[0].append(_not_visible(code, m.id) if day else "")
         _table(w, m.cells, [", ".join(filter(None, r)) for r in remarks])
         w.writerow([])
 
-    w.writerow([f"{code} Junction Count total, all movements ({kind})", "", "", "", "", "", "Date", day, "", ""])
-    w.writerow(["Made of", " + ".join(m.id for m in movements), "", "", "", "", "", "", "", ""])
-    w.writerow([*heads, "Check"])
-    total: Cells = []
-    check = []
-    for k in range(BINS):
-        found = [c for m in movements if (c := m.cells[k]) is not None]
-        missing = len(movements) - len(found)
-        total.append([sum(col) for col in zip(*found)] if found else None)
-        check.append(f"{missing} movement(s) empty" if missing else "")
-    _table(w, total, check)
+    for n, t in enumerate(totals_of(code, movements)):
+        if n:
+            w.writerow([])
+        w.writerow([f"{t.tab} ({kind})", "", "", "", "", "", "Date", day, "", ""])
+        w.writerow(["Made of", " + ".join(m.id for m in t.movements), "", "", "", "", "", "", "", ""])
+        w.writerow([*heads, "Check"])
+        total: Cells = []
+        check = []
+        for k in range(BINS):
+            found = [c for m in t.movements if (c := m.cells[k]) is not None]
+            missing = len(t.movements) - len(found)
+            total.append([sum(col) for col in zip(*found)] if found else None)
+            check.append(f"{missing} movement(s) empty" if missing else "")
+        _table(w, total, check)
     return buf.getvalue()
 
 
 def junction_runs(streams: Iterable[Any]) -> Dict[Tuple[str, str], Dict[int, List[Run]]]:
-    """(junction, date) -> camera view -> its videos among the cards of the workspace."""
+    """(junction or cordon point, date) -> camera view -> its videos among the cards of the workspace."""
     found: Dict[Tuple[str, str], Dict[int, List[Run]]] = defaultdict(lambda: defaultdict(list))
     for s in list(streams):
         view = junction_view(str(s.job.get("name") or ""))
@@ -143,6 +177,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
     views = JUNCTION_VIEWS[code]["views"]
     chosen = {v["view"]: best_runs(runs.get(v["view"], [])) for v in views}
     movements = combine(code, {v["view"]: view_cells(chosen[v["view"]], v["movements"]) for v in views})
+    countable = [m for m in movements if JUNCTION_VIEWS[code]["sources"][m.id]]
     missing = [(view, *gap) for view, found in chosen.items() for run in found for gap in gaps(run)]
     return {
         "day_type": kind,
@@ -150,10 +185,21 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
         "weekday": Date.fromisoformat(day).strftime("%A") if day else "",
         "name": name,
         "bins": BINS,
-        "bins_counted": sum(all(m.cells[k] is not None for m in movements) for k in range(BINS)),
+        "bins_counted": sum(all(m.cells[k] is not None for m in countable) for k in range(BINS)),
+        "totals": [
+            {
+                "label": t.label,
+                "made_of": [m.id for m in t.movements],
+                "counts": dict(zip(CATEGORIES, (sum(col) for col in zip(*(m.totals for m in t.movements))))),
+                "total": sum(sum(m.totals) for m in t.movements),
+                "bins_counted": sum(all(m.cells[k] is not None for m in t.movements) for k in range(BINS)),
+            }
+            for t in totals_of(code, movements)
+        ],
         "movements": [
             {
                 "id": m.id,
+                "type": m.type,
                 "origin": m.origin,
                 "dest": m.dest,
                 "counts": dict(zip(CATEGORIES, m.totals)),
@@ -161,6 +207,7 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
                 "bins_counted": sum(c is not None for c in m.cells),
                 "views": sorted({v for v in m.views if v is not None}),
                 "overlap": _overlap(m),
+                "not_visible": _not_visible(code, m.id),
             }
             for m in movements
         ],
@@ -186,16 +233,19 @@ def _sheet(code: str, kind: str, day: str, runs: Dict[int, List[Run]], name: str
     }
 
 
-def build_junctions(streams: Iterable[Any]) -> List[Dict[str, Any]]:
-    """Every junction with a weekday and a weekend sheet. Without videos of that kind of day the sheet is the empty form."""
+def build_junctions(streams: Iterable[Any], kind_of_place: str = "junction") -> List[Dict[str, Any]]:
+    """Every junction (or "cordon" point) with a weekday and a weekend sheet. Without videos of that kind of day the sheet is
+    the empty form."""
     runs = junction_runs(streams)
     out = []
     for code in JUNCTION_VIEWS:
+        if place_kind(code) != kind_of_place:
+            continue
         sheets = []
         for kind in ("Weekday", "Weekend"):
             days = sorted(day for c, day in runs if c == code and day_type(day) == kind)
             for day in days or [""]:
-                name = f"{code}_Junction_{kind}" + (f"_{day}" if len(days) > 1 else "") + ".csv"
+                name = f"{code}_{kind_of_place.capitalize()}_{kind}" + (f"_{day}" if len(days) > 1 else "") + ".csv"
                 sheets.append(_sheet(code, kind, day, runs.get((code, day), {}), name))
         out.append(
             {

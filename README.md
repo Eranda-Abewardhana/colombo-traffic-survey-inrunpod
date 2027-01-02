@@ -50,3 +50,18 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
    - **Watch Zero-Delay Live Counting**: Use **Play**, **Pause**, **Stop**, and **Speed (`1×`, `2×`, `4×`, `MAX`)** with `0ms` frame-synced counts.
    - **History & Replay**: Switch to **History & Replay** to inspect each video's **Final Count Summary**, delete old runs, or click **Play & Watch Moment Count** to scrub/speed-play (`0.5×`–`4×`) and watch counts update instantaneously at every crossing moment.
 5. Click **Finish CI** in the top bar when finished — CI/CD exports all History CSVs, summaries, and logs to **GitHub Actions Artifacts** and terminates/stops the RunPod Pod.
+
+### Cordon points on their own GPU
+
+The cordon points run on a Pod of their own, `other_gold_trout`. A push to the branch `cordon` deploys to it
+(`.github/workflows/runpod-cordon-pod.yml`); a push to `main` does not. The Pod is found by its name, and the deploy stops when
+no Pod has that name: no Pod is created, and no other Pod is changed.
+
+| Point | Date | Cameras | Counted |
+| :--- | :--- | :--- | :--- |
+| C3 Bastian Mawatha / Olcott Mawatha | Saturday 2026-12-19 | C16 Lens 1 (view 1), C22 Lens 1 (view 2) | M2, M3, M7 (inbound) in view 1, M4 and M5 in view 2 |
+
+- The sheets `C3_Cordon_Weekday.csv` and `C3_Cordon_Weekend.csv` have the tabs of the THRIVE "Cordon" workbook, one below the
+  other. The date of a video decides which of them it goes to.
+- M1 and M6 stay empty. M1 drives behind both cameras. M6 and M7 both come through the opening in the median and look the same
+  in view 2; those vehicles are kept as `M6/M7` in the files of each video.

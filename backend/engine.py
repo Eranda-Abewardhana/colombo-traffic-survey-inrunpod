@@ -62,18 +62,18 @@ from .survey_presets import (
     DATASET_SHARDS,
     DAY4_VIDEOS,
     DEFAULT_VIDEOS,
-    JUNCTION_VIEWS,
     MOVEMENT_TYPES,
     PLACE_BY_CODE,
-    PLACE_OD_SPECS,
-    classify_od_movement,
     counted_movements,
     detect_camera_id,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
     detect_place_from_name,
     expand_folder_url_to_items,
+    gate_spec,
+    place_kind,
     resolve_footage_stem,
+    video_movement,
 )
 from .video_io import (
     LiveVideo,
@@ -2033,6 +2033,7 @@ class Stream:
             "count_mode": self.count_mode,
             "place_code": self.job.get("place_code", ""),
             "place_name": self.job.get("place_name", ""),
+            "section": place_kind(str(self.job.get("place_code") or "")),
             "line": self.job.get("line", []),
             "lines": self.job.get("lines"),
             "line_source": self.job.get("line_source", ""),
@@ -2253,11 +2254,12 @@ class Stream:
         if not self.gate_polys:
             return LineRule(self.P, self.N, self.w, self.h)
         place = str(self.job.get("place_code") or "").upper()
-        spec = PLACE_OD_SPECS.get(place, {})
+        name = str(self.job.get("name") or "")
+        spec = gate_spec(place, name)
         pairs = [tuple(a.strip() for a in k.split("->")) for k in spec.get("od_movements") or {} if "->" in k]
         return GateRule(
             self.gate_polys,
-            lambda origin, dest, observed: classify_od_movement(place, origin, dest, observed),
+            lambda origin, dest, observed: video_movement(place, name, origin, dest, observed),
             spec.get("entry_only_arms") or [],
             spec.get("exit_only_arms") or [],
             [o for o, d in pairs if o == d],
@@ -2638,7 +2640,7 @@ class Stream:
     def _tables(self, gates: Any) -> Tuple[str, bool]:
         """What the tables on the picture show: (directions, whether inbound, outbound, internal and external are split).
         The turning movements of a junction are none of these four."""
-        if gates and self.job.get("place_code") in JUNCTION_VIEWS:
+        if gates and place_kind(str(self.job.get("place_code") or "")) == "junction":
             return "internal", False
         return self.count_mode, bool(gates)
 

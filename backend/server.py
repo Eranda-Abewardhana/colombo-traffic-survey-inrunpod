@@ -14,7 +14,7 @@ import time
 import zipfile
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 import cv2
 import numpy as np
@@ -36,7 +36,9 @@ from .survey_presets import (
     PLACE_OD_SPECS,
     detect_default_gates_for_camera,
     detect_default_line_for_camera,
+    gate_spec,
     get_presets_payload,
+    place_kind,
     resolve_footage_stem,
 )
 from .vision import clean_lines, fit_inbound, line_geometry, moving_tracks, suggest_line, two_line_geometry
@@ -498,7 +500,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
     def api_get_gates(no: int) -> Dict[str, Any]:
         j = find_job(no)
         pcode = (j.get("place_code") or "C5").upper()
-        spec = PLACE_OD_SPECS.get(pcode, PLACE_OD_SPECS["C5"])
+        spec = gate_spec(pcode, j["name"]) or PLACE_OD_SPECS["C5"]
         default_gates = detect_default_gates_for_camera(j["name"]) or detect_default_gates_for_camera(j.get("url", ""))
         available_places = [
             {
@@ -511,7 +513,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 "exit_only_arms": s.get("exit_only_arms", []),
                 "od_movements": s["od_movements"],
             }
-            for code, s in PLACE_OD_SPECS.items()
+            for code in PLACE_OD_SPECS
+            for s in [gate_spec(code, j["name"])]
         ]
         return {
             "place_code": pcode,
@@ -798,12 +801,13 @@ def create_app(hub: PipelineHub) -> FastAPI:
 
     @app.get("/api/sheets/{place_code}/{kind}.csv")
     def api_place_sheet(place_code: str, kind: str, day: str = "") -> Response:
-        """The THRIVE weekday or weekend file of a corridor or junction: of this day, or of the newest one of that kind."""
+        """The THRIVE weekday or weekend file of a corridor, junction or cordon point: of this day, or of the newest one of that
+        kind."""
         code = place_code.strip().upper()
         if code in corridor_codes(hub.streams):
             books = workbooks(hub.streams, code)
         else:
-            books = [s for j in build_junctions(hub.streams) if j["place_code"] == code for s in j["sheets"]]
+            books = [s for j in build_junctions(hub.streams, place_kind(code)) if j["place_code"] == code for s in j["sheets"]]
         books = [b for b in books if b["day_type"].lower() == kind.lower()]
         if not books:
             raise HTTPException(status_code=404, detail="No sheet for this place")
@@ -814,19 +818,27 @@ def create_app(hub: PipelineHub) -> FastAPI:
             headers={"Content-Disposition": f'attachment; filename="{book["name"]}"'},
         )
 
-    # ==================== Junction Movements (THRIVE data entry layout) ====================
+    # ==================== Junction and Cordon Movements (THRIVE data entry layout) ====================
+
+    def movements_without_files(kind: str) -> List[Dict[str, Any]]:
+        places = build_junctions(hub.streams, kind)
+        for place in places:
+            for sheet in place["sheets"]:
+                del sheet["text"]
+        return places
 
     @app.get("/api/junctions")
     def api_junctions() -> Dict[str, Any]:
-        junctions = build_junctions(hub.streams)
-        for junction in junctions:
-            for sheet in junction["sheets"]:
-                del sheet["text"]
-        return {"junctions": junctions}
+        return {"junctions": movements_without_files("junction")}
+
+    @app.get("/api/cordons")
+    def api_cordons() -> Dict[str, Any]:
+        return {"cordons": movements_without_files("cordon")}
 
     @app.get("/api/junctions/{filename}")
+    @app.get("/api/cordons/{filename}")
     def api_junction_csv(filename: str) -> Response:
-        for junction in build_junctions(hub.streams):
+        for junction in build_junctions(hub.streams) + build_junctions(hub.streams, "cordon"):
             for sheet in junction["sheets"]:
                 if sheet["name"] == filename:
                     return Response(
@@ -834,7 +846,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
                         media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
                     )
-        raise HTTPException(status_code=404, detail="No junction sheet with this name")
+        raise HTTPException(status_code=404, detail="No sheet with this name")
 
     @app.get("/api/download_all.zip")
     def api_zip(

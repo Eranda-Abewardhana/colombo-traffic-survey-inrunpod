@@ -25,11 +25,11 @@ from .config import COLUMNS, DIRECTIONS, EF_CO2, Settings
 from .counting import Detections, overlaps
 from .log_manager import LOG
 from .survey_presets import (
-    JUNCTION_VIEWS,
     PLACE_BY_CODE,
     describe_arm_role,
     detect_camera_id,
     detect_place_from_name,
+    place_kind,
     resolve_footage_stem,
 )
 from .video_io import YuvFactors
@@ -395,7 +395,7 @@ def draw_od_panel(
     H, W = img.shape[:2]
     z = max(H / 1080.0, 0.55)
     row_h = int(26 * z)
-    junction = place_code in JUNCTION_VIEWS
+    junction = place_kind(place_code) == "junction"
     turning = sorted((od_movement_counts or {}).items()) if junction else []
     has_mvs = bool(od_movement_counts) and not junction
     pw = int((230 if junction else 335) * z)

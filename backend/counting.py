@@ -230,7 +230,7 @@ class GateRule:
     ) -> None:
         mid = np.mean([p.mean(axis=0) for _, p, _ in gates], axis=0)
         inside = (float(mid[0]), float(mid[1]))
-        self.gates = [Boundary(arm, pts, inside) for arm, pts, _ in gates]
+        self.gates = [Boundary(arm, self._past_the_edge(pts, width, height), inside) for arm, pts, _ in gates]
         self.by_arm = {g.name: g for g in self.gates}
         self.movement = movement
         self.uturn_arms = set(uturn_arms)
@@ -242,6 +242,18 @@ class GateRule:
         arms = list(self.by_arm)
         self.can_enter = {o for o in arms if any(movement(o, d, True) for d in arms)}
         self.can_exit = {d for d in arms if any(movement(o, d, True) for o in arms)}
+
+    @staticmethod
+    def _past_the_edge(points: np.ndarray, width: int, height: int) -> np.ndarray:
+        """A gate that ends at the edge of the picture goes on a little: the boxes of vehicles that are partly out of the
+        picture end exactly there."""
+        points = np.array(points, float)
+        for end, inner in ((0, 1), (-1, -2)):
+            x, y = points[end]
+            if min(x, y, width - x, height - y) <= 0:
+                out = points[end] - points[inner]
+                points[end] += 2.0 * out / max(float(np.hypot(*out)), 1e-9)
+        return points
 
     def _one_way(self, arms: Sequence[str]) -> Dict[str, List[Boundary]]:
         """Roads closed in one direction, with the open gates that touch theirs: the vehicle really used one of those."""

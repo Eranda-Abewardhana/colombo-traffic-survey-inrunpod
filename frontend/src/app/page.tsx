@@ -251,13 +251,27 @@ export default function DashboardPage() {
     ? config.outboundLabel || "OUTBOUND"
     : status?.dir_labels?.out || "OUTBOUND";
 
-  // S4, S5, ... are corridors and J2, ... junctions: each kind has its own section
+  // S4, S5, ... are corridors, J2, ... junctions and C3, ... cordon points: each kind has its own section
   const videos = status?.videos || [];
   const corridorVideos = videos.filter((v) => /^S\d+$/.test(v.place_code || ""));
   const junctionVideos = videos.filter((v) => /^J\d+$/.test(v.place_code || ""));
-  const otherVideos = videos.filter((v) => !/^[SJ]\d+$/.test(v.place_code || ""));
-  const corridorCodes = [...new Set(corridorVideos.map((v) => v.place_code))].sort().join(", ");
-  const junctionCodes = [...new Set(junctionVideos.map((v) => v.place_code))].sort().join(", ");
+  const cordonVideos = videos.filter((v) => v.section === "cordon");
+  const otherVideos = videos.filter((v) => !/^[SJ]\d+$/.test(v.place_code || "") && v.section !== "cordon");
+  const sections = (
+    [
+      ["corridors", "Corridors", corridorVideos],
+      ["junctions", "Junctions", junctionVideos],
+      ["cordons", "Cordon", cordonVideos],
+    ] as const
+  )
+    .filter(([, , found]) => found.length > 0)
+    .map(([id, title, found]) => ({
+      id,
+      title,
+      codes: [...new Set(found.map((v) => v.place_code))].sort().join(", "),
+      count: found.length,
+    }));
+  const corridorCodes = sections.find((s) => s.id === "corridors")?.codes;
 
   const renderCards = (shown: VideoSnapshot[]) =>
     config.widgets.cameraGrid && status && shown.length > 0 ? (
@@ -342,19 +356,16 @@ export default function DashboardPage() {
 
         {activeTab === "workspace" && (
           <>
-            {corridorVideos.length > 0 && junctionVideos.length > 0 && (
+            {sections.length > 1 && (
               <nav aria-label="Sections" className="flex flex-wrap gap-2 text-xs font-black">
-                {[
-                  ["#corridors", `Corridors: ${corridorCodes} (${corridorVideos.length} videos)`],
-                  ["#junctions", `Junctions: ${junctionCodes} (${junctionVideos.length} videos)`],
-                ].map(([href, text]) => (
+                {sections.map((s) => (
                   <a
-                    key={href}
-                    href={href}
+                    key={s.id}
+                    href={`#${s.id}`}
                     className="rounded-lg border-2 px-3 py-2 transition hover:opacity-90"
                     style={{ backgroundColor: "#000000", borderColor: "var(--ui-accent)", color: "var(--ui-accent)" }}
                   >
-                    {text} ↓
+                    {s.title}: {s.codes} ({s.count} videos) ↓
                   </a>
                 ))}
               </nav>
@@ -411,7 +422,10 @@ export default function DashboardPage() {
             )}
 
             {/* Junctions (J2): turning movements from several cameras, sheets, monitoring and video cards */}
-            <JunctionPanel config={config} videos={junctionVideos} renderCards={renderCards} />
+            <JunctionPanel kind="junction" config={config} videos={junctionVideos} renderCards={renderCards} />
+
+            {/* Cordon points (C3): inbound total and turning movements from several cameras, sheets, monitoring, video cards */}
+            <JunctionPanel kind="cordon" config={config} videos={cordonVideos} renderCards={renderCards} />
 
             {/* Compact Live Process Console Log Stream */}
             <LiveProcessLogPanel logs={logs} config={config} />

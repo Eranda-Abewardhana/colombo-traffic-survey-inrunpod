@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, Waypoints } from "lucide-react";
+import { Download, ShieldCheck, Waypoints } from "lucide-react";
 import SurveySection, { Progress } from "@/components/SurveySection";
 import { buildMediaUrl, fetchJunctions } from "@/lib/api";
-import { Junction, JunctionSheet, UICustomizationConfig, VideoSnapshot } from "@/types/pipeline";
+import { Junction, JunctionSheet, PlaceKind, UICustomizationConfig, VideoSnapshot } from "@/types/pipeline";
 
 const COLUMNS: [string, string][] = [
   ["MCL", "Motorbike"],
@@ -15,9 +15,19 @@ const COLUMNS: [string, string][] = [
   ["Freight", "Freight"],
 ];
 
+const SECTIONS = {
+  junction: { title: "Junctions", note: "Turning movements, combined from several cameras", Icon: Waypoints },
+  cordon: {
+    title: "Cordon",
+    note: "Traffic that enters the study area, and the turning movements of the same point",
+    Icon: ShieldCheck,
+  },
+};
+
 interface JunctionPanelProps {
+  kind: PlaceKind;
   config: UICustomizationConfig;
-  videos: VideoSnapshot[]; // the videos of all junctions
+  videos: VideoSnapshot[]; // the videos of all junctions, or of all cordon points
   renderCards: (videos: VideoSnapshot[]) => React.ReactNode;
 }
 
@@ -25,15 +35,15 @@ interface JunctionPanelProps {
 const isFrom = (camera: string, name: string) => name.startsWith(`${camera.replace(" ", "_")}_`);
 const hourOf = (name: string) => name.match(/_(\d\d)-(\d\d)_to_/)?.slice(1).join(":") ?? name;
 
-/** Every junction with its turning movements, combined from the camera views, its sheets (THRIVE "Junction" layout), its
- * live monitoring and its videos. */
-export default function JunctionPanel({ config, videos, renderCards }: JunctionPanelProps) {
+/** Every junction (or cordon point) with its turning movements, combined from the camera views, its sheets (THRIVE "Junction"
+ * or "Cordon" layout), its live monitoring and its videos. */
+export default function JunctionPanel({ kind, config, videos, renderCards }: JunctionPanelProps) {
   const [junctions, setJunctions] = useState<Junction[]>([]);
 
   useEffect(() => {
     let stopped = false;
     const load = () =>
-      fetchJunctions(config.backendUrl)
+      fetchJunctions(config.backendUrl, kind)
         .then((j) => !stopped && setJunctions(j))
         .catch(() => {}); // an older backend has no junction movements
     load();
@@ -42,23 +52,26 @@ export default function JunctionPanel({ config, videos, renderCards }: JunctionP
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [config.backendUrl]);
+  }, [config.backendUrl, kind]);
 
-  if (junctions.length === 0) return videos.length > 0 ? renderCards(videos) : null;
+  if (videos.length === 0) return null;
+  if (junctions.length === 0) return renderCards(videos);
 
   const known = junctions.map((j) => j.place_code);
   const others = videos.filter((v) => !known.includes(v.place_code || ""));
+  const { title, note, Icon } = SECTIONS[kind];
 
   return (
     <SurveySection
-      id="junctions"
-      title="Junctions"
-      note="Turning movements, combined from several cameras"
-      icon={<Waypoints className="h-5 w-5" />}
+      id={`${kind}s`}
+      title={title}
+      note={note}
+      icon={<Icon className="h-5 w-5" />}
     >
       {junctions.map((j) => (
         <JunctionBlock
           key={j.place_code}
+          kind={kind}
           junction={j}
           config={config}
           videos={videos.filter((v) => v.place_code === j.place_code)}
@@ -70,8 +83,9 @@ export default function JunctionPanel({ config, videos, renderCards }: JunctionP
   );
 }
 
-/** One junction: sheets and movement table, live monitoring, video cards. */
+/** One junction or cordon point: sheets and movement table, live monitoring, video cards. */
 function JunctionBlock({
+  kind,
   junction: j,
   config,
   videos,
@@ -87,12 +101,12 @@ function JunctionBlock({
   const box = { backgroundColor: "var(--ui-surface)", ...border };
 
   return (
-    <section id={j.place_code} aria-label={`${j.place_code} junction`} className="flex scroll-mt-24 flex-col gap-3.5 sm:gap-5">
+    <section id={j.place_code} aria-label={`${j.place_code} ${kind}`} className="flex scroll-mt-24 flex-col gap-3.5 sm:gap-5">
       <div className="rounded-2xl border-2 p-3.5 sm:p-4" style={box}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-black uppercase tracking-wide">
-              <span style={{ color: "var(--ui-accent)" }}>{j.place_code}</span> junction
+              <span style={{ color: "var(--ui-accent)" }}>{j.place_code}</span> {kind}
             </h3>
             <p className="mt-0.5 text-xs" style={muted}>
               {j.name}
@@ -102,7 +116,7 @@ function JunctionBlock({
             {j.sheets.map((s) => (
               <a
                 key={s.name}
-                href={buildMediaUrl(config.backendUrl, `/api/junctions/${encodeURIComponent(s.name)}`)}
+                href={buildMediaUrl(config.backendUrl, `/api/${kind}s/${encodeURIComponent(s.name)}`)}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-black text-black"
                 style={{ backgroundColor: "var(--ui-accent)" }}
               >
@@ -115,10 +129,10 @@ function JunctionBlock({
 
         {j.sheets.map((s) =>
           s.date ? (
-            <Movements key={s.name} sheet={s} arms={j.arms} />
+            <Movements key={s.name} kind={kind} sheet={s} arms={j.arms} />
           ) : (
             <p key={s.name} className="mt-2 text-xs" style={muted}>
-              No {s.day_type.toLowerCase()} videos of this junction yet: the {s.day_type.toLowerCase()} file is the empty form.
+              No {s.day_type.toLowerCase()} videos of {j.place_code} yet: the {s.day_type.toLowerCase()} file is the empty form.
             </p>
           )
         )}
@@ -162,12 +176,11 @@ function JunctionBlock({
   );
 }
 
-function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string, string> }) {
+function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionSheet; arms: Record<string, string> }) {
   const border = { borderColor: "var(--ui-border)" };
   const muted = { color: "var(--ui-muted)" };
   const number = "px-2 py-1.5 text-right font-mono tabular-nums";
-  const counted = sheet.movements.filter((m) => m.bins_counted > 0);
-  const sum = (of: (m: JunctionSheet["movements"][number]) => number) => counted.reduce((n, m) => n + of(m), 0);
+  const counted = sheet.movements.some((m) => m.bins_counted > 0);
 
   return (
     <div className="mt-3 rounded-xl border p-3 text-xs" style={border}>
@@ -198,6 +211,7 @@ function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string,
               <tr key={m.id} className="border-b align-top" style={border}>
                 <td className="px-2 py-1.5">
                   <b style={{ color: "var(--ui-accent)" }}>{m.id}</b> {m.origin} → {m.dest}
+                  {kind === "cordon" && ` · ${m.type}`}
                   <div style={muted}>
                     {arms[m.origin]} → {arms[m.dest]}
                   </div>
@@ -212,7 +226,7 @@ function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string,
                   {m.bins_counted}/{sheet.bins}
                 </td>
                 <td className="px-2 py-1.5">
-                  {m.views.join(" + ") || "–"}
+                  {m.views.join(" + ") || (m.not_visible ? <span style={muted}>{m.not_visible}</span> : "–")}
                   {m.overlap && (
                     <div
                       style={muted}
@@ -225,27 +239,33 @@ function Movements({ sheet, arms }: { sheet: JunctionSheet; arms: Record<string,
               </tr>
             ))}
           </tbody>
-          {counted.length > 0 && (
+          {counted && (
             <tfoot>
-              <tr className="font-black">
-                <td className="px-2 py-1.5">Junction total</td>
-                {COLUMNS.map(([head, category]) => (
-                  <td key={head} className={number}>
-                    {sum((m) => m.counts[category])}
+              {sheet.totals.map((t) => (
+                <tr key={t.label} className="font-black">
+                  <td className="px-2 py-1.5">
+                    {t.label}
+                    {kind === "cordon" && ` (${t.made_of.join(" + ")})`}
                   </td>
-                ))}
-                <td className={number}>{sum((m) => m.total)}</td>
-                <td className={number} style={muted}>
-                  {sheet.bins_counted}/{sheet.bins}
-                </td>
-                <td />
-              </tr>
+                  {COLUMNS.map(([head, category]) => (
+                    <td key={head} className={number}>
+                      {t.counts[category]}
+                    </td>
+                  ))}
+                  <td className={number}>{t.total}</td>
+                  <td className={number} style={muted}>
+                    {t.bins_counted}/{sheet.bins}
+                  </td>
+                  <td />
+                </tr>
+              ))}
             </tfoot>
           )}
         </table>
       </div>
       <p className="mt-2" style={muted}>
-        {sheet.bins_counted} of {sheet.bins} quarter-hours are counted for all movements. What is not counted yet is empty in
+        {sheet.bins_counted} of {sheet.bins} quarter-hours are counted for all movements
+        {sheet.movements.some((m) => m.not_visible) && " that the cameras show"}. What is not counted yet is empty in
         the file. {sheet.notes.join(" ")}
       </p>
 
