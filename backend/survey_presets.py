@@ -18,7 +18,7 @@ _C1_INBOUND = "down"
 _C12_LINE = [[0.068, 0.456], [0.535, 0.428]]
 _C12_INBOUND = "down"
 
-_C16_LINE = [[0.240, 0.424], [0.312, 0.413], [0.369, 0.387], [0.475, 0.340]]  # across Bastian Mawatha, as drawn in the survey
+_C16_LINE = [[0.212, 0.428], [0.312, 0.413], [0.369, 0.387], [0.530, 0.316]]  # across Bastian Mawatha, from kerb to kerb
 _C16_INBOUND = "down"
 
 _C15_LINE = [[0.008, 0.845], [0.445, 0.655]]
