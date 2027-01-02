@@ -50,3 +50,15 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
    - **Watch Zero-Delay Live Counting**: Use **Play**, **Pause**, **Stop**, and **Speed (`1×`, `2×`, `4×`, `MAX`)** with `0ms` frame-synced counts.
    - **History & Replay**: Switch to **History & Replay** to inspect each video's **Final Count Summary**, delete old runs, or click **Play & Watch Moment Count** to scrub/speed-play (`0.5×`–`4×`) and watch counts update instantaneously at every crossing moment.
 5. Click **Finish CI** in the top bar when finished — CI/CD exports all History CSVs, summaries, and logs to **GitHub Actions Artifacts** and terminates/stops the RunPod Pod.
+
+### One branch for each GPU
+
+| Branch | Pod | Places | Workflow |
+| :--- | :--- | :--- | :--- |
+| `junctions-corridors` | `select_indigo_cockroach` | Corridors S4 and S5, junctions J2, J5 and J12 | `runpod-s4-s5-pod.yml` |
+| `cordon` | `other_gold_trout` | Cordon point C3 | `runpod-cordon-pod.yml`, on that branch |
+| `main` | none | The code that both share | |
+
+- A push to one of the two branches restarts its own Pod with the new code, then loads and starts its videos. The other Pod is
+  not touched. Put `[skip ci]` in the commit message to push without a deploy, for example while the Pod is counting.
+- A change that both GPUs need goes to `main` first. Then merge `main` into each of the two branches.

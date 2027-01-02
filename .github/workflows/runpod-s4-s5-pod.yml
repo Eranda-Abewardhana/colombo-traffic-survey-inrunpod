@@ -1,5 +1,7 @@
 name: Deploy & Run S4, S5, J2, J5 & J12 Folders on RunPod GPU (select_indigo_cockroach)
 
+# The corridors and junctions have a GPU and a branch of their own. A push to "junctions-corridors" deploys to this Pod; a push to
+# "main" deploys nothing, and the cordon points have the branch "cordon" and another Pod.
 on:
   workflow_dispatch:
     inputs:
@@ -73,7 +75,7 @@ on:
         default: keep
   push:
     branches:
-      - main
+      - junctions-corridors
     paths:
       - "backend/**"
       - "frontend/**"
