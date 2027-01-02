@@ -8,6 +8,7 @@ pytest.importorskip("cv2")
 pytest.importorskip("torch")
 
 from backend import engine, video_io  # noqa: E402
+from backend.survey_presets import DATASET_SHARDS  # noqa: E402
 
 
 @pytest.mark.parametrize("gpu", [None, 0])
@@ -26,7 +27,8 @@ def test_recordings_of_all_videos_fit_on_the_disk(monkeypatch, gpu):
     cmd = started[0]
     kbit_s = int(cmd[cmd.index("-maxrate") + 1].rstrip("k"))
     assert ("h264_nvenc" in cmd) == (gpu is not None)
-    assert 179 * 3600 * kbit_s / 8 / 1e6 < 35  # GB for the 179 hours of S4, S5, J1, J2, J5 and J12; the pod has 60 GB
+    hours = len(DATASET_SHARDS["s4_s5_j2_j5"])  # one video per hour: S4, S5, J2 and J5 are counted on one pod
+    assert hours == 167 and hours * 3600 * kbit_s / 8 / 1e6 < 35  # GB; the pod has 60 GB
 
 
 def test_recording_stops_before_the_downloads_do():

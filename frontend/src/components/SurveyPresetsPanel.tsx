@@ -73,10 +73,16 @@ const VIDEO_GROUPS: GroupDef[] = [
     match: (v) => v.dataset === "j1",
   },
   {
-    id: "J2",
-    label: "J2 Junction · 3 cameras",
+    id: "J2_1215",
+    label: "J2 Weekday · 3 cameras",
+    sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 15 · movements M1 to M8",
+    match: (v) => v.dataset === "j2" && v.date === "2026-12-15",
+  },
+  {
+    id: "J2_1212",
+    label: "J2 Weekend · 3 cameras",
     sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M8",
-    match: (v) => v.dataset === "j2",
+    match: (v) => v.dataset === "j2" && v.date === "2026-12-12",
   },
   {
     id: "J5_1215",
@@ -240,7 +246,7 @@ export default function SurveyPresetsPanel({
       : ds && /^j1(_|$)/.test(ds)
       ? "J1"
       : ds?.startsWith("j2")
-      ? "J2"
+      ? "J2_1215"
       : ds?.startsWith("j5")
       ? "J5_1215"
       : ds === "j12"

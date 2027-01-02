@@ -29,7 +29,7 @@ from backend.survey_presets import (
     shows_no_movement,
 )
 
-(J2,) = JUNCTION_SURVEYS["J2"]
+J2, J2_TUESDAY = JUNCTION_SURVEYS["J2"]
 J2_VIDEOS = JUNCTION_VIDEOS["J2"]
 CAMERA = {v["view"]: v["camera"] for v in J2["views"]}
 SHOWS = {v["view"]: v["movements"] for v in J2["views"]}
@@ -87,6 +87,7 @@ def test_layout_of_the_workbook():
 
 @pytest.mark.parametrize("place, camera, date, kind, movement, way", [
     ("J1", "C13_Lens1", "2026-12-15", "Weekday", "M4", "A to B"), ("J2", "Camera22_Lens1", "2026-12-12", "Weekend", "M9", "D to B"),
+    ("J2", "C21_Lens1", "2026-12-15", "Weekday", "M9", "D to B"),
 ])
 def test_a_movement_that_no_picture_of_the_pdf_marks_is_not_counted(place, camera, date, kind, movement, way):
     junction = junction_of([card(1, 9, [(1, "M2", "Car")], camera=camera, date=date, place=place)], place)
@@ -166,6 +167,22 @@ def test_other_places_are_left_out():
     assert all(not s["date"] for s in junction["sheets"])
 
 
+def test_j2_has_other_cameras_on_each_survey_day():
+    tuesday = [
+        card(1, 8, [(1, "M2", "Car"), (2, "M4", "Bus")], date="2026-12-15", camera="C21_Lens1", no=1),
+        card(2, 8, [(1, "M1", "Van")], date="2026-12-15", camera="C11_Lens2", no=2),
+        card(3, 8, [(1, "M8", "Car"), (2, "M8", "Freight")], date="2026-12-15", camera="C4_Lens2", no=3),
+    ]
+    saturday = [card(3, 8, [(t, "M4", "Motorbike") for t in range(3)], no=4)]
+    day, end = sheet(tuesday + saturday, "Weekday"), sheet(tuesday + saturday, "Weekend")
+    assert (day["name"], day["date"], day["weekday"], end["name"], end["date"]) == (
+        "J2_Junction_Weekday.csv", "2026-12-15", "Tuesday", "J2_Junction_Weekend.csv", "2026-12-12"
+    )
+    assert {m["id"]: m["total"] for m in day["movements"]} == {"M1": 1, "M2": 1, "M3": 0, "M4": 1, "M5": 0, "M6": 0, "M7": 0, "M8": 2}
+    assert {m["id"]: m["total"] for m in end["movements"] if m["total"]} == {"M4": 3}
+    assert day["bins_counted"] == 4 and tabs(day["text"])[9][1][:2] == ["Made of", "M1 + M2 + M3 + M4 + M5 + M6 + M7 + M8"]
+
+
 # ---------- J5 and J12 ----------
 
 def test_j5_has_other_cameras_on_each_survey_day():
@@ -205,6 +222,7 @@ def test_j12_is_a_weekend_survey():
 IN_THE_PDF = {
     ("J1", "2026-12-15"): {"C22_Lens1": "M5", "C22_Lens2": "", "C13_Lens1": "M1 M2 M3"},
     ("J2", "2026-12-12"): {"Camera22_Lens1": "M2 M7", "Camera2_Lens2": "M1", "Camera14_Lens2": "M3 M4 M5 M6 M8", "Camera22_Lens2": ""},
+    ("J2", "2026-12-15"): {"C21_Lens1": "M2 M3 M4 M7", "C11_Lens2": "M1", "C4_Lens2": "M5 M6 M8"},
     ("J5", "2026-12-15"): {"C32_Lens1": "M1 M4", "C9_Lens1": "M3", "C32_Lens2": "M6", "C9_Lens2": "M2 M4 M5"},
     ("J5", "2026-12-12"): {"Camera28_Lens1": "M1 M2 M3 M4 M5", "Camera28_Lens2": "M6"},
     ("J12", "2026-12-19"): {"C38_Lens1": "M1 M4", "C38_Lens2": "M2 M3"},
@@ -357,9 +375,53 @@ def test_real_vehicles_at_the_ends_of_the_lines(code, camera, date, movement, si
     assert taken(rule_of(code, view_of(code, camera, date)), path, size) == movement
 
 
+# Ways through J2 on the Tuesday, put together from the places where vehicles stand in still pictures of the 36 videos
+J2_TUESDAY_WAYS = [
+    ("C21_Lens1", "M2", [(0.90, 0.40), (0.93, 0.435), (0.95, 0.475), (0.985, 0.505)]),
+    ("C21_Lens1", "M3", [(0.86, 0.40), (0.85, 0.46), (0.805, 0.52), (0.585, 0.67), (0.225, 0.748), (0.065, 0.767)]),
+    ("C21_Lens1", "M4", [(0.83, 0.40), (0.82, 0.46), (0.72, 0.513), (0.597, 0.538), (0.345, 0.575), (0.13, 0.515), (0.06, 0.527)]),
+    ("C21_Lens1", "M7", [(0.975, 0.64), (0.86, 0.56), (0.79, 0.50), (0.713, 0.46), (0.70, 0.40)]),
+    ("C21_Lens1", None, [(0.03, 0.62), (0.35, 0.60), (0.765, 0.53), (0.713, 0.46), (0.70, 0.40)]),  # M9
+    ("C21_Lens1", None, [(0.975, 0.64), (0.73, 0.607), (0.345, 0.597), (0.13, 0.51), (0.03, 0.53)]),  # M6, of the third camera
+    ("C21_Lens1", None, [(0.975, 0.75), (0.604, 0.728), (0.225, 0.748), (0.065, 0.767)]),  # M5, of the third camera
+    ("C11_Lens2", "M1", [(0.90, 0.98), (0.53, 0.82), (0.40, 0.73), (0.29, 0.60), (0.21, 0.57)]),
+    ("C11_Lens2", "M1", [(0.97, 0.90), (0.70, 0.74), (0.50, 0.62), (0.33, 0.545), (0.20, 0.54)]),
+    ("C11_Lens2", None, [(0.14, 0.46), (0.31, 0.45), (0.50, 0.45)]),  # behind the hedge
+    ("C11_Lens2", None, [(0.50, 0.45), (0.31, 0.45), (0.14, 0.46)]),
+    ("C4_Lens2", "M5", [(0.44, 0.49), (0.45, 0.53), (0.47, 0.56), (0.53, 0.595), (0.695, 0.612), (0.90, 0.59)]),
+    ("C4_Lens2", "M6", [(0.43, 0.49), (0.40, 0.54), (0.36, 0.60), (0.19, 0.742), (0.06, 0.80)]),
+    ("C4_Lens2", "M8", [(0.945, 0.69), (0.84, 0.718), (0.742, 0.77), (0.508, 0.862), (0.30, 0.90), (0.127, 0.945)]),
+    ("C4_Lens2", "M8", [(0.94, 0.85), (0.80, 0.95), (0.60, 0.999), (0.42, 0.999)]),  # cut by the lower edge of the picture
+    ("C4_Lens2", None, [(0.02, 0.57), (0.18, 0.58), (0.30, 0.60), (0.41, 0.60), (0.53, 0.60), (0.695, 0.612), (0.90, 0.59)]),  # M3
+    ("C4_Lens2", None, [(0.945, 0.69), (0.742, 0.727), (0.448, 0.69), (0.25, 0.61), (0.11, 0.575)]),  # M9
+    ("C4_Lens2", None, [(0.11, 0.575), (0.23, 0.60), (0.19, 0.742), (0.06, 0.815)]),  # M4, of the first camera
+]
+# How far the road had moved in the picture at the end of the day, measured at these three places. C11 was pushed after 10:00.
+MEASURED_AT = [(0.2, 0.5), (0.5, 0.6), (0.9, 0.7)]
+MOVED_BY = {
+    "C21_Lens1": [(-0.002, -0.002), (-0.002, -0.002), (-0.003, -0.002)],
+    "C11_Lens2": [(0.064, 0.067), (0.065, 0.050), (0.066, 0.028)],
+    "C4_Lens2": [(-0.007, -0.013), (-0.008, -0.013), (-0.010, -0.012)],
+}
+
+
+@pytest.mark.parametrize("part_of_the_way", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("camera, movement, points", J2_TUESDAY_WAYS)
+def test_the_lines_of_j2_hold_while_the_cameras_move(camera, movement, points, part_of_the_way):
+    rule = rule_of("J2", view_of("J2", camera, "2026-12-15"))
+    one = np.ones((len(points), 1))
+    move = np.linalg.solve(np.c_[MEASURED_AT, np.ones(3)], MOVED_BY[camera]) * part_of_the_way
+    way = np.array(points) + np.c_[points, one] @ move
+    way[:, 1] = np.minimum(way[:, 1], 0.999)
+    far = np.r_[0, np.cumsum(np.hypot(*(np.diff(way, axis=0) * (W, H)).T))]
+    path = np.stack([np.interp(np.linspace(0, far[-1], 45), far, way[:, k]) for k in (0, 1)], 1)
+    for size in (0.03, 0.06, 0.12, 0.2):
+        assert taken(rule, path, size) == movement
+
+
 # ---------- the videos ----------
 
-@pytest.mark.parametrize("code, per_view", [("J1", [12, 12]), ("J2", [12, 11, 12]), ("J5", [12] * 6), ("J12", [12, 12])])
+@pytest.mark.parametrize("code, per_view", [("J1", [12, 12]), ("J2", [12, 11, 12, 12, 12, 12]), ("J5", [12] * 6), ("J12", [12, 12])])
 def test_videos_of_a_junction(code, per_view):
     videos = JUNCTION_VIDEOS[code]
     assert len(videos) == len({v["url"] for v in videos}) == len({v["name"] for v in videos}) == sum(per_view)
@@ -372,20 +434,24 @@ def test_videos_of_a_junction(code, per_view):
 
 def test_the_data_set_of_all_sections():
     everything = DATASET_SHARDS["s4_s5_j1_j2_j5_j12"]
-    assert len(everything) == len({v["url"] for v in everything}) == len({v["name"] for v in everything}) == 24 + 24 + 35 + 72 + 24
+    assert len(everything) == len({v["url"] for v in everything}) == len({v["name"] for v in everything}) == 24 + 24 + 71 + 72 + 24
     assert [p["place_code"] for p in get_presets_payload("s4_s5_j1_j2_j5_j12")["places"]] == ["S5", "S4", "J1", "J2", "J5", "J12"]
 
 
 def test_the_data_set_of_j2():
     assert DATASET_SHARDS["s4_s5_j2"] == DATASET_SHARDS["s4_s5"] + J2_VIDEOS
     payload = get_presets_payload("s4_s5_j2")
-    assert [p["place_code"] for p in payload["places"]] == ["S5", "S4", "J2"] and len(payload["folders"]) == 5
+    assert [p["place_code"] for p in payload["places"]] == ["S5", "S4", "J2"] and len(payload["folders"]) == 8
 
 
 def test_the_same_cameras_on_another_day_and_at_other_places():
     assert junction_view("Camera2_Lens2_2026-12-11_08-00_to_09-00.mp4")[1]["view"] == 2
     for name in ("C2_Lens2_2026-12-12_07-00_to_08-00.mp4", "C14_Lens2_2026-12-19_07-00_to_08-00.mp4", "Camera22_Lens10_x.mp4"):
         assert junction_view(name) is None
+    # C21, C11 and C4 stood at junction J2 on 2026-12-15 only
+    tuesday = [junction_view(f"{c}_2026-12-15_08-00_to_09-00.mp4") for c in ("C21_Lens1", "C11_Lens2", "C4_Lens2")]
+    assert [(code, v["view"]) for code, v in tuesday] == [("J2", 1), ("J2", 2), ("J2", 3)] and [v for _, v in tuesday] == J2_TUESDAY["views"]
+    assert not any(junction_view(f"{c}_2026-12-19_08-00_to_09-00.mp4") for c in ("C21_Lens1", "C11_Lens2", "C4_Lens2", "C4_Lens1"))
     # C22 and C13 stood at junction J1 on 2026-12-15 only
     assert [junction_view(f"{c}_2026-12-15_08-00_to_09-00.mp4")[0] for c in ("C22_Lens1", "C13_Lens1")] == ["J1", "J1"]
     assert not any(junction_view(f"{c}_2026-12-19_08-00_to_09-00.mp4") for c in ("C22_Lens1", "C13_Lens1", "C22_Lens2"))

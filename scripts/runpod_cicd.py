@@ -324,6 +324,13 @@ class RunPodClient:
             raise ValueError(f"{len(found)} Pods are named '{pod}'. Enter the ID of the Pod (it is part of its web address).")
         return str(found[0]["id"])
 
+    def never_had_the_app(self, pod_id: str) -> bool:
+        """True for a new Pod, which holds nothing to save. Every deploy opens port 8000 and it stays open, also while the Pod is
+        switched off, so RunPod has to list the ports of the Pod without it. An unknown or empty list does not count as new."""
+        ports = next((p.get("ports") for p in self.list_my_pods() if p.get("id") == pod_id), None) or []
+        ports = [str(p).strip() for p in (ports.split(",") if isinstance(ports, str) else ports)]
+        return bool(ports) and all(re.fullmatch(r"\d+/(http|tcp|udp)", p) and not p.startswith("8000/") for p in ports)
+
     def find_existing_running_pod(self, preferred_gpus: List[str]) -> Optional[Dict[str, Any]]:
         """Finds an already-RUNNING Pod matching the requested GPU (or any single running Pod) so CI/CD reuses it instead of double-billing."""
         pods = self.list_my_pods()
@@ -654,7 +661,7 @@ def stream_build_and_startup_logs(
     stale_seen_at = 0.0
     stale_restarted = False
 
-    boot_timeout_s = 300
+    boot_timeout_s = 1200  # a Pod on a new machine downloads its image first
     while time.time() < deadline:
         if not header_shown and (time.time() - start_wait > boot_timeout_s):
             raise TimeoutError(
@@ -982,12 +989,13 @@ def remember_states(card_list: Path, pre_states: Dict[int, str]) -> None:
         log("WARN", f"The states before the deploy were not written into the card list: {exc}")
 
 
-def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
+def backup_existing_pod_history(backend_url: str, backup_work_dir: Path, pre_states: Optional[Dict[int, str]] = None) -> int:
     """
     Snapshots all Detection History (metadata, 60fps events, O-D CSVs, MP4 replay videos),
     calibrated gates/lines, UI config, and mid-run checkpoints from an active Pod BEFORE
     podEditJob recreates the container (preserving 100% of History even when volumeInGb == 0!).
     Compatible with both existing v2/v3 backends and new backends.
+    A second call brings the backup up to date; with the same pre_states it still knows what the cards did before the first call.
     """
     try:
         hr = requests.get(f"{backend_url}/api/health", timeout=10)
@@ -1000,15 +1008,16 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
 
     backup_work_dir.mkdir(parents=True, exist_ok=True)
     pre_status: Dict[str, Any] = {}
-    pre_states: Dict[int, str] = {}
+    pre_states = {} if pre_states is None else pre_states
     # Snapshot pre-stop Live Workspace states & finalize any actively running streams so zero counts are lost!
     try:
         st_r = requests.get(f"{backend_url}/api/status", timeout=12)
         if st_r.status_code == 200:
             pre_status = st_r.json()
             for v in pre_status.get("videos") or []:
-                if "no" in v:
-                    pre_states[int(v["no"])] = str(v.get("state") or "waiting")
+                state = str(v.get("state") or "waiting")
+                if "no" in v and not (state == "stopped" and int(v["no"]) in pre_states):  # stopped by the first call
+                    pre_states[int(v["no"])] = state
             n_act = int(pre_status.get("n_running") or 0)
             if n_act > 0:
                 log("BACKUP", f"Finalizing {n_act} active stream(s) to disk & History before container update...")
@@ -1099,6 +1108,9 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
                         if chunk:
                             fp.write(chunk)
                 with zipfile.ZipFile(zpath, "r") as zf:
+                    # Files of an earlier copy that the Pod no longer has: old progress would replace the counts of a finished video
+                    for old in [*backup_work_dir.glob("*_video*_from*"), *backup_work_dir.glob("checkpoints/*")]:
+                        old.unlink()
                     for member in zf.infolist():
                         if member.is_dir() or Path(member.filename).name == "process.log":
                             continue
@@ -1472,10 +1484,20 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             log("TARGET", f"Isolated deployment target: Pod {pod_id} (all other running Pods remain untouched)")
             gh_notice("Deploy started", f"Pod ID: {pod_id} | Page when ready: https://{pod_id}-3000.proxy.runpod.net/live")
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
-            backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
-            if os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
-                recordings = recording_sizes(pre_backend_url)
-                if missing := missing_in_backup(pre_backend_url, backup_work_dir, recordings):
+            pre_states: Dict[int, str] = {}
+            backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states)
+            if client.never_had_the_app(pod_id):
+                log("BACKUP", "The app has never run on this Pod (port 8000 was never opened): there is nothing to save.")
+            elif os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
+                for _ in range(3):
+                    # Copying the recordings takes minutes: what was counted meanwhile is copied now
+                    backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states) or backed_up_files
+                    recordings = recording_sizes(pre_backend_url)
+                    missing = missing_in_backup(pre_backend_url, backup_work_dir, recordings)
+                    if not missing:
+                        break
+                    log("WARN", f"Not yet in the backup: {', '.join(missing)}")
+                else:
                     raise RuntimeError(f"The Pod was not changed, because its backup is not complete. Missing: {', '.join(missing)}")
                 log("BACKUP", f"Checked against the Pod: every card, its counts and {len(recordings)} History run(s) with recordings are saved.")
             if os.environ.get("CLEANUP_STALE_CI_PODS", "").strip().lower() == "true":
@@ -1529,7 +1551,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             expected_sha = os.environ.get("GITHUB_SHA", "").strip()
             api_cursor = stream_build_and_startup_logs(
                 backend_url,
-                timeout_s=2400,
+                timeout_s=3600,
                 expected_sha=expected_sha,
                 on_stale_cb=(lambda: client.restart_or_start_pod(pod_id)) if existing_pod_id else None,
             )

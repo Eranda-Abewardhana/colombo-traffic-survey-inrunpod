@@ -1,4 +1,4 @@
-name: Deploy & Run S4, S5, J2 & J5 Folders on RunPod GPU (select_indigo_cockroach)
+name: Deploy & Run S4, S5, J2 & J5 Folders on RunPod GPU (remaining_brown_slug)
 
 # The corridors and junctions have a GPU and a branch of their own. A push to "junctions-corridors" deploys to this Pod; a push to
 # "main" deploys nothing, and the cordon points have the branch "cordon" and another Pod.
@@ -15,9 +15,9 @@ on:
           - terminate_pod
         default: deploy_live
       pod_id:
-        description: "Name or ID of the RunPod Pod (select_indigo_cockroach if left as it is)"
+        description: "Name or ID of the RunPod Pod (remaining_brown_slug if left as it is)"
         required: false
-        default: "select_indigo_cockroach"
+        default: "remaining_brown_slug"
       dataset_shard:
         description: "Google Drive folders to sync: corridors S4 and S5, junctions J2 and J5 (J1 and J12 run on other_gold_trout)"
         required: false
@@ -42,6 +42,11 @@ on:
         default: s4_s5_j2_j5
       auto_start:
         description: "Automatically load & start queueing all videos from these Google Drive folders"
+        required: false
+        type: boolean
+        default: true
+      require_full_backup:
+        description: "Stop before the Pod is changed when not every count and recording of it could be saved (off: for a Pod that is switched off)"
         required: false
         type: boolean
         default: true
@@ -119,7 +124,7 @@ jobs:
           npm run build
 
   deploy-s4-s5-to-runpod:
-    name: Deploy S4, S5, J2 & J5 Folders to select_indigo_cockroach
+    name: Deploy S4, S5, J2 & J5 Folders to remaining_brown_slug
     runs-on: ubuntu-latest
     needs: [validate-frontend]
     if: ${{ always() && (needs.validate-frontend.result == 'success' || needs.validate-frontend.result == 'skipped') }}
@@ -159,17 +164,18 @@ jobs:
 
           # Only this Pod is set up and started, by its name or its ID. All other Pods stay as they are.
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
-          RUNPOD_POD_ID: ${{ inputs.pod_id || 'select_indigo_cockroach' }}
+          RUNPOD_POD_ID: ${{ inputs.pod_id || 'remaining_brown_slug' }}
           RUNPOD_GPU_TYPES: ${{ inputs.gpu_type || secrets.RUNPOD_GPU_TYPES || 'NVIDIA GeForce RTX 4090' }}
           RUNPOD_CLOUD_TYPE: ${{ secrets.RUNPOD_CLOUD_TYPE }}
           RUNPOD_DISK_GB: ${{ secrets.RUNPOD_DISK_GB }}
           RUNPOD_IMAGE: ${{ secrets.RUNPOD_IMAGE }}
           RUNPOD_CLEANUP_ACTION: ${{ inputs.cleanup_action || 'keep' }}
+          REQUIRE_FULL_BACKUP: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.require_full_backup) || 'true' }}
 
           # Screenline S5 (1FcuViZwjgU9T2mDPLFGxfTTg39Krznh0) & S4 (1BgLltgha-4lZFQS54KyhOBZIkRtxt1Ax) folders, then junctions J2 and J5
           # (J1 and J12 moved to other_gold_trout; see JUNCTION_SURVEYS in backend/survey_presets.py)
-          SURVEY_DATASET: ${{ inputs.dataset_shard || 's4_s5_j2_j5' }}
-          AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'true' }}
+          SURVEY_DATASET: ${{ inputs.dataset_shard || '' }}
+          AUTO_START: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.auto_start) || 'false' }}
           VIDEO_LINKS: ""
 
           # Model & Drive credentials from GitHub Secrets
@@ -189,7 +195,7 @@ jobs:
           SESSION_MAX_MIN: ${{ inputs.session_max_min || '180' }}
           INTERVAL_MIN: ${{ inputs.interval_min || secrets.INTERVAL_MIN || '15' }}
           VERIFY_VAN_FREIGHT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.verify_van_freight) || 'false' }}
-          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline, Junctions J2 & J5 (select_indigo_cockroach)"
+          UI_TITLE: "Colombo Traffic Survey — S4 & S5 Screenline, Junctions J2 & J5 (remaining_brown_slug)"
           UI_SUBTITLE: "S5 & S4 · Saturday 2026-12-19 · inbound + outbound line · J2, J5 · turning movements"
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "$RUNPOD_API_KEY" ]; then

@@ -275,7 +275,7 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
         "arm_zones": {"A": "inside", "B": "inside", "C": "inside", "D": "inside"},
         "entry_only_arms": [],
         "exit_only_arms": [],
-        # Numbered as in "J2 with Movements.pdf" and the J2_Junction workbooks. D->C and U-turns are not in the survey.
+        # Numbered as in the "J2 Movements" PDFs and the J2_Junction workbooks. D->C and U-turns are not in the survey.
         "strict_movements": True,
         "od_movements": {
             "A->B": {"id": "M1", "type": "internal"},
@@ -490,7 +490,30 @@ _J1_LINES = {
     },
 }
 
-_J2_LINES = {
+# Weekday: three cameras, one on each corner.
+_J2_TUESDAY_LINES = {
+    # The first lines of M2, M3 and M4 lie one behind the other on the stop line of Sir Baron Jayathilake Mw. York Street north (M4) is
+    # left above the place where the second lines of M3 and M4 meet, Sir Baron Jayathilake Mw west (M3) below it.
+    1: {
+        "M2": ([[0.803, 0.425], [0.965, 0.448]], [[0.984, 0.430], [0.940, 0.600]]),
+        "M3": ([[0.780, 0.453], [0.982, 0.485]], [[0.150, 0.650], [0.300, 0.995]]),
+        "M4": ([[0.775, 0.435], [0.972, 0.464]], [[0.205, 0.455], [0.140, 0.635]]),
+        "M7": ([[0.945, 0.545], [0.900, 0.995]], [[0.600, 0.440], [0.792, 0.432]]),
+    },
+    # This camera was pushed between 10:00 and 11:00 and turned a little more until the evening: the road then lies up to 0.07 further
+    # to the right and lower in the picture. Both lines reach across the road before and after that.
+    2: {"M1": ([[0.860, 0.700], [0.500, 0.995]], [[0.315, 0.495], [0.370, 0.840]])},
+    # The first line of M5 lies behind the pedestrian crossing: what comes from Sir Baron Jayathilake Mw east passes in front of it and
+    # leaves over the second line of M5 too.
+    3: {
+        "M5": ([[0.325, 0.530], [0.485, 0.518]], [[0.735, 0.555], [0.760, 0.655]]),
+        "M6": ([[0.300, 0.556], [0.478, 0.548]], [[0.150, 0.625], [0.590, 0.995]]),
+        "M8": ([[0.770, 0.625], [0.880, 0.995]], [[0.135, 0.645], [0.560, 0.995]]),
+    },
+}
+
+# Weekend: three cameras, from other places.
+_J2_SATURDAY_LINES = {
     1: {
         "M2": ([[0.420, 0.480], [0.670, 0.439]], [[0.845, 0.462], [0.938, 0.543]]),
         "M7": ([[0.808, 0.440], [0.963, 0.871]], [[0.235, 0.492], [0.455, 0.474]]),
@@ -609,7 +632,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "camera": "Camera22_Lens1",
                     "folder_id": "1rMo2mhILvUCafN7jGI5dcsD4wIVfZOJH",
                     "movements": ["M2", "M7"],
-                    "gates": _movement_lines("J2", _J2_LINES[1]),
+                    "gates": _movement_lines("J2", _J2_SATURDAY_LINES[1]),
                     "videos": {  # 2026-12-12, hour -> file
                         7: "17PhOlb6Zv27BZg-VvRUSFMbZOYSI2JxR",
                         8: "1geOVVVIBUrv2BSv5T2YnER01aZy6jIVA",
@@ -630,7 +653,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "camera": "Camera2_Lens2",
                     "folder_id": "1_M4ZsYBr59UDxKF8cQSRy4ZnSghhda77",
                     "movements": ["M1"],
-                    "gates": _movement_lines("J2", _J2_LINES[2]),
+                    "gates": _movement_lines("J2", _J2_SATURDAY_LINES[2]),
                     "videos": {  # 2026-12-12, hour -> file
                         8: "1FPCq7E431ICh4VV51VhoEwo6eDOJhe0z",
                         9: "1eW-i3xHPjrcunsT8LSa3_9-_a92I_uSn",
@@ -650,7 +673,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "camera": "Camera14_Lens2",
                     "folder_id": "10_6eCc4mfWCVUknMJSGXI3uf6s9Kk2qk",
                     "movements": ["M3", "M4", "M5", "M6", "M8"],
-                    "gates": _movement_lines("J2", _J2_LINES[3]),
+                    "gates": _movement_lines("J2", _J2_SATURDAY_LINES[3]),
                     "videos": {  # 2026-12-12, hour -> file
                         7: "1VwPoVtlsAYlm8p55ntaE9PyCcwAyPwHt",
                         8: "1YL1OLQJuF-3k1DEOTR5PxYpgtnxq4QVa",
@@ -669,6 +692,77 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
             ],
             "without_movements": ["Camera22_Lens2"],  # view 4: no arrow in the PDF, so its videos are not counted
             "sources": {"M1": [2], "M2": [1], "M3": [3], "M4": [3], "M5": [3], "M6": [3], "M7": [1], "M8": [3]},
+            "not_counted": "Not counted: the survey PDF marks this movement in none of the camera views",
+        },
+        {
+            "date": "2026-12-15",
+            "other_days_elsewhere": True,  # C21, C11 and C4 filmed other places on other days
+            "views": [
+                {
+                    "view": 1,
+                    "camera": "C21_Lens1",
+                    "folder_id": "1yV8R3YR0B5TDBThb6aJlysD1snTx0dq_",
+                    "movements": ["M2", "M3", "M4", "M7"],
+                    "gates": _movement_lines("J2", _J2_TUESDAY_LINES[1]),
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "19O-B5HRkdOun6Rw02tPxhxKaomYABMej",
+                        8: "19jpjNqzdtLwacxt6DJhx1wIugOdIel2B",
+                        9: "144U5JonGzIjgrzrPC0Gzg-raoOD7oReA",
+                        10: "1dIbQs9JdFSYgk-zCgPsk9cbMsIi69pzM",
+                        11: "16aCQJF_qConGOIwKv-wpPpFFGNoIfv73",
+                        12: "1wW3KzzQZigtQ_dBrE562exYY3rGHhL9J",
+                        13: "1traqLwspOukRcRf-mwZcBTEeZ8gpPhcD",
+                        14: "173KKzwCY5bdVe-3a_mRJjhv1zg0B-ifw",
+                        15: "1ZG1dS6Qof1adPAeRjHN8dompQusm4Sir",
+                        16: "14zCHgA43hThkJnwXs3PvVD33e34bxQQ1",
+                        17: "1dj8fWUy-f6RRJ9Hpw_8TCGcdUFXfr30m",
+                        18: "1o73YClcWKLWJ2EckU_5PIqpjsJY7Mp6z",
+                    },
+                },
+                {
+                    "view": 2,
+                    "camera": "C11_Lens2",
+                    "folder_id": "1stuNA0cnNH0YLDMvxfoEGAJ4_8EnMs0o",
+                    "movements": ["M1"],
+                    "gates": _movement_lines("J2", _J2_TUESDAY_LINES[2]),
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1hgKhCRpl4xcT_oZ2jihMjEXzuUIF-Bd8",
+                        8: "1WPNR_X7Qq8qdZsAirbyVNRyO2uxG8zCC",
+                        9: "10LFNLyjO3auhypjKnl89GCg7OwTq3BUA",
+                        10: "1oTAOV4mQr4-IQzoJkyIfo17Xiy8rQsLK",
+                        11: "1l1-IObNKLhyTiSk82CUZfg6tKxKh_NMO",
+                        12: "1FEGESCzdg6kBfwa_4oIFV0Ok0zjmtsuq",
+                        13: "1xLknEGa6MR3_FrsakuzM7JJ154Z6lPQk",
+                        14: "1BNgS7Fd3fydo_wBDE8Sp4TUWpJMsabo_",
+                        15: "1JQJiTKsuBbxJO-W97XsCn3M7ZLRgYYe1",
+                        16: "1YEtpKygIw-5pZpW6y3r8luCeh9WFVIzj",
+                        17: "1RBGiOZWxihiS6InZyFGTVy7B9tYZoQg5",
+                        18: "1ckgz9gQv_TXJwi-5cuNjkelenGJr3_aG",
+                    },
+                },
+                {
+                    "view": 3,
+                    "camera": "C4_Lens2",
+                    "folder_id": "1lCAAq-wDX0akaccoLExON-r43JPfaHQ5",
+                    "movements": ["M5", "M6", "M8"],
+                    "gates": _movement_lines("J2", _J2_TUESDAY_LINES[3]),
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1fDQsHm9c4t7lE2VxL1H_egfNxO8dwhbw",
+                        8: "1C_g_a72Vi9j2veKj7FsAbBOyOfJ7EUIZ",
+                        9: "12cfk-nJRbK4koWtOR3VPlF4XR53UX8Z4",
+                        10: "1wGUGHDZokP8UUE8_TnP5MCI_gdymf2mI",
+                        11: "1cDfa71rIdTLvFA3sOP94et1fsMvGZIvn",
+                        12: "1J9yXdgXhMAWbI_4VKCUY_khUt3j0jhQM",
+                        13: "1RAmEWTsdMh6Rw6puhivKkhCUb6YQpuc6",
+                        14: "1J9nIlj9eoKATAZ8wSlJL_xHfrLsW3A2-",
+                        15: "1yKFExo-XqMY9FH9ZWTXO26yt5RA84O6O",
+                        16: "1HwH9Mduhw3qWuqwVbjH7vBxs19hEgr0q",
+                        17: "1tMNT9Zq0Z1m6pXhjwmAk02Gr992jC3EM",
+                        18: "1-FKP6_KDW-JISPP2GS_b6HzIvEesqkbd",
+                    },
+                },
+            ],
+            "sources": {"M1": [2], "M2": [1], "M3": [1], "M4": [1], "M5": [3], "M6": [3], "M7": [1], "M8": [3]},
             "not_counted": "Not counted: the survey PDF marks this movement in none of the camera views",
         },
     ],

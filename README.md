@@ -56,7 +56,7 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 
 | Branch | Pod | Places | Workflow |
 | :--- | :--- | :--- | :--- |
-| `junctions-corridors` | `select_indigo_cockroach` | Corridors S4 and S5, junctions J2 and J5 | `runpod-s4-s5-pod.yml` |
+| `junctions-corridors` | `remaining_brown_slug` | Corridors S4 and S5, junctions J2 and J5 | `runpod-s4-s5-pod.yml` |
 | `cordon` | `other_gold_trout` | Cordon point C3, junctions J1 and J12 | `runpod-cordon-pod.yml`, on that branch |
 | `main` | none | The code that both share | |
 
