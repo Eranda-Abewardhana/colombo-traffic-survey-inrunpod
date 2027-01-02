@@ -124,6 +124,7 @@ BATCH = 32
 ROUND = 48        # frames counted per round, by all videos together: short rounds keep every picture moving
 SMOOTH_FPS = 20   # pictures per second at a chosen speed
 BACKLOG_S = 4.0   # a chosen speed catches up after a hold-up of at most this long
+HURRY_STEP_S = 0.25  # seconds of the video between two pictures while +5 s is being counted
 
 Frame = Tuple[int, np.ndarray, Tuple[np.ndarray, ...]]  # (frame number, NV12 frame, the frames in between before it)
 VehicleBox = Tuple[Optional[np.ndarray], np.ndarray, str, Optional[str], int]  # (box one step before, box, category, direction, id)
@@ -1412,7 +1413,6 @@ class Stream:
         # Zero-delay synchronized packet lock & condition for WebSocket live player
         self._source_lock = threading.Lock()
         self._pkt_lock = threading.Lock()
-        self._pkt_cond = threading.Condition(self._pkt_lock)
         self._published: Deque[Tuple[int, bytes, np.ndarray]] = deque(maxlen=60)  # (version, header, picture) of the last frames
         self._encoded: Dict[Tuple[int, int, int], bytes] = {}
         self.last_crossing_event: Optional[Dict[str, Any]] = None
@@ -1454,6 +1454,9 @@ class Stream:
         self.pace_speed = 0.0
         self.paced = 0  # frames counted since then
         self.late = False  # the chosen speed cannot be kept
+        self.skips: Deque[Tuple[float, float]] = deque()  # asked with +5 s: (second to show next, seconds to count at once)
+        self.hurry = 0  # frames that are still to be counted at once
+        self.hurry_to = 0.0  # until this second of the video only a few pictures are shown
         self.seen_at = 0.0  # last time a viewer had this card on the screen
         self.layers = LayerCache()
         self.live_fps = float(max(1, play_fps))
@@ -1901,19 +1904,18 @@ class Stream:
         }
         hdr_bytes = json.dumps(header).encode("utf-8")
         small = shrink(canvas, self.settings.live_width)
-        with self._pkt_cond:
+        with self._pkt_lock:
             self._published.append((self.frame_ver, hdr_bytes, small))
             while not self.speed and len(self._published) > 2:  # only a chosen speed is played picture by picture
                 self._published.popleft()
-            self._pkt_cond.notify_all()
 
-    def wait_for_frame(self, since_ver: int, in_order: bool, timeout: float = 1.0) -> Optional[Tuple[int, bytes, np.ndarray]]:
-        """The next frame after `since_ver` (in_order: none is left out while it is still kept), or the newest one."""
-        with self._pkt_cond:
-            if not self._published or self._published[-1][0] <= since_ver:
-                self._pkt_cond.wait(timeout=timeout)
+    def next_frame(self, since_ver: int, in_order: bool) -> Optional[Tuple[int, bytes, np.ndarray]]:
+        """The next frame after `since_ver` (in_order: none is left out while it is still kept), or the newest one. Does not wait."""
+        if self.frame_ver <= since_ver:
+            return None
+        with self._pkt_lock:
             newer = [f for f in self._published if f[0] > since_ver]
-            return (newer[0] if in_order else newer[-1]) if newer else None
+        return (newer[0] if in_order else newer[-1]) if newer else None
 
     def ws_packet(self, frame: Tuple[int, bytes, np.ndarray], width: int, quality: int) -> bytes:
         """Header and JPEG in one message. Viewers with the same size share the JPEG."""
@@ -2072,6 +2074,8 @@ class Stream:
         self.last_crossing_event = None
         self._archived_current_run = False
         self.next_live_t = 0.0
+        self.skips.clear()
+        self.hurry, self.hurry_to = 0, 0.0
         for f in self.settings.work_dir.glob(f"*_{self.tag}.*"):
             f.unlink(missing_ok=True)
         self.hub.results[:] = [r for r in self.hub.results if r[0]["no"] != self.job["no"]]
@@ -2349,14 +2353,34 @@ class Stream:
         self.paced += n
         return n
 
+    def skip_ahead(self, to_s: float, seconds: float) -> None:
+        """+5 s on a running video: the next `seconds` are counted at once, so no vehicle is left out, and shown from `to_s` on."""
+        if self.state == "running" and self.speed and 0 < seconds <= 30 and len(self.skips) < 20:
+            self.skips.append((float(to_s), float(seconds)))
+
+    def hurried(self, most: int) -> int:
+        """How many frames are to be counted at once, whatever the chosen speed."""
+        per_s = self.fps / self.settings.frame_stride
+        while self.skips:
+            to_s, seconds = self.skips.popleft()
+            self.hurry += round(seconds * per_s)
+            self.hurry_to = min(to_s, (self.done + 1) / self.fps + self.hurry / per_s)
+        return min(self.hurry, most)
+
     def take(self, want: int) -> List[Frame]:
         """The next frames to count."""
         got: List[Frame] = []
         paced = bool(self.speed) and len(self.ahead) >= self.lookahead  # the look-ahead itself is filled at full speed
-        if paced:
+        hurry = self.hurried(want) if paced else 0
+        if hurry:
+            want = hurry
+        elif paced:
             want = self.allowed(want)
         else:
             self.pace_from = None
+            if not self.speed:  # full speed is as fast as it gets
+                self.skips.clear()
+                self.hurry = 0
         while not self.eof and len(got) < want:
             try:
                 item = self.frames.get(timeout=0.03 if not got else 0.004)
@@ -2366,7 +2390,9 @@ class Stream:
                 self.eof = True
             else:
                 got.append(item)
-        if paced:
+        if hurry:
+            self.hurry -= len(got)
+        elif paced:
             self.paced -= want - len(got)
         return got
 
@@ -2538,7 +2564,9 @@ class Stream:
 
     def run_out(self, most: int) -> int:
         """Counts the last frames of the video, at the chosen speed too. Returns how many."""
-        n = min(self.allowed(most), len(self.ahead))
+        hurry = min(self.hurried(most), len(self.ahead))
+        self.hurry -= hurry
+        n = hurry or min(self.allowed(most), len(self.ahead))
         for _ in range(n):
             self.advance(*self.ahead.popleft())
         return n
@@ -2635,7 +2663,10 @@ class Stream:
     def _next_picture(self, i: int) -> None:
         """When the next picture is due, so that a viewer gets about the same number per second at every speed."""
         step_s = self.speed / SMOOTH_FPS if self.speed else max(self.rate or 1.0, 0.5) / self.live_fps
-        self.next_live_t = max(self.next_live_t + step_s, i / self.fps)
+        if self.speed and i / self.fps < self.hurry_to:  # +5 s: enough to look at when the viewer steps back into it
+            self.next_live_t = min(max(self.next_live_t, i / self.fps) + HURRY_STEP_S, self.hurry_to)
+        else:
+            self.next_live_t = max(self.next_live_t + step_s, i / self.fps)
 
     def _tables(self, gates: Any) -> Tuple[str, bool]:
         """What the tables on the picture show: (directions, whether inbound, outbound, internal and external are split).
@@ -3108,7 +3139,9 @@ def run_pipeline(hub: PipelineHub) -> None:
             elif act in ("video_start", "video_resume"):
                 target = next((s for s in streams if s.job["no"] == cmd.get("no")), None)
                 if target:
-                    if target.state == "failed" or (act == "video_resume" and target.can_resume):
+                    # A paused video that is still open simply goes on. Opening it again would forget the vehicles on the road.
+                    still_open = target.state == "paused" and target.cap is not None and not target._resume_pending
+                    if target.state == "failed" or (act == "video_resume" and target.can_resume and not still_open):
                         target.prepare_resume(immediate_run=True, rm_effective=rm.effective, streams=streams)
                     elif target.state in ("done", "stopped"):
                         target.reset(auto_queue=True)
@@ -3209,7 +3242,7 @@ def run_pipeline(hub: PipelineHub) -> None:
 
                 active = [s for s in streams_snapshot if s.state == "running" and not s.eof]
                 share = min(BATCH, max(CHUNK, ROUND // max(1, len(active))))
-                work = [(s, item) for s in active for item in s.take(share)]
+                work = [(s, item) for s in active for item in s.take(BATCH if s.hurry or s.skips else share)]  # +5 s comes first
                 ending = [s for s in active if s.eof]
                 futures = (
                     [

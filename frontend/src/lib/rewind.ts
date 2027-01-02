@@ -35,6 +35,11 @@ export class RewindBuffer<M> {
     if (drop) this.frames.splice(0, drop);
   }
 
+  /** The first frame that is not earlier. */
+  from(sec: number): BufferedFrame<M> | null {
+    return this.frames.find((f) => f.sec >= sec) || null;
+  }
+
   /** The frame on screen at this moment: the last one that is not later. */
   at(sec: number): BufferedFrame<M> | null {
     let lo = 0;

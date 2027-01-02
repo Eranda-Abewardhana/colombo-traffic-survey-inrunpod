@@ -421,7 +421,7 @@ export default function DashboardPage() {
               inAndOut
             )}
 
-            {/* Junctions (J2): turning movements from several cameras, sheets, monitoring and video cards */}
+            {/* Junctions (J2, J5, J12): turning movements from several cameras, sheets, monitoring and video cards */}
             <JunctionPanel kind="junction" config={config} videos={junctionVideos} renderCards={renderCards} />
 
             {/* Cordon points (C3): inbound total and turning movements from several cameras, sheets, monitoring, video cards */}

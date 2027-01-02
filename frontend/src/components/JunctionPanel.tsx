@@ -91,10 +91,15 @@ function JunctionBlock({
   videos,
   renderCards,
 }: JunctionPanelProps & { junction: Junction }) {
-  const [view, setView] = useState<number | null>(null); // only the videos of this camera view, null = all
-  const views = j.sheets.find((s) => s.views.length > 0)?.views ?? [];
-  const viewOf = (name: string) => views.find((v) => isFrom(v.camera, name))?.view ?? null;
-  const shown = view === null ? videos : videos.filter((v) => viewOf(v.name) === view);
+  const [camera, setCamera] = useState<string | null>(null); // only the videos of this camera, null = all
+  // The cameras of all days. Two days filmed from other places both have a view 1, so those get the day in their name.
+  const views = j.sheets
+    .flatMap((s) => s.views.map((v) => ({ ...v, day: s.day_type })))
+    .filter((v, i, all) => all.findIndex((o) => o.camera === v.camera) === i);
+  const dayInName = new Set(views.map((v) => v.view)).size < views.length;
+  const nameOf = (v: (typeof views)[number]) => `${dayInName ? `${v.day} ` : ""}view ${v.view}`;
+  const viewOf = (name: string) => views.find((v) => isFrom(v.camera, name));
+  const shown = camera === null ? videos : videos.filter((v) => viewOf(v.name)?.camera === camera);
 
   const border = { borderColor: "var(--ui-border)" };
   const muted = { color: "var(--ui-muted)" };
@@ -143,27 +148,30 @@ function JunctionBlock({
           <h4 className="mb-2 text-sm font-black uppercase tracking-wide">{j.place_code} live monitoring</h4>
           <Progress
             videos={videos}
-            label={(v) => (viewOf(v.name) ? `view ${viewOf(v.name)} ${hourOf(v.name)}` : `V${v.no}`)}
+            label={(v) => {
+              const own = viewOf(v.name);
+              return own ? `${nameOf(own)} ${hourOf(v.name)}` : `V${v.no}`;
+            }}
           />
           {views.length > 1 && (
             <div className="mt-3 flex flex-wrap gap-2 text-xs" role="group" aria-label="Show the videos of one camera">
-              {[null, ...views.map((v) => v.view)].map((n) => {
-                const own = views.find((v) => v.view === n);
-                const count = own ? videos.filter((v) => viewOf(v.name) === n).length : videos.length;
+              {[null, ...views].map((own) => {
+                const count = own ? videos.filter((v) => viewOf(v.name) === own).length : videos.length;
+                const active = camera === (own?.camera ?? null);
                 return (
                   <button
-                    key={n ?? "all"}
-                    onClick={() => setView(n)}
-                    aria-pressed={view === n}
+                    key={own?.camera ?? "all"}
+                    onClick={() => setCamera(own?.camera ?? null)}
+                    aria-pressed={active}
                     title={own ? `${own.camera}: ${own.movements.join(", ")}` : "The videos of all cameras"}
-                    className="rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600]"
+                    className="rounded-lg border px-2.5 py-1.5 font-bold transition first-letter:uppercase hover:border-[#FFD600]"
                     style={
-                      view === n
+                      active
                         ? { backgroundColor: "var(--ui-accent)", borderColor: "var(--ui-accent)", color: "#000000" }
                         : { backgroundColor: "var(--ui-surface-alt)", ...border }
                     }
                   >
-                    {own ? `View ${n} (${count})` : `All views (${count})`}
+                    {own ? `${nameOf(own)} (${count})` : `All views (${count})`}
                   </button>
                 );
               })}
@@ -211,7 +219,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
               <tr key={m.id} className="border-b align-top" style={border}>
                 <td className="px-2 py-1.5">
                   <b style={{ color: "var(--ui-accent)" }}>{m.id}</b> {m.origin} → {m.dest}
-                  {kind === "cordon" && ` · ${m.type}`}
+                  {(kind === "cordon" || m.type !== "internal") && <span className="ml-1.5 font-bold capitalize">{m.type}</span>}
                   <div style={muted}>
                     {arms[m.origin]} → {arms[m.dest]}
                   </div>

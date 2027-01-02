@@ -8,10 +8,9 @@ import pytest
 
 from backend.junction import build_junctions
 from backend.survey_presets import (
-    C3_VIDEOS,
     DATASET_SHARDS,
-    J2_VIDEOS,
-    JUNCTION_VIEWS,
+    JUNCTION_SURVEYS,
+    JUNCTION_VIDEOS,
     PLACE_OD_SPECS,
     PRESET_FOLDER_VIDEOS,
     counted_movements,
@@ -26,7 +25,9 @@ from backend.survey_presets import (
 )
 
 CAMERA = {1: "C16_Lens1", 2: "C22_Lens1"}
-VIEW = {v["view"]: v for v in JUNCTION_VIEWS["C3"]["views"]}
+SURVEY = JUNCTION_SURVEYS["C3"][0]
+VIEW = {v["view"]: v for v in SURVEY["views"]}
+C3_VIDEOS, J2_VIDEOS = JUNCTION_VIDEOS["C3"], JUNCTION_VIDEOS["J2"]
 SPECS = {m["id"]: (od, m["type"]) for od, m in PLACE_OD_SPECS["C3"]["od_movements"].items()}
 
 
@@ -122,16 +123,16 @@ def test_the_camera_that_was_started_late_is_remarked():
 
 
 def test_junctions_and_cordon_points_are_listed_apart():
-    assert [j["place_code"] for j in build_junctions([])] == ["J2"]
+    assert [j["place_code"] for j in build_junctions([])] == ["J2", "J5", "J12"]
     assert [j["place_code"] for j in build_junctions([], "cordon")] == ["C3"]
     assert (place_kind("J2"), place_kind("c3"), place_kind("C5"), place_kind("")) == ("junction", "cordon", "", "")
 
 
 def test_every_movement_has_one_view_or_a_reason():
-    sources = JUNCTION_VIEWS["C3"]["sources"]
+    sources = SURVEY["sources"]
     assert list(sources) == list(SPECS) == [f"M{n}" for n in range(1, 8)]
-    assert [m for m, views in sources.items() if not views] == list(JUNCTION_VIEWS["C3"]["not_visible"]) == ["M1", "M6"]
-    for view in JUNCTION_VIEWS["C3"]["views"]:
+    assert [m for m, views in sources.items() if not views] == list(SURVEY["not_visible"]) == ["M1", "M6"]
+    for view in SURVEY["views"]:
         assert view["movements"] == [m for m, views in sources.items() if view["view"] in views]
         arms = [g["arm"] for g in view["gates"]]
         assert len(set(arms)) == len(arms) and all(0 <= c <= 1 for g in view["gates"] for p in g["line"] for c in p)
@@ -204,7 +205,7 @@ def test_gates_sort_the_vehicles_of_both_views():
 
 def test_videos_and_folders():
     assert len(C3_VIDEOS) == 24 == len({v["url"] for v in C3_VIDEOS}) and DATASET_SHARDS["c3"] == C3_VIDEOS
-    for view in JUNCTION_VIEWS["C3"]["views"]:
+    for view in SURVEY["views"]:
         for key in ("folder_id", "subfolder_id"):
             assert [v["name"] for v in PRESET_FOLDER_VIDEOS[view[key]]] == [
                 f"{view['camera']}_2026-12-19_{h:02d}-00_to_{h + 1:02d}-00.mp4" for h in range(7, 19)
@@ -237,4 +238,4 @@ def test_cordon_sheets_on_the_server():
     assert got.status_code == 200 and "C3 M2 Cordon Count: B to D (Weekend)" in got.text
     assert client.get("/api/sheets/c3/weekend.csv").text == got.text
     assert client.get("/api/cordons/C3_Cordon_Sunday.csv").status_code == 404
-    assert [j["place_code"] for j in client.get("/api/junctions").json()["junctions"]] == ["J2"]
+    assert [j["place_code"] for j in client.get("/api/junctions").json()["junctions"]] == ["J2", "J5", "J12"]

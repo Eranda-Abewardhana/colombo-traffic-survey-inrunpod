@@ -40,9 +40,9 @@ interface GroupDef {
 }
 
 const isS4S5 = (v: DefaultVideoPreset) => v.dataset === "s4_s5";
-const isJ2 = (v: DefaultVideoPreset) => v.dataset === "j2";
+const isJunction = (v: DefaultVideoPreset) => /^j\d+$/.test(v.dataset ?? "");
 const isC3 = (v: DefaultVideoPreset) => v.dataset === "c3";
-const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJ2(v) || isC3(v);
+const isFolderSet = (v: DefaultVideoPreset) => isS4S5(v) || isJunction(v) || isC3(v);
 
 const isDay4 = (v: DefaultVideoPreset) =>
   !isFolderSet(v) && (v.dataset === "day4" || v.date === "2026-12-19");
@@ -70,7 +70,25 @@ const VIDEO_GROUPS: GroupDef[] = [
     id: "J2",
     label: "J2 Junction · 4 cameras",
     sublabel: "York Street / Sir Baron Jayathilake Mw · Dec 12 · movements M1 to M9",
-    match: (v) => isJ2(v),
+    match: (v) => v.dataset === "j2",
+  },
+  {
+    id: "J5_1215",
+    label: "J5 Weekday · 4 cameras",
+    sublabel: "York Street / D. R. Wijewardena Mw · Dec 15 · movements M1 to M6",
+    match: (v) => v.dataset === "j5" && v.date === "2026-12-15",
+  },
+  {
+    id: "J5_1212",
+    label: "J5 Weekend · 2 cameras",
+    sublabel: "York Street / D. R. Wijewardena Mw · Dec 12 · movements M1 to M6",
+    match: (v) => v.dataset === "j5" && v.date === "2026-12-12",
+  },
+  {
+    id: "J12",
+    label: "J12 Junction · 2 cameras",
+    sublabel: "Sea Beach Road / Beach Street · Dec 19 · movements M1 to M4",
+    match: (v) => v.dataset === "j12",
   },
   {
     id: "C3",
@@ -176,6 +194,10 @@ const VIDEO_GROUPS: GroupDef[] = [
   },
 ];
 
+/** The first corridor, junction or cordon point of a pod that has such folders. */
+const firstFolderPlace = (presets: PresetsPayload | null) =>
+  presets?.active_dataset === "c3" ? "C3" : presets?.places.find((p) => /^[SJ]\d+$/.test(p.place_code))?.place_code;
+
 function ModeBadge({ mode }: { mode: CountMode }) {
   const isBoth = mode === "both";
   const isIn = mode === "inbound";
@@ -207,10 +229,14 @@ export default function SurveyPresetsPanel({
   onToast,
 }: SurveyPresetsPanelProps) {
   const defaultTabForDataset = (ds?: string) =>
-    ds === "s4_s5" || ds === "s4_s5_j2"
+    ds?.startsWith("s4_s5")
       ? "S4_S5_ALL"
-      : ds === "j2"
+      : ds?.startsWith("j2")
       ? "J2"
+      : ds?.startsWith("j5")
+      ? "J5_1215"
+      : ds === "j12"
+      ? "J12"
       : ds === "c3"
       ? "C3"
       : ds === "s5"
@@ -231,15 +257,7 @@ export default function SurveyPresetsPanel({
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedPlace, setExpandedPlace] = useState<string | null>(
-    ["s4_s5", "s5", "s4_s5_j2"].includes(presets?.active_dataset ?? "")
-      ? "S5"
-      : presets?.active_dataset === "j2"
-      ? "J2"
-      : presets?.active_dataset === "c3"
-      ? "C3"
-      : presets?.active_dataset === "s4"
-      ? "S4"
-      : "C5"
+    firstFolderPlace(presets) ?? "C5"
   );
   useEffect(() => {
     const ds = presets?.active_dataset;
@@ -247,15 +265,8 @@ export default function SurveyPresetsPanel({
     if (want !== "C5_C1") {
       setActiveGroup(want);
     }
-    if (ds === "s4_s5" || ds === "s5" || ds === "s4_s5_j2") {
-      setExpandedPlace("S5");
-    } else if (ds === "j2") {
-      setExpandedPlace("J2");
-    } else if (ds === "c3") {
-      setExpandedPlace("C3");
-    } else if (ds === "s4") {
-      setExpandedPlace("S4");
-    }
+    const place = firstFolderPlace(presets);
+    if (place) setExpandedPlace(place);
   }, [presets?.active_dataset]);
   const [startMin, setStartMin] = useState<string>("0");
   const [endMin, setEndMin] = useState<string>("60");
@@ -280,7 +291,7 @@ export default function SurveyPresetsPanel({
   const isVideoLoaded = (v: DefaultVideoPreset) =>
     loadedSet.has(v.name.toLowerCase()) || loadedSet.has(v.url.trim());
 
-  const isFolderDataset = ["s4_s5", "s4", "s5", "j2", "s4_s5_j2", "c3"].includes(presets.active_dataset ?? "");
+  const isFolderDataset = Boolean(firstFolderPlace(presets));
   const availableGroups = VIDEO_GROUPS.filter((g) => presets.videos.some(g.match));
   const groupsToRender = availableGroups.length > 0 ? availableGroups : VIDEO_GROUPS;
   const currentGroupDef =
@@ -413,7 +424,8 @@ export default function SurveyPresetsPanel({
                   <b style={{ color: "var(--ui-accent)" }}>S4 (C25_Lens2)</b> have one{" "}
                   <b style={{ color: "var(--ui-text)" }}>inbound</b> and one{" "}
                   <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>J2</b> is counted by arm gates in four camera views, movements M1 to M9.
+                  <b style={{ color: "var(--ui-accent)" }}>J2, J5 &amp; J12</b> are junctions: arm gates in every camera view count
+                  the turning movements.
                 </>
               ) : (
                 <>

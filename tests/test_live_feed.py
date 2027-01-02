@@ -1,9 +1,12 @@
 """Live pictures: even at a chosen speed, never more than the connection of the viewer carries."""
 
+import asyncio
 import io
+import json
 import queue
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
@@ -91,6 +94,7 @@ pytest.importorskip("gdown")
 
 from collections import deque  # noqa: E402
 
+from backend.config import Settings  # noqa: E402
 from backend.engine import BATCH, Stream  # noqa: E402
 
 
@@ -101,10 +105,11 @@ def stream(speed, queued=BATCH):
     s.fps, s.speed, s.lookahead, s.ahead = 20.0, speed, 20, deque(range(20))
     s.state, s.eof, s.late, s.rate = "running", False, False, 0.97
     s.pace_from, s.pace_speed, s.paced = None, 0.0, 0
+    s.skips, s.hurry, s.hurry_to, s.done, s.next_live_t = deque(), 0, 0.0, 99, 0.0
     s.frames = queue.Queue()
     for n in range(queued):
         s.frames.put((n, None))
-    s._pkt_cond = threading.Condition(threading.Lock())
+    s._pkt_lock, s.frame_ver, s.seen_at = threading.Lock(), 0, 0.0
     s._published, s._encoded = deque(maxlen=40), {}
     return s
 
@@ -124,6 +129,43 @@ def test_chosen_speed_is_exact_over_time(monkeypatch, speed):
         got += len(s.take(BATCH))
     assert got == pytest.approx(100 * 10 * speed, abs=1)
     assert not s.late and s.shown_rate() == speed  # the card says 1, not 0.97
+
+
+@pytest.mark.parametrize("speed", [0.5, 1, 4])
+def test_plus_5_s_counts_5_s_more_and_leaves_nothing_out(monkeypatch, speed):
+    clock, s = Clock(monkeypatch), stream(speed, queued=5000)
+    got = s.take(BATCH)
+    for k in range(40):  # 10 s
+        if k == 20:
+            s.skip_ahead(s.done / s.fps + 4, 5)
+        clock.now += 0.25
+        got += s.take(20)
+    assert len(got) == pytest.approx(10 * 10 * speed + 50, abs=1)
+    assert [n for n, _ in got] == list(range(len(got)))  # every frame is counted, in order
+    assert s.hurry == 0 and not s.late and s.shown_rate() == speed
+
+
+def test_plus_5_s_does_nothing_to_a_video_at_full_speed_or_on_pause(monkeypatch):
+    Clock(monkeypatch)
+    for state, speed in (("running", 0), ("paused", 1.0)):
+        s = stream(speed, queued=100)
+        s.state = state
+        s.skip_ahead(10, 5)
+        assert not s.skips
+
+
+def test_plus_5_s_shows_few_pictures_until_the_asked_moment():
+    s = stream(1.0)
+    s.rate, s.live_fps = 1.0, 10.0
+    s.skips.append((9.0, 5.0))  # the last counted frame is 99 = second 5
+    s.hurried(50)
+    shown = []
+    for i in range(100, 220):
+        if i / s.fps >= s.next_live_t - 1e-6:
+            shown.append(i / s.fps)
+            s._next_picture(i)
+    assert sum(t < 9 for t in shown) == 16 and 9.0 in shown  # 4 s with 4 each, and exactly the asked moment
+    assert sum(9 <= t < 10 for t in shown) == 20
 
 
 def test_a_short_hold_up_is_caught_up_and_a_long_one_is_shown(monkeypatch):
@@ -191,9 +233,57 @@ def test_pictures_come_in_order_at_a_chosen_speed_and_newest_first_otherwise():
     s = stream(1.0)
     for v in range(5, 10):
         s._published.append((v, b"{}", np.zeros((54, 96, 3), np.uint8)))
-    assert s.wait_for_frame(5, True, 0.01)[0] == 6
-    assert s.wait_for_frame(5, False, 0.01)[0] == 9
-    assert s.wait_for_frame(9, True, 0.01) is None
+        s.frame_ver = v
+    assert s.next_frame(5, True)[0] == 6
+    assert s.next_frame(5, False)[0] == 9
+    assert s.next_frame(9, True) is None
+
+
+class Page:
+    """One card of an open page. Confirms every picture, like the real one."""
+
+    def __init__(self):
+        self.pictures, self.to_confirm = 0, asyncio.Queue()
+
+    async def accept(self):
+        pass
+
+    async def receive_text(self):
+        return json.dumps({"action": "ack", "ver": await self.to_confirm.get()})
+
+    async def send_bytes(self, packet):
+        n = int.from_bytes(packet[:4], "big")
+        if len(packet) > 4 + n:
+            self.pictures += 1
+            self.to_confirm.put_nowait(json.loads(packet[4:4 + n])["ver"])
+
+
+def test_many_idle_cards_do_not_slow_down_the_playing_one():
+    from backend.server import create_app
+
+    def card(no, state):
+        s = stream(1.0)
+        s.state, s.job = state, {"no": no}
+        s.public_snapshot = lambda: dict.fromkeys(("state", "speed", "rate", "pct", "clock", "count_mode", "counts_in", "counts_out", "recent_event"))
+        return s
+
+    cards = [card(1, "running")] + [card(n, "paused") for n in range(2, 42)]
+    app = create_app(SimpleNamespace(streams=cards, settings=Settings(), control_q=queue.Queue()))
+    view = next(r.endpoint for r in app.routes if r.path == "/api/ws/video/{no}")
+
+    async def watch_all():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(4))
+        pages = [Page() for _ in cards]
+        tasks = [asyncio.create_task(view(page, c.job["no"])) for page, c in zip(pages, cards)]
+        for v in range(1, 41):  # 20 pictures per second
+            cards[0]._published.append((v, json.dumps({"ver": v}).encode(), np.zeros((54, 96, 3), np.uint8)))
+            cards[0].frame_ver = v
+            await asyncio.sleep(0.05)
+        for t in tasks:
+            t.cancel()
+        return pages[0].pictures
+
+    assert asyncio.run(watch_all()) >= 30
 
 
 def test_viewers_with_the_same_size_share_one_jpeg():

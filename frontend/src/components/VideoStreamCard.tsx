@@ -34,8 +34,8 @@ import {
   UICustomizationConfig,
   VideoSnapshot,
 } from "@/types/pipeline";
-import { playoutPosition } from "@/lib/playout";
-import { RewindBuffer } from "@/lib/rewind";
+import { DELAY_S, Playout, playoutPosition } from "@/lib/playout";
+import { BufferedFrame, RewindBuffer } from "@/lib/rewind";
 import { useRecording } from "@/lib/useRecording";
 
 interface VideoStreamCardProps {
@@ -78,9 +78,11 @@ const SPEED_OPTIONS = [
   { val: 0, label: "MAX" },
 ] as const;
 
-/** What is on the card, with the state and speed of a newer message. */
-function withState(shown: SyncedFrameMeta | null, meta: SyncedFrameMeta): SyncedFrameMeta {
-  return shown ? { ...shown, state: meta.state, speed: meta.speed, rate: meta.rate } : meta;
+/** Clock and counts of the picture on the card, with the state and speed of a newer message. */
+function withState(shown: SyncedFrameMeta | null, now: SyncedFrameMeta | null): SyncedFrameMeta | null {
+  if (!shown || !now) return shown || now;
+  const { state, speed, rate, can_resume, last_error } = now;
+  return { ...shown, state, speed, rate, can_resume, last_error };
 }
 
 function minSec(sec: number): string {
@@ -110,8 +112,13 @@ export default function VideoStreamCard({
   // Stepping back on a live card: the picture is played again from a buffer, counting goes on
   const bufferRef = useRef(new RewindBuffer<SyncedFrameMeta>());
   const rewindPosRef = useRef<number | null>(null); // moment on screen while stepped back, null = live
-  const drawRef = useRef<((blob: Blob, meta: SyncedFrameMeta) => Promise<void>) | null>(null);
+  const drawRef = useRef<((frame: BufferedFrame<SyncedFrameMeta>) => Promise<void>) | null>(null);
   const [behindS, setBehindS] = useState<number | null>(null);
+  const newestMetaRef = useRef<SyncedFrameMeta | null>(null); // the last message: state and speed of the card now
+  const shownSecRef = useRef<number | null>(null); // moment of the picture on the card
+  // Stepping forward past the newest picture: the seconds in between are counted first
+  const waitForRef = useRef<{ sec: number; until: number; since: number } | null>(null);
+  const [countingAhead, setCountingAhead] = useState(false);
   const playedEvenlyRef = useRef(false); // a chosen speed: pictures are shown by the clock, not when they arrive
 
   // Pictures are only sent for cards on the screen
@@ -157,13 +164,20 @@ export default function VideoStreamCard({
     let fallbackTimer: number | null = null;
     const wsUrl = resolveWebSocketUrl(config.backendUrl, `/api/ws/video/${video.no}`);
 
-    const drawBlobAndCommitMeta = async (blob: Blob, meta: SyncedFrameMeta) => {
+    let asked = 0;
+    let drawn = 0;
+    const drawFrame = async (frame: BufferedFrame<SyncedFrameMeta>) => {
+      const turn = ++asked;
+      shownSecRef.current = frame.sec;
+      // Clock and counts belong to the picture, state and speed to the card
+      const commit = () => setSyncMeta(withState(frame.meta, newestMetaRef.current));
       try {
-        const bmp = await createImageBitmap(blob);
-        if (cancelled) {
+        const bmp = await createImageBitmap(frame.blob);
+        if (cancelled || turn < drawn) {
           bmp.close();
           return;
         }
+        drawn = turn;
         const canvas = canvasRef.current;
         if (canvas) {
           if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
@@ -178,32 +192,40 @@ export default function VideoStreamCard({
         }
         bmp.close();
         // Update displayed counts in the EXACT same paint frame as the image!
-        setSyncMeta(meta);
+        commit();
       } catch {
-        setSyncMeta(meta);
+        commit();
       }
     };
 
     const buffer = bufferRef.current;
-    drawRef.current = drawBlobAndCommitMeta;
+    drawRef.current = drawFrame;
 
     /** New frame from the counter: kept for stepping back, and shown unless the viewer has stepped back. */
     const receiveFrame = (blob: Blob, meta: SyncedFrameMeta, sec: number) => {
       const rewound = rewindPosRef.current !== null;
       const before = buffer.latest;
+      newestMetaRef.current = meta;
       if (before && sec < before.sec - 0.5) leaveRewind(); // the video was started again
       buffer.push({ sec, blob, meta }, rewound);
       playedEvenlyRef.current = meta.speed > 0 && meta.state === "running";
-      if (rewindPosRef.current === null && !playedEvenlyRef.current) void drawBlobAndCommitMeta(blob, meta);
+      if (rewindPosRef.current === null && !playedEvenlyRef.current) void drawFrame({ sec, blob, meta });
       // The picture waits for its turn, but a new speed must be known now: it starts the even playback
       else setSyncMeta((shown) => (shown?.speed === meta.speed && shown.state === meta.state ? shown : withState(shown, meta)));
     };
 
     /** Only the state changed, no new picture. */
     const receiveMeta = (meta: SyncedFrameMeta) => {
-      if (meta.state !== "running") playedEvenlyRef.current = false;
-      if (rewindPosRef.current === null && !playedEvenlyRef.current) setSyncMeta(meta);
-      else setSyncMeta((shown) => withState(shown, meta));
+      newestMetaRef.current = meta;
+      if (meta.state !== "running") {
+        playedEvenlyRef.current = false;
+        stopWaiting();
+      }
+      const newest = buffer.latest;
+      if (rewindPosRef.current !== null || playedEvenlyRef.current) setSyncMeta((shown) => withState(shown, meta));
+      else if (newest && newest.sec > (shownSecRef.current ?? 0) && ["paused", "stopped", "done"].includes(meta.state)) {
+        void drawFrame({ ...newest, meta }); // the last moment was still waiting for its turn: picture and counts together
+      } else setSyncMeta(meta);
     };
 
     const startHttpAtomicFallback = () => {
@@ -336,6 +358,8 @@ export default function VideoStreamCard({
     return () => {
       cancelled = true;
       buffer.clear();
+      newestMetaRef.current = null;
+      shownSecRef.current = null;
       leaveRewind();
       if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
       if (wsRef.current) {
@@ -345,18 +369,27 @@ export default function VideoStreamCard({
     };
   }, [video.no, config.backendUrl, config.streamMode, video.count_mode]);
 
+  function stopWaiting() {
+    waitForRef.current = null;
+    setCountingAhead(false);
+  }
+
   function leaveRewind() {
     rewindPosRef.current = null;
     setBehindS(null);
+    stopWaiting();
   }
 
   const showLive = () => {
     leaveRewind();
     const newest = bufferRef.current.latest;
-    if (newest) void drawRef.current?.(newest.blob, newest.meta);
+    if (newest) void drawRef.current?.(newest);
   };
 
-  /** -5 s / +5 s. Counting is not touched: on a running video only the picture steps back. */
+  /**
+   * -5 s / +5 s from the picture on the card. Clock and counts always go with the picture.
+   * The results are not touched by stepping back. Stepping past the newest picture counts the seconds in between at once.
+   */
   const skip = (delta: number) => {
     if (recording.record) {
       recording.seek(recording.sec + delta);
@@ -371,18 +404,34 @@ export default function VideoStreamCard({
     const newest = buffer.latest;
     const first = buffer.first;
     if (!newest || first === null) return;
-    const from = rewindPosRef.current ?? newest.sec;
+    const waiting = waitForRef.current;
+    const from = waiting?.sec ?? rewindPosRef.current ?? shownSecRef.current ?? newest.sec;
     const to = from + delta;
-    if (to >= newest.sec) {
-      if (delta > 0 && rewindPosRef.current === null) onToast("This is the newest counted moment.");
-      showLive();
+    const speed = newestMetaRef.current?.speed || 0;
+    const store = playedEvenlyRef.current ? DELAY_S * speed : 0; // pictures that are here already and wait for their turn
+    if (delta > 0 && to >= newest.sec - store) {
+      if (!playedEvenlyRef.current) {
+        if (rewindPosRef.current === null) {
+          const atMax = newestMetaRef.current?.state === "running" && !speed;
+          onToast(atMax ? "MAX counts as fast as possible already. Choose a speed to step forward." : "This is the newest counted moment.");
+        }
+        showLive();
+        return;
+      }
+      const until = to + store;
+      const missing = until - Math.max(newest.sec, waiting?.until ?? 0);
+      leaveRewind();
+      waitForRef.current = { sec: to, until, since: performance.now() };
+      setCountingAhead(true);
+      if (missing > 0) sendFastControl("video_skip", { to, seconds: missing });
       return;
     }
+    stopWaiting();
     if (to < first) onToast(`While counting runs you can step back ${Math.round(newest.sec - first)} s.`);
     rewindPosRef.current = Math.max(first, to);
     setBehindS(newest.sec - rewindPosRef.current);
     const frame = buffer.at(rewindPosRef.current);
-    if (frame) void drawRef.current?.(frame.blob, frame.meta);
+    if (frame) void drawRef.current?.(frame);
   };
 
   const isRewound = behindS !== null;
@@ -406,7 +455,7 @@ export default function VideoStreamCard({
       const frame = bufferRef.current.at(rewindPosRef.current);
       if (frame && frame.blob !== shown) {
         shown = frame.blob;
-        void drawRef.current?.(frame.blob, frame.meta);
+        void drawRef.current?.(frame);
       }
     }, 60);
     return () => window.clearInterval(timer);
@@ -417,7 +466,8 @@ export default function VideoStreamCard({
   const playsEvenly = !isRewound && (syncMeta?.speed ?? 0) > 0 && syncMeta?.state === "running";
   useEffect(() => {
     if (!playsEvenly) return;
-    let position: number | null = null;
+    const from = shownSecRef.current; // goes on from the picture on the card, for example after a pause
+    let position: Playout | null = from === null ? null : { sec: from, holding: false };
     let at = performance.now();
     let shown: Blob | null = null;
     const timer = window.setInterval(() => {
@@ -426,12 +476,17 @@ export default function VideoStreamCard({
       at = now;
       const { first, latest } = bufferRef.current;
       if (rewindPosRef.current !== null || !playedEvenlyRef.current || first === null || !latest) return;
-      position = playoutPosition(position, elapsed, first, latest.sec, latest.meta.speed || 1);
-      const frame = bufferRef.current.at(position);
+      const speed = latest.meta.speed || 1;
+      const waiting = waitForRef.current;
+      const asked = waiting && bufferRef.current.from(waiting.sec - 0.02);
+      if (asked || (waiting && now - waiting.since > 15000)) stopWaiting();
+      if (asked) position = { sec: asked.sec, holding: false };
+      else if (waiting) position = { sec: Math.min((position?.sec ?? latest.sec) + elapsed * speed, waiting.sec), holding: false };
+      else position = playoutPosition(position, elapsed, first, latest.sec, speed);
+      const frame = bufferRef.current.at(position.sec);
       if (frame && frame.blob !== shown) {
         shown = frame.blob;
-        const { state, speed, rate } = latest.meta; // these belong to the card now, not to the picture
-        void drawRef.current?.(frame.blob, { ...frame.meta, state, speed, rate });
+        void drawRef.current?.(frame);
       }
     }, 20);
     return () => window.clearInterval(timer);
@@ -508,11 +563,14 @@ export default function VideoStreamCard({
   const isOver = activeState === "done" || activeState === "stopped";
   const activeSpeed = recording.record ? recording.speed : clickedSpeed ?? liveSpeed;
   const activeRate = syncMeta?.rate ?? video.rate;
-  const activePct = syncMeta?.pct ?? video.pct;
-  const activeClock = syncMeta?.clock || video.clock;
+  const shownPct = syncMeta?.pct ?? video.pct;
+  const activePct = recording.record && recording.duration ? (100 * recording.sec) / recording.duration : shownPct;
+  const activeClock = recording.clock || syncMeta?.clock || video.clock;
   const activeMode: CountMode = syncMeta?.count_mode || video.count_mode || "both";
   const countsIn = recording.record ? recording.countsIn : syncMeta?.counts_in || video.counts_in;
   const countsOut = recording.record ? recording.countsOut : syncMeta?.counts_out || video.counts_out;
+  const odCounts = recording.record ? recording.odCounts : syncMeta?.od_counts || video.od_counts;
+  const movementCounts = (recording.record ? recording.movementCounts : syncMeta?.od_movement_counts || video.od_movement_counts) || {};
   const recentEvt = syncMeta?.recent_event || video.recent_event;
   const canResume = Boolean(
     syncMeta?.can_resume ??
@@ -536,7 +594,7 @@ export default function VideoStreamCard({
   const isJunction = /^J\d+$/.test(video.place_code || "");
   const isCordon = video.section === "cordon";
   const hasDaySheet = isJunction || isCordon || /^S\d+$/.test(video.place_code || "");
-  const movements = Object.entries(syncMeta?.od_movement_counts || video.od_movement_counts || {}).sort((a, b) =>
+  const movements = Object.entries(movementCounts).sort((a, b) =>
     a[0].localeCompare(b[0])
   );
 
@@ -664,8 +722,13 @@ export default function VideoStreamCard({
               className="absolute left-2.5 top-2.5 z-10 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-black text-[#FFD600]"
               title="Back to the newest counted moment"
             >
-              {behindS.toFixed(0)} s back · Go to live
+              {behindS.toFixed(0)} s back · counts of this moment · Go to live
             </button>
+          )}
+          {countingAhead && !recording.record && (
+            <span className="absolute left-2.5 top-2.5 z-10 rounded-lg border border-[#FFD600] bg-black/85 px-2.5 py-1 text-[11px] font-black text-[#FFD600]">
+              Counting the next {SKIP_S} s…
+            </span>
           )}
           <canvas
             ref={canvasRef}
@@ -895,7 +958,11 @@ export default function VideoStreamCard({
                   disabled={activeState === "waiting" || activeState === "queued" || activeState === "failed"}
                   className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition hover:border-[#FFD600] disabled:opacity-40"
                   style={{ backgroundColor: "var(--ui-surface)", borderColor: "var(--ui-border)" }}
-                  title={`${delta < 0 ? "Back" : "Forward"} ${SKIP_S} seconds (the counts do not change)`}
+                  title={
+                    delta < 0
+                      ? `Back ${SKIP_S} seconds: picture and counts of that moment`
+                      : `Forward ${SKIP_S} seconds: all vehicles in between are counted`
+                  }
                 >
                   {delta < 0 && <Rewind className="h-3.5 w-3.5" />}
                   {delta < 0 ? "−" : "+"}
@@ -1037,12 +1104,14 @@ export default function VideoStreamCard({
         {/* Frame-Synchronized Zero-Delay Counts: All 4 O-D Rows (when Arm Gates active) OR 2-Way Rows */}
         {(syncMeta?.gates_count ?? video.gates?.length ?? 0) > 0 ? (
           (() => {
-            const od = syncMeta?.od_counts || video.od_counts;
+            const od = odCounts;
             const rowTotal = (bucket?: Record<string, number>) => {
               if (!bucket) return 0;
               if (typeof bucket.Total === "number") return bucket.Total;
               return visibleCats.reduce((acc, c) => acc + (bucket[c] || 0), 0);
             };
+            const sumOf = (buckets: (Record<string, number> | undefined)[]) =>
+              Object.fromEntries(visibleCats.map((c) => [c, buckets.reduce((n, b) => n + (b?.[c] || 0), 0)]));
             const allRows = [
               { key: "inbound", label: "INBOUND", color: "#22C55E", data: od?.inbound || countsIn },
               { key: "outbound", label: "OUTBOUND", color: "#F97316", data: od?.outbound || countsOut },
@@ -1050,7 +1119,7 @@ export default function VideoStreamCard({
               { key: "external", label: "EXTERNAL", color: "#A855F7", data: od?.external },
             ] as const;
             const odRows = isJunction
-              ? [{ key: "all", label: "VEHICLES", color: "var(--ui-accent)", data: od?.internal }]
+              ? [{ key: "all", label: "VEHICLES", color: "var(--ui-accent)", data: sumOf(allRows.map((r) => r.data)) }]
               : allRows;
 
             return (

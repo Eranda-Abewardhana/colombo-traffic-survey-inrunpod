@@ -111,6 +111,20 @@ def _serve_mp4_with_range(video_path: Path, request: Request) -> Response:
     return StreamingResponse(_iter_file(start, chunk_len), status_code=206, media_type="video/mp4", headers=headers)
 
 
+AT_ONCE = ("video_speed", "video_skip")
+
+
+def at_once(st: Any, data: Dict[str, Any]) -> bool:
+    """Clicks that must not wait for the current round of counting. Returns whether it was one."""
+    if data.get("action") == "video_speed" and data.get("speed") is not None:
+        st.set_speed_value(float(data["speed"]))
+        return True
+    if data.get("action") == "video_skip":
+        st.skip_ahead(float(data.get("to") or 0), float(data.get("seconds") or 0))
+        return True
+    return False
+
+
 def create_app(hub: PipelineHub) -> FastAPI:
     app = FastAPI(
         title="RunPod GPU 6-Category Vehicle Counter API",
@@ -309,9 +323,9 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     data = json.loads(msg)
                     act = data.get("action")
                     feed.message(data)
-                    if act == "video_speed" and data.get("speed") is not None:
-                        st.set_speed_value(float(data["speed"]))  # at once, not after the current round of counting
-                    elif act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
+                    if at_once(st, data):
+                        continue
+                    if act in ("video_start", "video_resume", "video_reset", "video_pause", "video_stop", "video_speed"):
                         hub.control_q.put({**data, "no": no})
             except Exception:
                 return
@@ -324,13 +338,10 @@ def create_app(hub: PipelineHub) -> FastAPI:
                 paced = st.state == "running" and bool(st.speed)
                 if feed.on_screen:
                     st.seen_at = time.time()
-                frame = None
-                if feed.may_send(paced):
-                    if cursor_ver >= 0 and st.frame_ver < cursor_ver:
-                        cursor_ver = -1
-                    frame = await asyncio.to_thread(st.wait_for_frame, cursor_ver, paced and cursor_ver >= 0, 0.5)
-                else:
-                    await asyncio.sleep(0.03 if feed.on_screen else 0.25)
+                if cursor_ver >= 0 and st.frame_ver < cursor_ver:
+                    cursor_ver = -1
+                # Never wait in a helper thread: with all cards open, the idle ones would keep the threads from the playing ones
+                frame = st.next_frame(cursor_ver, paced and cursor_ver >= 0) if feed.may_send(paced) else None
                 if frame is not None:
                     cursor_ver, quiet_since = frame[0], time.time()
                     size = feed.sending(cursor_ver)
@@ -357,6 +368,8 @@ def create_app(hub: PipelineHub) -> FastAPI:
                     }
                     hdr_b = json.dumps(hdr).encode("utf-8")
                     await websocket.send_bytes(struct.pack(">I", len(hdr_b)) + hdr_b)
+                else:
+                    await asyncio.sleep(0.25 if not feed.on_screen else 0.015 if st.state == "running" else 0.1)
         except WebSocketDisconnect:
             pass
         except Exception:
@@ -737,9 +750,7 @@ def create_app(hub: PipelineHub) -> FastAPI:
     async def api_control(req: Request) -> Dict[str, Any]:
         body = await req.json()
         _verify_mutation_auth(hub, req, body)
-        if body.get("action") == "video_speed" and body.get("speed") is not None:
-            find_stream(int(body.get("no", 0))).set_speed_value(float(body["speed"]))  # at once, not after the current round
-        else:
+        if body.get("action") not in AT_ONCE or not at_once(find_stream(int(body.get("no", 0))), body):
             hub.control_q.put(body)
         return {"ok": True}
 
