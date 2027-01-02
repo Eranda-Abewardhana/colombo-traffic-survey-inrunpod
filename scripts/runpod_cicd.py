@@ -961,12 +961,13 @@ def remember_states(card_list: Path, pre_states: Dict[int, str]) -> None:
         log("WARN", f"The states before the deploy were not written into the card list: {exc}")
 
 
-def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
+def backup_existing_pod_history(backend_url: str, backup_work_dir: Path, pre_states: Optional[Dict[int, str]] = None) -> int:
     """
     Snapshots all Detection History (metadata, 60fps events, O-D CSVs, MP4 replay videos),
     calibrated gates/lines, UI config, and mid-run checkpoints from an active Pod BEFORE
     podEditJob recreates the container (preserving 100% of History even when volumeInGb == 0!).
     Compatible with both existing v2/v3 backends and new backends.
+    A second call brings the backup up to date; with the same pre_states it still knows what the cards did before the first call.
     """
     try:
         hr = requests.get(f"{backend_url}/api/health", timeout=10)
@@ -979,15 +980,16 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
 
     backup_work_dir.mkdir(parents=True, exist_ok=True)
     pre_status: Dict[str, Any] = {}
-    pre_states: Dict[int, str] = {}
+    pre_states = {} if pre_states is None else pre_states
     # Snapshot pre-stop Live Workspace states & finalize any actively running streams so zero counts are lost!
     try:
         st_r = requests.get(f"{backend_url}/api/status", timeout=12)
         if st_r.status_code == 200:
             pre_status = st_r.json()
             for v in pre_status.get("videos") or []:
-                if "no" in v:
-                    pre_states[int(v["no"])] = str(v.get("state") or "waiting")
+                state = str(v.get("state") or "waiting")
+                if "no" in v and not (state == "stopped" and int(v["no"]) in pre_states):  # stopped by the first call
+                    pre_states[int(v["no"])] = state
             n_act = int(pre_status.get("n_running") or 0)
             if n_act > 0:
                 log("BACKUP", f"Finalizing {n_act} active stream(s) to disk & History before container update...")
@@ -1078,6 +1080,9 @@ def backup_existing_pod_history(backend_url: str, backup_work_dir: Path) -> int:
                         if chunk:
                             fp.write(chunk)
                 with zipfile.ZipFile(zpath, "r") as zf:
+                    # Files of an earlier copy that the Pod no longer has: old progress would replace the counts of a finished video
+                    for old in [*backup_work_dir.glob("*_video*_from*"), *backup_work_dir.glob("checkpoints/*")]:
+                        old.unlink()
                     for member in zf.infolist():
                         if member.is_dir() or Path(member.filename).name == "process.log":
                             continue
@@ -1445,10 +1450,18 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             pod_id = existing_pod_id
             log("TARGET", f"Isolated deployment target: Pod {pod_id} (all other running Pods remain untouched)")
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
-            backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir)
+            pre_states: Dict[int, str] = {}
+            backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states)
             if os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
-                recordings = recording_sizes(pre_backend_url)
-                if missing := missing_in_backup(pre_backend_url, backup_work_dir, recordings):
+                for _ in range(3):
+                    # Copying the recordings takes minutes: what was counted meanwhile is copied now
+                    backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states) or backed_up_files
+                    recordings = recording_sizes(pre_backend_url)
+                    missing = missing_in_backup(pre_backend_url, backup_work_dir, recordings)
+                    if not missing:
+                        break
+                    log("WARN", f"Not yet in the backup: {', '.join(missing)}")
+                else:
                     raise RuntimeError(f"The Pod was not changed, because its backup is not complete. Missing: {', '.join(missing)}")
                 log("BACKUP", f"Checked against the Pod: every card, its counts and {len(recordings)} History run(s) with recordings are saved.")
             if os.environ.get("CLEANUP_STALE_CI_PODS", "").strip().lower() == "true":
@@ -1640,6 +1653,8 @@ def main() -> int:
         return run_orchestrator(cleanup_only=args.cleanup_only, cli_mode=args.mode)
     except Exception as exc:
         log("FATAL", str(exc))
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=Deploy stopped::" + str(exc).replace("\n", "%0A"), flush=True)
         return 1
 
 
