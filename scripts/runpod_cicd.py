@@ -661,7 +661,7 @@ def stream_build_and_startup_logs(
     stale_seen_at = 0.0
     stale_restarted = False
 
-    boot_timeout_s = 1200  # a Pod on a new machine downloads its image first
+    boot_timeout_s = 7200  # the recordings of the Pod wait in this job until it is back: they are lost when the job gives up
     while time.time() < deadline:
         if not header_shown and (time.time() - start_wait > boot_timeout_s):
             raise TimeoutError(
@@ -1551,7 +1551,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             expected_sha = os.environ.get("GITHUB_SHA", "").strip()
             api_cursor = stream_build_and_startup_logs(
                 backend_url,
-                timeout_s=3600,
+                timeout_s=9000,
                 expected_sha=expected_sha,
                 on_stale_cb=(lambda: client.restart_or_start_pod(pod_id)) if existing_pod_id else None,
             )
