@@ -104,9 +104,21 @@ const VIDEO_GROUPS: GroupDef[] = [
   },
   {
     id: "C3",
-    label: "C3 Cordon · C16",
+    label: "C3 Weekend · C16",
     sublabel: "Bastian Mw / Olcott Mw · Dec 19 · one inbound line (M2 + M3 + M7)",
-    match: (v) => v.dataset === "c3",
+    match: (v) => v.dataset === "c3" && v.date === "2026-12-19",
+  },
+  {
+    id: "C3_1215",
+    label: "C3 Weekday · C12",
+    sublabel: "Bastian Mw / Olcott Mw · Dec 15 · one inbound line (M2 + M3 + M7)",
+    match: (v) => v.dataset === "c3" && v.date === "2026-12-15",
+  },
+  {
+    id: "C5",
+    label: "C5 Weekday · C1, 2 lenses",
+    sublabel: "Old Moor St / Dam St · Dec 17 · inbound + outbound line, and an inbound line out of Saunders Pl north",
+    match: (v) => v.dataset === "c5",
   },
   {
     id: "C6",
@@ -119,6 +131,12 @@ const VIDEO_GROUPS: GroupDef[] = [
     label: "C7 Cordon · C18",
     sublabel: "Central Rd / Saunders Pl · Dec 17 · one inbound line (M1 + M2)",
     match: (v) => v.dataset === "c7",
+  },
+  {
+    id: "C9",
+    label: "C9/S6 Cordon · C36",
+    sublabel: "Sir Ratnajothi Mw / St Paul's Mw · Dec 17 · one outbound line (M1 + M3)",
+    match: (v) => v.dataset === "c9",
   },
   {
     id: "DAY4_RTX4090",
@@ -183,7 +201,7 @@ const VIDEO_GROUPS: GroupDef[] = [
   {
     id: "C5_C1",
     label: "C5 · C1",
-    sublabel: "Lens 1 · Dec 17 · 4-WAY O–D (In/Out/Int/Ext)",
+    sublabel: "Lens 1 · Dec 17 · inbound + outbound line",
     match: (v) => !isDay4(v) && !isFolderSet(v) && v.camera_id === "C1",
   },
   {
@@ -264,6 +282,8 @@ export default function SurveyPresetsPanel({
       ? "J5_1215"
       : ds === "j12"
       ? "J12"
+      : ds === "c3_weekday"
+      ? "C3_1215"
       : cordonPlace(ds)
       ? cordonPlace(ds)!
       : ds === "s5"
@@ -440,12 +460,12 @@ export default function SurveyPresetsPanel({
             <p className="text-xs" style={{ color: "var(--ui-muted)" }}>
               {cordonPlace(presets.active_dataset) ? (
                 <>
-                  Google Drive folders of this pod. <b style={{ color: "var(--ui-accent)" }}>C3</b> (C16_Lens1),{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>C6</b> (C21_Lens2) &amp; <b style={{ color: "var(--ui-accent)" }}>C7</b>{" "}
-                  (C18_Lens2) are cordon points. One line across the road counts the{" "}
-                  <b style={{ color: "var(--ui-text)" }}>inbound</b> traffic of C3 and C7 and the{" "}
-                  <b style={{ color: "var(--ui-text)" }}>outbound</b> traffic of C6.
-                  {presets.active_dataset?.includes("_j") && (
+                  Google Drive folders of this pod.{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>
+                    {presets.places.map((p) => p.place_code).filter((code) => code.startsWith("C")).join(" & ")}
+                  </b>
+                  : cordon points, with lines across the road for the traffic that enters or leaves the study area.
+                  {presets.places.some((p) => p.place_code.startsWith("J")) && (
                     <>
                       {" "}
                       <b style={{ color: "var(--ui-accent)" }}>J1 &amp; J12</b> are junctions: every camera view counts the turning
@@ -461,12 +481,21 @@ export default function SurveyPresetsPanel({
                   <b style={{ color: "var(--ui-text)" }}>outbound</b> line per camera.{" "}
                   <b style={{ color: "var(--ui-accent)" }}>J1, J2, J5 &amp; J12</b> are junctions: every camera view counts the
                   turning movements that the survey marks in it, with two lines per movement.
+                  {presets.places.some((p) => p.place_code.startsWith("C")) && (
+                    <>
+                      {" "}
+                      <b style={{ color: "var(--ui-accent)" }}>
+                        {presets.places.map((p) => p.place_code).filter((code) => code.startsWith("C")).join(" & ")}
+                      </b>{" "}
+                      are cordon points, with lines across the road for the traffic that enters or leaves the study area.
+                    </>
+                  )}
                 </>
               ) : (
                 <>
                   Mapped by Place &amp; Camera ID with diagram-verified{" "}
                   <b style={{ color: "var(--ui-text)" }}>Inbound / Outbound / Internal / External</b> cordon rules.{" "}
-                  <b style={{ color: "var(--ui-accent)" }}>C1 (C5), C36 (C9/S6) &amp; C2 (C11)</b> ship with multi-arm O–D Gates enabled by default;{" "}
+                  <b style={{ color: "var(--ui-accent)" }}>C2 (C11)</b> ships with multi-arm O–D Gates enabled by default;{" "}
                   other cameras auto-detect their yellow boundary (editable in UI).
                 </>
               )}

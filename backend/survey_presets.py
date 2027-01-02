@@ -10,10 +10,15 @@ import re
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 import urllib.request
 
-# Pre-calibrated kerb-to-kerb stop line & 5-Arm O-D Gates on C1_Lens1 (Old Moor St / Dam St junction) ONLY.
-# C11/C18/C36/C2 are different camera angles, so they use YOLO26n auto-detection (+ manual drag in UI).
-_C1_LINE = [[0.395, 0.580], [0.895, 0.632]]
+# Cordon point C5 as drawn in "C5 2026.12.17.pdf". View 3 (C1 Lens 1) looks into Dam Street east and has one line per carriageway.
+# The inbound line reaches over the centre line: vehicles that turn right out of Dam Street cut the corner there. It counts only
+# who comes out of the street, so the traffic that drives in over the same place does not matter.
+_C1_LINES = {"in": [[0.575, 0.500], [0.665, 0.520], [0.915, 0.535]], "out": [[0.545, 0.435], [0.685, 0.470]]}
 _C1_INBOUND = "down"
+# View 4 (C1 Lens 2): who comes out of Saunders Place north, across the whole street up to the kerb on the right
+_C1_LENS2_LINE = [[0.505, 0.534], [0.703, 0.469], [0.755, 0.452]]
+# Cordon point C3 on a weekday, view 4 of "C3_2026.12.15.pdf" (C12 Lens 2): across Bastian Mawatha, from kerb to kerb
+_C12_LENS2_LINE = [[0.283, 0.785], [0.407, 0.685], [0.435, 0.662]]
 
 _C12_LINE = [[0.068, 0.456], [0.535, 0.428]]
 _C12_INBOUND = "down"
@@ -35,8 +40,11 @@ _C4_INBOUND = "right"
 _C18_LINE = [[0.020, 0.614], [0.360, 0.454]]  # C7: across Central Road east, past the kerb on both sides
 _C18_INBOUND = "down"
 
-_C36_LINE = [[0.025, 0.720], [0.555, 0.895]]
+# C9 / S6: one line across Sir Ratnajothi Mawatha east, which leaves the picture at the lower left. Both ways out (M1 and M3) cross it.
+# It lies a little up the road from the line of the survey PDF: a forklift that is parked on that one hides who drives over it.
+_C36_LINE = [[0.050, 0.405], [0.320, 0.585], [0.610, 0.793]]
 _C36_INBOUND = "up"
+_C14_LINE = [[0.025, 0.720], [0.555, 0.895]]
 
 _C2_LINE = [[0.120, 0.712], [0.195, 0.998]]
 _C2_INBOUND = "right"
@@ -339,9 +347,11 @@ PLACE_OD_SPECS: Dict[str, Dict[str, Any]] = {
 
 CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     "C1": {
-        "line": _C1_LINE,
+        "line": _C1_LINES["in"],
+        "lines": _C1_LINES,
         "inbound": _C1_INBOUND,
-        "line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
+        "count_mode": "both",
+        "line_source": "C5 / C1_Lens1 inbound line + outbound line across Dam Street east",
     },
     "C12": {
         "line": _C12_LINE,
@@ -368,10 +378,11 @@ CAMERA_DEFAULT_LINES: Dict[str, Dict[str, Any]] = {
     "C36": {
         "line": _C36_LINE,
         "inbound": _C36_INBOUND,
-        "line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
+        "count_mode": "outbound",
+        "line_source": "C9 / C36_Lens2 one outbound line across Sir Ratnajothi Mawatha",
     },
     "C14": {
-        "line": _C36_LINE,
+        "line": _C14_LINE,
         "inbound": _C36_INBOUND,
         "line_source": "C9 / C14_Lens2 3-Arm O-D Gates (Outbound/Internal)",
     },
@@ -408,13 +419,6 @@ _C7_ARM_LABELS = PLACE_OD_SPECS["C7"]["arm_labels"]
 _C9_ARM_LABELS = PLACE_OD_SPECS["C9"]["arm_labels"]
 _C11_ARM_LABELS = PLACE_OD_SPECS["C11"]["arm_labels"]
 CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
-    "C1": [
-        {"arm": "A", "line": [[0.065, 0.572], [0.265, 0.592]], "label": _C5_ARM_LABELS["A"]},
-        {"arm": "B", "line": [[0.395, 0.580], [0.895, 0.632]], "label": _C5_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.895, 0.640], [0.920, 0.795]], "label": _C5_ARM_LABELS["C"]},
-        {"arm": "D", "line": [[0.920, 0.805], [0.715, 0.925]], "label": _C5_ARM_LABELS["D"]},
-        {"arm": "E", "line": [[0.095, 0.610], [0.115, 0.905], [0.695, 0.925]], "label": _C5_ARM_LABELS["E"]},
-    ],
     "C12": [
         {"arm": "A", "line": [[0.988, 0.760], [0.955, 0.932], [0.655, 0.935]], "label": _C5_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.024, 0.692], [0.055, 0.930], [0.630, 0.935]], "label": _C5_ARM_LABELS["B"]},
@@ -426,11 +430,6 @@ CAMERA_DEFAULT_GATES: Dict[str, List[Dict[str, Any]]] = {
         {"arm": "A", "line": [[0.135, 0.555], [0.165, 0.998]], "label": _C7_ARM_LABELS["A"]},
         {"arm": "B", "line": [[0.148, 0.542], [0.785, 0.518]], "label": _C7_ARM_LABELS["B"]},
         {"arm": "C", "line": [[0.815, 0.530], [0.855, 0.998]], "label": _C7_ARM_LABELS["C"]},
-    ],
-    "C36": [
-        {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
-        {"arm": "B", "line": [[0.755, 0.375], [0.655, 0.685]], "label": _C9_ARM_LABELS["B"]},
-        {"arm": "C", "line": [[0.025, 0.720], [0.555, 0.895]], "label": _C9_ARM_LABELS["C"]},
     ],
     "C14": [
         {"arm": "A", "line": [[0.195, 0.315], [0.735, 0.355]], "label": _C9_ARM_LABELS["A"]},
@@ -957,7 +956,8 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
             "sources": {"M1": [1], "M2": [2], "M3": [2], "M4": [1]},
         },
     ],
-    # A cordon point needs the traffic that enters the study area only: one camera with one line, so no gates
+    # A cordon point has lines across the road instead of gates. "counts" tells for each view which movements drive over its
+    # inbound line ("in") and over its outbound line ("out").
     "C3": [
         {
             "date": "2026-12-19",
@@ -972,6 +972,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "gates": [],
                     "line": _C16_LINE,
                     "count_mode": "inbound",
+                    "counts": {"in": ["M2", "M3", "M7"]},
                     "videos": {  # 2026-12-19, hour -> file
                         7: "1FTZ7vNUeqGNkDDvnn6LD6zbvodaIeLVj",
                         8: "1HXcA0EezTVZVw9YTFl9XljHiwOXAvNhU",
@@ -989,7 +990,100 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                 },
             ],
             "sources": {},
-            "not_counted": "Not counted separately: one line counts M2 + M3 + M7 together as inbound",
+        },
+        {
+            "date": "2026-12-15",
+            "other_days_elsewhere": True,  # C12 filmed C5 on 2026-12-19
+            "views": [  # the survey PDF draws a line in view 4 only
+                {
+                    "view": 4,
+                    "camera": "C12_Lens2",
+                    "folder_id": "1hdxjcBzZ9eBoGKlXo9MS8rmcXuMipald",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C12_LENS2_LINE,
+                    "count_mode": "inbound",
+                    "counts": {"in": ["M2", "M3", "M7"]},
+                    "videos": {  # 2026-12-15, hour -> file
+                        7: "1YumJmNTO6dqJY8GQ07fTkveF0dl7Sua-",
+                        8: "1zJ30yn_o71X6S_hvZyEAZHXtb4xk67Ms",
+                        9: "1KSL_cM4OciYGup6SJnCkmc8HnuupSC8O",
+                        10: "113AifKROf9Jg2YH8McfbYFlQv2SiJHKn",
+                        11: "1CXE11wCambGeJzLFFy1MWGvvG8pFf11D",
+                        12: "12rGUwMh_DVhea0xEhur7yYMohmzfBXDk",
+                        13: "1qOAWohdUFlVWniqVcgoDOhJQWRGRBZcH",
+                        14: "1MnjjvWTBI-NcVxWTG5INOoQIIuSHkumU",
+                        15: "1NyNwo5C3-E_PJ_9oc_YM5a0UEO_qj6Dj",
+                        16: "1duIwAxYDTEglEpNij1UzGBibH7nILVWq",
+                        17: "1kVThqCZTTNuvC5sd1rX6SoYAOw_hYK1f",
+                        18: "16rLAOX785HWbbJyaxkcqkvXmXF4NFdfY",
+                    },
+                },
+            ],
+            "sources": {},
+        },
+    ],
+    "C5": [
+        {
+            "date": "2026-12-17",
+            "other_days_elsewhere": True,
+            "views": [  # the survey PDF draws lines in views 3 and 4 only
+                {
+                    "view": 3,
+                    "camera": "C1_Lens1",
+                    "folder_id": "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C1_LINES["in"],
+                    "lines": _C1_LINES,
+                    "count_mode": "both",
+                    # M7 (Old Moor Street to Dam Street east) is external traffic, but drives over the outbound line too
+                    "counts": {"in": ["M9", "M10"], "out": ["M2", "M4", "M7", "M12"]},
+                    "videos": {  # 2026-12-17, hour -> file
+                        6: "1MwcwzyAF7hR71gpEF3tuLPk-FEqTcKsq",
+                        7: "147jTNt5ZY4rGkfPx78f7pDYgeH7FdzXa",
+                        8: "1y2Zk8NQ56v2pQ8lEgM0RQV_wg72GPvfO",
+                        9: "1VxmoCdcv3WyVp-7vtykGDZ97CayNYhMk",
+                        10: "1ki22EnMmYohfppA8V1i8CktPvRa6Fazg",
+                        11: "1igbEisb3vaFzCEA6DPu6Y6lZpgLjiCA6",
+                        12: "1LKaEhK1QqYCwbyuY0a_9yDiM-AhdQ41X",
+                        13: "1DD0Rq_XpY0UydX8y1qnObCnRMDaNSxLv",
+                        14: "14oEukbXPEXuOr7U6tzjvgGFeoDFuSQHa",
+                        15: "1HRscF2NVmxn_Y-CdWaxhfiziXImE4qAO",
+                        16: "1CLj0ev0tEZ3s0sEFeq4_YH5VW4FMaTHQ",
+                        17: "1oDnxDYMdR8TeKWGJr6bNwDJoWAqtF3o8",
+                        18: "1WW7X64ySozkniLz_JzU7I-7xZl8j5xfh",
+                        19: "1i9q310IsXT_RNLf_ZUmoytLKDMGdoEit",
+                    },
+                },
+                {
+                    "view": 4,
+                    "camera": "C1_Lens2",
+                    "folder_id": "1hsByghDFWKJV4BXZZCJd3DwWgIEx8HFO",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C1_LENS2_LINE,
+                    "count_mode": "inbound",  # the document says "Outbound" here, the surveyor corrected it: inbound, one way
+                    "counts": {"in": ["M4", "M5"]},
+                    "videos": {  # 2026-12-17, hour -> file
+                        6: "1XL0Tiki31LFtKutWNo1lu_ADuLpWXGw6",
+                        7: "1zdFunL5zJZZSyW5OceI4UOzTzvvx9Jtq",
+                        8: "1aOffVZKm_6nioOIlEEf8VxDMTMB0Kpft",
+                        9: "1nOwiOBs0Ol6hcS8yRolu0o8SDVV0nQKl",
+                        10: "1Fm9BBvLkTGjMBRaQ80VSorJwsWdEtRMx",
+                        11: "16328VKwTX0BOXv5ajg5ts8SbyHNjU7Ou",
+                        12: "1nI6RwAWn2MfzrVGL25LdE-l8bWnhO9yw",
+                        13: "11wIpSrGTIDcyjB_2tw4UZRafPauZU4dC",
+                        14: "1R3FwFokqfNAkFQlg_pLTBttt-GFjoq9l",
+                        15: "1cMzj77mbz4DGtIEI6wX1k92teavo_xBu",
+                        16: "1GpcdJx0k2MVwazsPl-OZ4H7pQGfZViNo",
+                        17: "1Klso4bQEv-zJRmmrLg7k-sBSuvwzHKMh",
+                        18: "1Eyv1AQTR7b36ZyjmZTynzpgChUkQuwgJ",
+                        19: "1byBBQS2nRjYhJz5h7YBAZo6GTRPTmTlZ",
+                    },
+                },
+            ],
+            "sources": {},
         },
     ],
     "C6": [
@@ -1007,6 +1101,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "line": _C21_LINE,
                     "inbound": _C21_INBOUND,
                     "count_mode": "outbound",
+                    "counts": {"out": ["M1", "M3", "M6"]},
                     "videos": {  # 2026-12-17, hour -> file
                         7: "1VPmLb2nnjwtMnqQ6oLfXFkee8GnSREmP",
                         8: "1dN-R_e2QQxnBbt9HgZbfovqY-NoI4dZB",
@@ -1024,7 +1119,6 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                 },
             ],
             "sources": {},
-            "not_counted": "Not counted separately: one line counts M1 + M3 + M6 together as outbound",
         },
     ],
     "C7": [
@@ -1041,6 +1135,7 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                     "gates": [],
                     "line": _C18_LINE,
                     "count_mode": "inbound",
+                    "counts": {"in": ["M1", "M2"]},
                     "videos": {  # 2026-12-17, hour -> file
                         7: "1wgBz1XA8nrcPP5uGxaEejKZuKqDYKwwX",
                         8: "1CnL07qhsPdhsuyeHeWlQbC5kbEEeQ4dN",
@@ -1058,7 +1153,40 @@ JUNCTION_SURVEYS: Dict[str, List[Dict[str, Any]]] = {
                 },
             ],
             "sources": {},
-            "not_counted": "Not counted separately: one line counts M1 + M2 together as inbound",
+        },
+    ],
+    "C9": [
+        {
+            "date": "2026-12-17",
+            "other_days_elsewhere": True,
+            "views": [  # the survey PDF draws a line in lens 2 only
+                {
+                    "view": 2,
+                    "camera": "C36_Lens2",
+                    "folder_id": "1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE",
+                    "movements": [],
+                    "gates": [],
+                    "line": _C36_LINE,
+                    "inbound": _C36_INBOUND,
+                    "count_mode": "outbound",
+                    "counts": {"out": ["M1", "M3"]},
+                    "videos": {  # 2026-12-17, hour -> file
+                        7: "14AL1qKgHlaCKp0Vl403cNIDMf6ije70m",
+                        8: "1FA_eilkXVpQdefjxABbq9Tcy-9FJ9wEa",
+                        9: "1vw9b0ho9976YY5oIzASZIOpkIWWSTd03",
+                        10: "1foTBmw6AIEw5HHgfw7U_K7nNWGOn4fJu",
+                        11: "1DQisZ7DQVyIJdFox3TKaiqgnt49W1DNT",
+                        12: "1nZy8Uw1Ll7ptkgyQmSwASKSC29zohYiG",
+                        13: "1Awfr3AIj-QAzX-BJhbPCQ4UKu0BsNGJD",
+                        14: "13Dz24QAo2aiMwCYWnkQOw3YbRJUxSwFt",
+                        15: "1MlMVIRvgdZ5QQUttUtQFy6D7or3cpLt-",
+                        16: "1ByWIJfcL5UoPsCZp4OQOtyp-YD_cQbWZ",
+                        17: "1HQWP5OexydzXqA6ne73tueiaQnjGuRSA",
+                        18: "1lqs_7giOH5RBzC8E-ZT-DpeoEW2gwtlr",
+                    },
+                },
+            ],
+            "sources": {},
         },
     ],
 }
@@ -1078,6 +1206,12 @@ def junction_view(name_or_url: str) -> Optional[Tuple[str, Dict[str, Any]]]:
                 if _filmed_by(survey, view["camera"], name_or_url):
                     return code, view
     return None
+
+
+def what_a_view_counts(view: Dict[str, Any]) -> str:
+    """"M1, M4" for the movements of a junction view, "inbound line (M2 + M3 + M7)" for a line across the road of a cordon point."""
+    lines = [f"{way}bound line ({' + '.join(ids)})" for way, ids in view.get("counts", {}).items()]
+    return ", ".join(view["movements"] or lines)
 
 
 def place_kind(place_code: str) -> str:
@@ -1129,7 +1263,7 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         "place_code": "C3",
         "name": "Bastian Mawatha / Olcott Mawatha",
         "camera_ids": ["C16"],
-        "camera_label": "C16 Lens 1",
+        "camera_label": "C16 Lens 1 (2026-12-19), C12 Lens 2 (2026-12-15)",
         "default_count_mode": "inbound",
         "inbound_movements": [
             "M2: B to D — W. E. Bastian Mw (LK045) -> Olcott Mw west (LK044)",
@@ -1186,11 +1320,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         ],
         "internal_movements": ["M1 (A->B)", "M3 (A->E)", "M5 (B->E)", "M11 (E->B)"],
         "external_movements": ["M7 (C->D)"],
-        "note": "Old Moor Street and Dam Street west are one-way towards the junction.",
-        "default_line": _C1_LINE,
+        "note": "Old Moor Street and Dam Street west are one-way towards the junction. On 2026-12-17 camera C1 counts with the lines of the survey document: inbound and outbound across Dam Street east, and inbound out of Saunders Place north.",
+        "default_line": _C1_LINES["in"],
         "default_inbound": _C1_INBOUND,
-        "default_line_source": "C5 / C1_Lens1 5-Arm O-D Gates (Inbound/Outbound/Internal/External)",
-        "default_gates": CAMERA_DEFAULT_GATES["C1"],
+        "default_line_source": CAMERA_DEFAULT_LINES["C1"]["line_source"],
     },
     {
         "place_code": "C6",
@@ -1242,11 +1375,10 @@ SURVEY_PLACES: List[Dict[str, Any]] = [
         ],
         "internal_movements": ["M2 (A->B)"],
         "external_movements": [],
-        "note": "There is no inbound movement at this point. M1 and M3 are also corridor count S6 on LK056.",
+        "note": "One outbound line across Sir Ratnajothi Mw east counts M1 and M3 together: the cordon count, and the corridor count S6 on LK056. There is no inbound movement at this point.",
         "default_line": _C36_LINE,
         "default_inbound": _C36_INBOUND,
-        "default_line_source": "C9 / C36_Lens2 3-Arm O-D Gates (Outbound/Internal)",
-        "default_gates": CAMERA_DEFAULT_GATES["C36"],
+        "default_line_source": "C9 / C36_Lens2 one outbound line across Sir Ratnajothi Mawatha",
     },
     {
         "place_code": "C10",
@@ -1526,7 +1658,7 @@ DEFAULT_FOLDERS: List[Dict[str, Any]] = [
     {
         "place_code": "C5",
         "camera_id": "C1",
-        "label": "C5 — Lens 1 (C1 & C11)",
+        "label": "C5 — Lens 1 (C1)",
         "url": "https://drive.google.com/drive/folders/1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb",
         "count_mode": "both",
     },
@@ -1576,14 +1708,21 @@ JUNCTION_FOLDERS: List[Dict[str, Any]] = [
     {
         "place_code": code,
         "camera_id": view["camera"].split("_")[0].replace("Camera", "C"),
-        "label": f"{code} {survey['date']} View {view['view']} — {', '.join(view['movements']) or view['count_mode'] + ' line'} · {view['camera'].replace('_', ' ')}",
+        "label": f"{code} {survey['date']} View {view['view']} — {what_a_view_counts(view)} · {view['camera'].replace('_', ' ')}",
         "url": f"https://drive.google.com/drive/folders/{view['folder_id']}",
+        "date": survey["date"],
         "count_mode": view.get("count_mode", "both"),
     }
     for code, surveys in JUNCTION_SURVEYS.items()
     for survey in surveys
     for view in survey["views"]
 ]
+
+
+def _video_set(place_code: str, date: str) -> str:
+    """The name a place has in FOLDER_DATASETS. The two days of C3 were filmed by two cameras and are two sets, so that a GPU that
+    counts the Saturday does not get the Tuesday as well."""
+    return "C3_WEEKDAY" if place_code == "C3" and date != "2026-12-19" else place_code
 
 
 def _make_s4_s5_video(
@@ -1645,8 +1784,9 @@ def _make_junction_videos(place_code: str) -> List[Dict[str, Any]]:
                     "url": f"https://drive.google.com/file/d/{view['videos'][hour]}/view",
                     "count_mode": view.get("count_mode", "both"),
                     "line": view.get("line"),
+                    "lines": view.get("lines"),
                     "inbound": view.get("inbound", "down"),
-                    "line_source": f"{place_code} view {view['view']}: {', '.join(view['movements']) or view['count_mode'] + ' line'}",
+                    "line_source": f"{place_code} view {view['view']}: {what_a_view_counts(view)}",
                     "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in view["gates"]],
                 }
             )
@@ -1681,6 +1821,7 @@ def _make_video(
         "url": f"https://drive.google.com/file/d/{file_id}/view",
         "count_mode": place["default_count_mode"],
         "line": cam_line["line"] if cam_line else None,
+        "lines": cam_line.get("lines") if cam_line else None,
         "inbound": cam_line["inbound"] if cam_line else place["default_inbound"],
         "line_source": cam_line["line_source"] if cam_line else "",
         "gates": [dict(g, line=[list(p) for p in g["line"]]) for g in cam_gates] if cam_gates else [],
@@ -1967,16 +2108,23 @@ FOLDER_DATASETS: Dict[str, Tuple[str, ...]] = {
     "s4_s5_j2": ("S5", "S4", "J2"),
     "s4_s5_j2_j5": ("S5", "S4", "J2", "J5"),
     "s4_s5_j2_j5_j12": ("S5", "S4", "J2", "J5", "J12"),
+    "s4_s5_j2_j5_c5_c9_c3_weekday": ("S5", "S4", "J2", "J5", "C5", "C9", "C3_WEEKDAY"),
     "c3": ("C3",),
     "c6": ("C6",),
     "c7": ("C7",),
     "c3_c6_c7": ("C3", "C6", "C7"),
+    "c3_weekday": ("C3_WEEKDAY",),
+    "c5": ("C5",),
+    "c9": ("C9",),
+    "c5_c9_c3_weekday": ("C5", "C9", "C3_WEEKDAY"),
     "c3_j1_j12": ("C3", "J1", "J12"),
     "c3_c6_c7_j1_j12": ("C3", "C6", "C7", "J1", "J12"),
     "j1_j2_j5_j12": ("J1", "J2", "J5", "J12"),
     "s4_s5_j1_j2_j5_j12": ("S5", "S4", "J1", "J2", "J5", "J12"),
 }
-_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {"S5": S5_VIDEOS, "S4": S4_VIDEOS, **JUNCTION_VIDEOS}
+_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {"S5": S5_VIDEOS, "S4": S4_VIDEOS}
+for _video in itertools.chain(*JUNCTION_VIDEOS.values()):
+    _FOLDER_VIDEOS.setdefault(_video_set(_video["place_code"], _video["date"]), []).append(_video)
 
 DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     "day4": DAY4_VIDEOS,
@@ -1988,7 +2136,9 @@ DATASET_SHARDS: Dict[str, List[Dict[str, Any]]] = {
     **{name: [v for code in codes for v in _FOLDER_VIDEOS[code]] for name, codes in FOLDER_DATASETS.items()},
 }
 
-ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + DATASET_SHARDS["s4_s5_j1_j2_j5_j12"] + DATASET_SHARDS["c3_c6_c7"]
+# These come before the older presets of the same files: those of C3, C5, C7 and C9 are in the lists of Day 1 to 4 too
+CORDON_VIDEOS: List[Dict[str, Any]] = [v for code, videos in JUNCTION_VIDEOS.items() if place_kind(code) == "cordon" for v in videos]
+ALL_PRESET_VIDEOS: List[Dict[str, Any]] = DEFAULT_VIDEOS + DAY4_VIDEOS + DATASET_SHARDS["s4_s5_j1_j2_j5_j12"] + CORDON_VIDEOS
 
 PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
     S5_FOLDER_ID: S5_VIDEOS,
@@ -2001,8 +2151,6 @@ PRESET_FOLDER_VIDEOS: Dict[str, List[Dict[str, Any]]] = {
         for key in ("folder_id", "subfolder_id")  # the shared C3 folders hold the videos in a folder "Lens 1"
         if key in view
     },
-    "1BF1BZlSyTeSqZAwfr9StTO3lpUMuMlAb": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C5"],
-    "1Ibp-cBh5nWHn5xEzR-NWnR6HLK1buHuE": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C9"],
     "10hAvpPmpdBDom06GAPwmY_mp6si8nanN": [v for v in DEFAULT_VIDEOS if v["place_code"] == "C11"],
 }
 
@@ -2148,7 +2296,7 @@ def _lookup_default_video(name_or_url: str) -> Optional[Dict[str, Any]]:
     if m_id and m_id.group(1) in _DEFAULT_BY_ID:
         return _DEFAULT_BY_ID[m_id.group(1)]
     low = Path(name_or_url).name.lower()
-    for v in DATASET_SHARDS["c3_c6_c7"] + ALL_PRESET_VIDEOS:  # the files of C3 and C7 are in the lists of Day 1 to 4 too
+    for v in CORDON_VIDEOS + ALL_PRESET_VIDEOS:
         v_low = v["name"].lower()
         if v_low == low or Path(v_low).stem == low:
             return v
@@ -2264,8 +2412,8 @@ def get_presets_payload(dataset: str = "") -> Dict[str, Any]:
     if codes:
         return {
             "active_dataset": ds,
-            "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES + SURVEY_PLACES if p["place_code"] in codes],
-            "folders": [f for f in S4_S5_FOLDERS + JUNCTION_FOLDERS if f["place_code"] in codes],
+            "places": [p for p in S4_S5_PLACES + JUNCTION_PLACES + SURVEY_PLACES if p["place_code"] in {c.split("_")[0] for c in codes}],
+            "folders": [f for f in S4_S5_FOLDERS + JUNCTION_FOLDERS if _video_set(f["place_code"], f.get("date", "")) in codes],
             "videos": DATASET_SHARDS[ds],
         }
     if ds in ("day4", "day4_a40", "day4_rtx4090"):

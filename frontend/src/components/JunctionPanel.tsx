@@ -33,6 +33,8 @@ interface JunctionPanelProps {
 
 /** "Camera22_Lens1_2026-12-12_07-00_to_08-00.mp4" is a video of the camera "Camera22 Lens1". */
 const isFrom = (camera: string, name: string) => name.startsWith(`${camera.replace(" ", "_")}_`);
+/** What a camera view counts: its movements, or the lines across the road of a cordon point. */
+const countedBy = (v: JunctionSheet["views"][number]) => v.counts || v.movements.join(", ") || `one ${v.count_mode} line`;
 const hourOf = (name: string) => name.match(/_(\d\d)-(\d\d)_to_/)?.slice(1).join(":") ?? name;
 
 /** Every junction (or cordon point) with its turning movements, combined from the camera views, its sheets (THRIVE "Junction"
@@ -137,7 +139,7 @@ function JunctionBlock({
             <Movements key={s.name} kind={kind} sheet={s} arms={j.arms} />
           ) : (
             <p key={s.name} className="mt-2 text-xs" style={muted}>
-              No {s.day_type.toLowerCase()} videos of {j.place_code} yet: the {s.day_type.toLowerCase()} file is the empty form.
+              No {s.day_type.toLowerCase()} videos are in the {j.place_code} sheet yet: the {s.day_type.toLowerCase()} file is the empty form.
             </p>
           )
         )}
@@ -163,7 +165,7 @@ function JunctionBlock({
                     key={own?.camera ?? "all"}
                     onClick={() => setCamera(own?.camera ?? null)}
                     aria-pressed={active}
-                    title={own ? `${own.camera}: ${own.movements.join(", ")}` : "The videos of all cameras"}
+                    title={own ? `${own.camera}: ${countedBy(own)}` : "The videos of all cameras"}
                     className="rounded-lg border px-2.5 py-1.5 font-bold transition first-letter:uppercase hover:border-[#FFD600]"
                     style={
                       active
@@ -281,7 +283,7 @@ function Movements({ kind, sheet, arms }: { kind: PlaceKind; sheet: JunctionShee
           <div key={v.view} className="rounded-lg border p-2" style={border}>
             <b>View {v.view}</b>{" "}
             <span style={muted}>
-              {v.camera} · {v.movements.join(", ") || `one ${v.count_mode} line`}
+              {v.camera} · {countedBy(v)}
             </span>
             <div className="mt-1 flex flex-wrap gap-1" aria-label={`Hours of view ${v.view}`}>
               {v.hours.length === 0 && <span style={muted}>No videos loaded</span>}

@@ -56,26 +56,36 @@ Production GPU traffic survey platform engineered to run on **RunPod GPU Pods** 
 
 | Branch | Pod | Places | Workflow |
 | :--- | :--- | :--- | :--- |
-| `junctions-corridors` | `remaining_brown_slug` | Corridors S4 and S5, junctions J2 and J5 | `runpod-s4-s5-pod.yml` |
-| `cordon` | `other_gold_trout` | Cordon points C3, C6 and C7, junctions J1 and J12 | `runpod-cordon-pod.yml`, on that branch |
+| `junctions-corridors` | `remaining_brown_slug` | Corridors S4 and S5, junctions J2 and J5, cordon points C5, C9 and C3 (Tuesday) | `runpod-s4-s5-pod.yml` |
+| `cordon` | `other_gold_trout` | Cordon points C3 (Saturday), C6 and C7, junctions J1 and J12 | `runpod-cordon-pod.yml`, on that branch |
 | `main` | none | The code that both share | |
 
 - A push to one of the two branches restarts its own Pod with the new code, then loads and starts its videos. The other Pod is
   not touched. Put `[skip ci]` in the commit message to push without a deploy, for example while the Pod is counting.
 - A change that both GPUs need goes to `main` first. Then merge `main` into each of the two branches.
 
-### Cordon points on their own GPU
+### Cordon points
 
-The cordon points run on a Pod of their own, `other_gold_trout`, together with the junctions J1 and J12. A push to the branch `cordon` deploys to it
+The cordon points C3 of Saturday, C6 and C7 run on a Pod of their own, `other_gold_trout`, together with the junctions J1 and J12. A push to the branch `cordon` deploys to it
 (`.github/workflows/runpod-cordon-pod.yml`); a push to any other branch does not. The Pod is found by its name, and the deploy stops when
 no Pod has that name: no Pod is created, and no other Pod is changed.
 
 | Point | Date | Cameras | Counted |
 | :--- | :--- | :--- | :--- |
 | C3 Bastian Mawatha / Olcott Mawatha | Saturday 2026-12-19 | C16 Lens 1 | Inbound traffic (M2 + M3 + M7), by one line across Bastian Mawatha |
+| C3 Bastian Mawatha / Olcott Mawatha | Tuesday 2026-12-15 | C12 Lens 2 (view 4) | The same, by one line across Bastian Mawatha |
+| C5 Old Moor Street / Dam Street | Thursday 2026-12-17 | C1 Lens 1 (view 3) | Inbound (M9 + M10) and outbound (M2 + M4 + M12, and M7), by one line on each side of Dam Street east |
+| C5 Old Moor Street / Dam Street | Thursday 2026-12-17 | C1 Lens 2 (view 4) | Inbound out of Saunders Place north (M4 + M5), by one line |
 | C6 New Moor Street / Saunders Place | Thursday 2026-12-17 | C21 Lens 2 | Outbound traffic (M1 + M3 + M6), by one line across New Moor Street east |
 | C7 Central Road / Saunders Place | Thursday 2026-12-17 | C18 Lens 2 | Inbound traffic (M1 + M2), by one line across Central Road east |
+| C9 / S6 Sir Ratnajothi Saravanamuttu Mawatha | Thursday 2026-12-17 | C36 Lens 2 | Outbound traffic (M1 + M3), by one line across Sir Ratnajothi Mawatha east. The same number is the corridor count S6 |
 
-- The sheets `C3_Cordon_Weekday.csv` and `C3_Cordon_Weekend.csv` have the tabs of the THRIVE "Cordon" workbook, one below the
+C5, C9 and C3 of Tuesday are on `remaining_brown_slug`. Only the lines that the survey documents draw are counted. For C5 this means:
+
+- The inbound total is without M6 and M8, the traffic out of Old Moor Street: no line is drawn for it.
+- View 4 counts one direction only, as inbound. It is a tab of its own and is not added to the inbound total of view 3: the workbook
+  does not have M4 and M5 in that total, and M4 drives over the outbound line of view 3 as well.
+
+- The sheets, for example `C3_Cordon_Weekday.csv` and `C3_Cordon_Weekend.csv`, have the tabs of the THRIVE "Cordon" workbook, one below the
   other. The date of a video decides which of them it goes to.
-- The line gives the inbound total, or the outbound total of C6. The tabs of the single movements stay empty.
+- The lines give the inbound and the outbound total. The tabs of the single movements stay empty.

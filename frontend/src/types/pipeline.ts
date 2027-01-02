@@ -212,7 +212,8 @@ export interface JunctionSheet {
     views: number[];
     overlap: { views: [number, number]; totals: [number, number]; bins: number } | null;
   }[];
-  views: { view: number; camera: string; movements: string[]; count_mode: string; hours: CorridorSheet["hours"] }[];
+  // counts: the movements in words, or the lines of a cordon point (an older backend does not send it)
+  views: { view: number; camera: string; movements: string[]; count_mode: string; counts?: string; hours: CorridorSheet["hours"] }[];
 }
 
 export interface Junction {
