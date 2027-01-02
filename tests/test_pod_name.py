@@ -32,6 +32,16 @@ def test_an_unknown_name_never_ends_in_another_pod(pods):
         client(*pods).pod_id_of("two_same_names")
 
 
+@pytest.mark.parametrize("ports, new", [
+    ("8888/http,22/tcp", True), (["8888/http", "22/tcp"], True), ("8888/http, 8000/http", False), (["8000/http", "22/tcp"], False),
+    ("", False), (None, False), ([], False), ([{"privatePort": 8000}], False),
+])
+def test_only_a_pod_that_never_opened_the_port_of_the_app_is_new(ports, new):
+    c = cicd.RunPodClient("key")
+    c.list_my_pods = lambda: [{"id": "aaa111", "ports": ports}, {"id": "bbb222", "ports": "8000/http"}]
+    assert c.never_had_the_app("aaa111") == new and not c.never_had_the_app("bbb222") and not c.never_had_the_app("unknown")
+
+
 class Reply:
     status_code = 200
 
@@ -133,8 +143,8 @@ def test_a_deploy_knows_when_counts_are_not_saved(tmp_path, monkeypatch, lost, m
     assert cicd.missing_in_backup("http://pod", tmp_path, cicd.recording_sizes("http://pod")) == missing
 
 
-@pytest.mark.parametrize("complete", [True, False])
-def test_the_pod_is_only_changed_after_a_complete_backup(tmp_path, monkeypatch, complete):
+@pytest.mark.parametrize("new, complete", [(False, True), (False, False), (True, False)])
+def test_the_pod_is_only_changed_after_a_complete_backup_or_when_it_is_new(tmp_path, monkeypatch, new, complete):
     changed = []
 
     class Client:
@@ -143,6 +153,9 @@ def test_the_pod_is_only_changed_after_a_complete_backup(tmp_path, monkeypatch, 
 
         def pod_id_of(self, name):
             return "pod1"
+
+        def never_had_the_app(self, pod_id):
+            return new
 
         def configure_and_deploy_existing_pod(self, **_):
             changed.append(1)
@@ -157,9 +170,9 @@ def test_the_pod_is_only_changed_after_a_complete_backup(tmp_path, monkeypatch, 
     monkeypatch.setattr(cicd, "backup_existing_pod_history", lambda url, folder, states: 1)
     monkeypatch.setattr(cicd, "recording_sizes", lambda url: {})
     monkeypatch.setattr(cicd, "missing_in_backup", lambda *a: [] if complete else ["recording run1"])
-    with pytest.raises((InterruptedError, RuntimeError), match="far enough" if complete else "was not changed.*recording run1"):
+    with pytest.raises((InterruptedError, RuntimeError), match="far enough" if complete or new else "was not changed.*recording run1"):
         cicd.run_orchestrator(cli_mode="deploy_live")
-    assert bool(changed) == complete
+    assert bool(changed) == (complete or new)
 
 
 def test_the_second_copy_holds_what_was_counted_during_the_first(tmp_path, monkeypatch):

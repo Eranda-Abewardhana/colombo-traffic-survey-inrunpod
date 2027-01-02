@@ -324,6 +324,13 @@ class RunPodClient:
             raise ValueError(f"{len(found)} Pods are named '{pod}'. Enter the ID of the Pod (it is part of its web address).")
         return str(found[0]["id"])
 
+    def never_had_the_app(self, pod_id: str) -> bool:
+        """True for a new Pod, which holds nothing to save. Every deploy opens port 8000 and it stays open, also while the Pod is
+        switched off, so RunPod has to list the ports of the Pod without it. An unknown or empty list does not count as new."""
+        ports = next((p.get("ports") for p in self.list_my_pods() if p.get("id") == pod_id), None) or []
+        ports = [str(p).strip() for p in (ports.split(",") if isinstance(ports, str) else ports)]
+        return bool(ports) and all(re.fullmatch(r"\d+/(http|tcp|udp)", p) and not p.startswith("8000/") for p in ports)
+
     def find_existing_running_pod(self, preferred_gpus: List[str]) -> Optional[Dict[str, Any]]:
         """Finds an already-RUNNING Pod matching the requested GPU (or any single running Pod) so CI/CD reuses it instead of double-billing."""
         pods = self.list_my_pods()
@@ -654,7 +661,7 @@ def stream_build_and_startup_logs(
     stale_seen_at = 0.0
     stale_restarted = False
 
-    boot_timeout_s = 300
+    boot_timeout_s = 1200  # a Pod on a new machine downloads its image first
     while time.time() < deadline:
         if not header_shown and (time.time() - start_wait > boot_timeout_s):
             raise TimeoutError(
@@ -1452,7 +1459,9 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             pre_backend_url = f"https://{pod_id}-8000.proxy.runpod.net"
             pre_states: Dict[int, str] = {}
             backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states)
-            if os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
+            if client.never_had_the_app(pod_id):
+                log("BACKUP", "The app has never run on this Pod (port 8000 was never opened): there is nothing to save.")
+            elif os.environ.get("REQUIRE_FULL_BACKUP", "").strip().lower() in ("1", "true", "yes", "on"):
                 for _ in range(3):
                     # Copying the recordings takes minutes: what was counted meanwhile is copied now
                     backed_up_files = backup_existing_pod_history(pre_backend_url, backup_work_dir, pre_states) or backed_up_files
@@ -1515,7 +1524,7 @@ def run_orchestrator(cleanup_only: bool = False, cli_mode: Optional[str] = None)
             expected_sha = os.environ.get("GITHUB_SHA", "").strip()
             api_cursor = stream_build_and_startup_logs(
                 backend_url,
-                timeout_s=2400,
+                timeout_s=3600,
                 expected_sha=expected_sha,
                 on_stale_cb=(lambda: client.restart_or_start_pod(pod_id)) if existing_pod_id else None,
             )
